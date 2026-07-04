@@ -12,13 +12,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Clear
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -46,7 +49,14 @@ fun NoteListScreen(
 ) {
     val repo = remember { App.get().repository }
     val notes by repo.observeLive().collectAsState(initial = emptyList())
+    var query by remember { mutableStateOf("") }
     var lastSyncLabel by remember { mutableStateOf("tap refresh to sync") }
+
+    val filtered = remember(notes, query) {
+        val q = query.trim()
+        if (q.isEmpty()) notes
+        else notes.filter { it.matchesQuery(q) }
+    }
 
     Scaffold(
         topBar = {
@@ -74,8 +84,13 @@ fun NoteListScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 val unsynced = notes.count { it.dirty }
+                val countLabel = if (query.isBlank()) {
+                    "${notes.size} notes · $unsynced unsynced"
+                } else {
+                    "${filtered.size} of ${notes.size} · $unsynced unsynced"
+                }
                 Text(
-                    "${notes.size} notes · $unsynced unsynced",
+                    countLabel,
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -85,20 +100,36 @@ fun NoteListScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (notes.isEmpty()) {
-                Box(
-                    Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center,
-                ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                placeholder = { Text("Search notes") },
+                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Outlined.Clear, contentDescription = "Clear search")
+                        }
+                    }
+                },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            if (filtered.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        "No notes yet.\nTap + to create one, or wait for sync.",
+                        if (notes.isEmpty()) {
+                            "No notes yet.\nTap + to create one, or wait for sync."
+                        } else {
+                            "No matches for \"$query\""
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
             } else {
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(notes, key = { it.id }) { note ->
+                    items(filtered, key = { it.id }) { note ->
                         NoteRow(note = note, onClick = { onOpenNote(note.id) })
                         HorizontalDivider()
                     }
@@ -106,6 +137,12 @@ fun NoteListScreen(
             }
         }
     }
+}
+
+private fun NoteEntity.matchesQuery(q: String): Boolean {
+    if (path.contains(q, ignoreCase = true)) return true
+    if (content.contains(q, ignoreCase = true)) return true
+    return false
 }
 
 @Composable
