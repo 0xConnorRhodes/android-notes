@@ -35,13 +35,16 @@ data class NoteListing(
 
 /**
  * Typed conflict signal so the sync worker can branch cleanly without
- * inspecting HTTP codes.
+ * inspecting HTTP codes. Extends Exception so it can be thrown/caught
+ * alongside generic network failures.
  */
-sealed class ApiConflict {
+sealed class ApiConflict(message: String) : Exception(message) {
     /** POST rejected because `path` is already in use; carries the existing id. */
-    data class PathInUse(val existingId: String, val existingRev: Int) : ApiConflict()
+    data class PathInUse(val existingId: String, val existingRev: Int) :
+        ApiConflict("path_in_use (existing_id=$existingId)")
     /** PUT/DELETE rejected because `base_rev` is stale; carries the current doc. */
-    data class RevMismatch(val currentRev: Int, val current: NoteDto) : ApiConflict()
+    data class RevMismatch(val currentRev: Int, val current: NoteDto) :
+        ApiConflict("rev_mismatch (current_rev=$currentRev)")
 }
 
 class NotesApi(baseOverride: String? = null) {
