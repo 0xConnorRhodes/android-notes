@@ -49,6 +49,6 @@ movie_player).
 
 ## Config
 
-- `NOTES_API_BASE` and `NOTES_API_KEY` are baked into `BuildConfig` at
+- `NOTES_API_BASE` and `API_SERVER_KEY` are baked into `BuildConfig` at
   build time via `app/build.gradle.kts`. Key matches the
   `api/serverKey` sops secret (same one traveller and the build host use).

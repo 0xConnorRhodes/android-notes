@@ -75,7 +75,7 @@ class NotesApi(baseOverride: String? = null) {
 
         val req = Request.Builder()
             .url(url)
-            .header("x-api-key", BuildConfig.NOTES_API_KEY)
+            .header("x-api-key", BuildConfig.API_SERVER_KEY)
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -103,7 +103,7 @@ class NotesApi(baseOverride: String? = null) {
     suspend fun get(id: String): NoteDto = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("$base/notes/${enc(id)}")
-            .header("x-api-key", BuildConfig.NOTES_API_KEY)
+            .header("x-api-key", BuildConfig.API_SERVER_KEY)
             .get()
             .build()
         client.newCall(req).execute().use { resp ->
@@ -124,7 +124,7 @@ class NotesApi(baseOverride: String? = null) {
         }
         val req = Request.Builder()
             .url("$base/notes")
-            .header("x-api-key", BuildConfig.NOTES_API_KEY)
+            .header("x-api-key", BuildConfig.API_SERVER_KEY)
             .header("Content-Type", "application/json")
             .post(json.toString().toRequestBody(JSON))
             .build()
@@ -157,7 +157,7 @@ class NotesApi(baseOverride: String? = null) {
         }
         val req = Request.Builder()
             .url("$base/notes/${enc(id)}")
-            .header("x-api-key", BuildConfig.NOTES_API_KEY)
+            .header("x-api-key", BuildConfig.API_SERVER_KEY)
             .header("Content-Type", "application/json")
             .put(json.toString().toRequestBody(JSON))
             .build()
@@ -179,7 +179,7 @@ class NotesApi(baseOverride: String? = null) {
     suspend fun delete(id: String, baseRev: Int): NoteDto = withContext(Dispatchers.IO) {
         val req = Request.Builder()
             .url("$base/notes/${enc(id)}?base_rev=$baseRev")
-            .header("x-api-key", BuildConfig.NOTES_API_KEY)
+            .header("x-api-key", BuildConfig.API_SERVER_KEY)
             .delete()
             .build()
         client.newCall(req).execute().use { resp ->

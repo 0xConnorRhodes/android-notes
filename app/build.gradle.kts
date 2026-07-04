@@ -19,7 +19,7 @@ android {
         vectorDrawables { useSupportLibrary = true }
         buildConfigField(
             "String",
-            "NOTES_API_KEY",
+            "API_SERVER_KEY",
             "\"5AyCpUaoNIdrNfX8Zq6cnsj2rtjD8k4UKHo36p30PcEBeCvc22V8gWOMBi26qZw\""
         )
         buildConfigField(
