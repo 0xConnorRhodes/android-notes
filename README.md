@@ -14,25 +14,27 @@ UI (Compose)  ─▶  NotesRepository  ─▶  Room (notes.db, source of truth f
                   SyncWorker  ◀──  WorkManager (15-min periodic + on-demand)
                        │
                        ▼
-                  NotesApi  ─▶  api.example.com/notes  ─▶  Mongo
+                  NotesApi  ─▶  couch.example.com/notes  ─▶  CouchDB
 ```
 
 All reads come from Room. All writes go to Room first with `dirty = true`;
-the worker drains them to the server and pulls remote changes. Offline
+the worker drains them to CouchDB and pulls remote changes. Offline
 editing just works — the queue is the local DB itself.
 
 ## Sync model
 
-Same algorithm as `apps/the desktop sync daemon/sync_notes.py` on traveller:
+The worker talks directly to CouchDB's HTTP API. CouchDB is canonical.
 
-- **POST** new notes (local-id prefix `local-`); on success the row is
-  swapped to use the server's ObjectId.
-- **PUT** dirty existing notes with `base_rev` for optimistic concurrency.
-- **DELETE** dirty tombstones.
-- On **409 PathInUse** (POST): pull the existing note at that path and
-  replace the local row.
-- On **409 RevMismatch** (PUT/DELETE): for MVP, accept the server's version
-  (last-writer-wins). Conflict-file preservation is a later phase.
+- **PUT** new notes (client-generated UUID `_id`); on success the local row
+  is swapped from `local-<uuid>` to the CouchDB id and `_rev`.
+- **PUT** dirty existing notes with `_rev` for optimistic concurrency.
+- **PUT** dirty tombstones (soft-delete via `deleted: true` field).
+- On **409** (rev mismatch): re-GET the current doc from CouchDB and accept
+  the server's version (last-writer-wins for MVP). Conflict-file preservation
+  is a later phase.
+- **Pull** via `GET /notes/_changes?since=<seq>&include_docs=true`. The
+  watermark is CouchDB's `last_seq` (server-authoritative, monotonic — no
+  clock-based race conditions). First sync uses `_all_docs` for bulk pull.
 
 ## Build
 
@@ -49,6 +51,6 @@ movie_player).
 
 ## Config
 
-- `NOTES_API_BASE` and `API_SERVER_KEY` are baked into `BuildConfig` at
-  build time via `app/build.gradle.kts`. Key matches the
-  `api/serverKey` sops secret (same one traveller and the build host use).
+- `COUCH_URL`, `COUCH_USER`, and `COUCH_PASSWORD` are baked into
+  `BuildConfig` at build time via `app/build.gradle.kts`. The password
+  matches the `couchdb/adminPassword` sops secret on the build host.

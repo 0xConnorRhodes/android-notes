@@ -28,7 +28,7 @@ class NotesRepository(private val dao: NotesDao) {
             path = path,
             content = content,
             contentHash = sha256(content),
-            rev = 0,
+            rev = "",
             deleted = false,
             updatedAt = now,
             dirty = true,

@@ -14,18 +14,22 @@ android {
         applicationId = "com.connor.notes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "6"
+        versionCode = 7
+        versionName = "7"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField(
             "String",
-            "API_SERVER_KEY",
-            "\"5AyCpUaoNIdrNfX8Zq6cnsj2rtjD8k4UKHo36p30PcEBeCvc22V8gWOMBi26qZw\""
+            "COUCH_URL",
+            "\"https://couch.example.com\""
         )
         buildConfigField(
             "String",
-            "NOTES_API_BASE",
-            "\"https://api.example.com\""
+            "COUCH_USER",
+            "\"connor\""
+        )
+        buildConfigField(
+            "String",
+            REDACTEDREDACTED=\""
         )
     }
 

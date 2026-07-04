@@ -10,24 +10,22 @@ import com.connor.notes.net.ApiConflict
 import java.time.Instant
 
 private const val TAG = "NotesSync"
-private const val PREF_LAST_SYNC = "last_sync_iso"
+private const val PREF_LAST_SEQ = "last_change_seq"
+private const val PREF_INITIALIZED = "initialized"
 
 /**
- * One full sync round, optimized to avoid N+1 GETs:
+ * One full sync round against CouchDB:
  *
  *   Phase 1 (push):  POST new local notes; PUT dirty existing notes; DELETE
  *                    dirty tombstones. 409s are resolved by pulling the
  *                    server's current version (last-writer-wins for MVP).
  *
- *   Phase 2 (pull):  GET /notes?include_content=true&since=<last_sync>
- *                    returns the full body for every note updated since the
- *                    last successful round. Upsert each into Room directly —
- *                    no per-note GETs. On first run last_sync is empty so
- *                    the server returns everything (one big payload beats
- *                    981 sequential round-trips).
+ *   Phase 2 (pull):  GET /notes/_changes?since=<last_seq>&include_docs=true
+ *                    returns every change since the last successful round.
+ *                    On first run (initialized=false), uses _all_docs for a
+ *                    bulk initial pull, then stores last_seq for delta syncs.
  *
- * Every step logs to logcat under the `NotesSync` tag so `adb logcat
- * NotesSync:* *:S` shows exactly what's happening when sync misbehaves.
+ * Every step logs to logcat under the `NotesSync` tag.
  */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -74,56 +72,62 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             if (ok) pushOk++
         }
 
-        // Phase 2: delta pull with include_content=true. The server returns
-        // every note updated since the last successful round, bodies inline.
-        val lastSync = app.syncPrefs.getString(PREF_LAST_SYNC, null)
-        Log.i(TAG, "  pulling since=${lastSync ?: "(initial)"}")
-        val remote = runCatching { api.list(includeContent = true, since = lastSync) }
-            .getOrElse {
-                Log.w(TAG, "  list failed: $it — retrying")
-                return Result.retry()
-            }
-        Log.i(TAG, "  remote returned ${remote.size} changed notes")
+        // Phase 2: pull via _changes feed.
+        val initialized = app.syncPrefs.getBoolean(PREF_INITIALIZED, false)
+        val lastSeq = app.syncPrefs.getString(PREF_LAST_SEQ, null)
+
+        val result = if (!initialized || lastSeq == null) {
+            Log.i(TAG, "  initial pull via _all_docs")
+            runCatching { api.allDocs() }
+                .getOrElse {
+                    Log.w(TAG, "  all_docs failed: $it — retrying")
+                    return Result.retry()
+                }
+        } else {
+            Log.i(TAG, "  pulling since=$lastSeq")
+            runCatching { api.changes(lastSeq) }
+                .getOrElse {
+                    Log.w(TAG, "  changes failed: $it — retrying")
+                    return Result.retry()
+                }
+        }
+
+        Log.i(TAG, "  remote returned ${result.results.size} changed notes")
 
         var pulled = 0
         var conflicts = 0
-        remote.forEach { r ->
-            // We can only upsert from a listing if content is present.
-            // The bulk path always provides it; if it's somehow null, fall
-            // back to per-note GET (rare/never in practice).
-            if (r.content == null) return@forEach
+        result.results.forEach { entry ->
+            val r = entry.doc ?: return@forEach
             val local = repo.getById(r.id)
             when {
                 r.deleted && (local == null || !local.dirty) -> {
                     if (local != null) repo.delete(local.id)
                 }
                 r.deleted && local?.dirty == true -> {
-                    // Local has unsynced edits but server says delete.
-                    // Keep the local edit (it'll get pushed next round).
+                    // Local has unsynced edits but server says delete. Keep local.
                 }
                 local == null -> {
                     repo.upsert(toEntity(r))
                     pulled++
                 }
-                !local.dirty && r.rev > local.rev -> {
+                !local.dirty && r.rev != local.rev -> {
                     repo.upsert(toEntity(r))
                     pulled++
                 }
-                local.dirty && r.rev > local.rev -> {
-                    // Both sides moved; we'll let the push phase resolve it
-                    // on the next round. Count as conflict for visibility.
+                local.dirty && r.rev != local.rev -> {
                     conflicts++
                 }
                 else -> Unit
             }
         }
 
-        // Stamp a new last-sync watermark only if the round was clean.
-        // On retry we keep the old watermark so we re-pull the same window.
-        val nowIso = Instant.now().toString()
-        app.syncPrefs.edit().putString(PREF_LAST_SYNC, nowIso).apply()
+        // Stamp the new watermark only on a clean round.
+        app.syncPrefs.edit()
+            .putString(PREF_LAST_SEQ, result.lastSeq)
+            .putBoolean(PREF_INITIALIZED, true)
+            .apply()
 
-        Log.i(TAG, "round done: pushed=$pushOk pushFailed=$pushFail pulled=$pulled conflicts=$conflicts")
+        Log.i(TAG, "round done: pushed=$pushOk pushFailed=$pushFail pulled=$pulled conflicts=$conflicts lastSeq=${result.lastSeq}")
         return if (pushFail > 0) Result.retry() else Result.success()
     }
 
@@ -132,7 +136,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         repo: com.connor.notes.data.NotesRepository,
         api: com.connor.notes.net.NotesApi,
     ) {
-        val created = api.post(note.path, note.content)
+        val created = api.create(note.path, note.content)
         repo.delete(note.id)
         repo.upsert(
             note.copy(
@@ -165,15 +169,16 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             )
             Log.i(TAG, "  pushed ${note.id} -> rev=${updated.rev}")
         } catch (c: ApiConflict.RevMismatch) {
-            Log.w(TAG, "  409 on ${note.id}: pulling server rev=${c.currentRev}")
+            Log.w(TAG, "  409 on ${note.id}: pulling server version")
+            val current = api.get(note.id)
             repo.upsert(
                 note.copy(
-                    content = c.current.content,
-                    contentHash = c.current.contentHash,
-                    rev = c.current.rev,
-                    updatedAt = epochMillis(c.current.updatedAt),
+                    content = current.content,
+                    contentHash = current.contentHash,
+                    rev = current.rev,
+                    updatedAt = epochMillis(current.updatedAt),
                     dirty = false,
-                    lastSyncedHash = c.current.contentHash,
+                    lastSyncedHash = current.contentHash,
                 )
             )
         }
@@ -185,24 +190,28 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         repo: com.connor.notes.data.NotesRepository,
     ) {
         if (t is ApiConflict.RevMismatch) {
+            val current = api.let { runCatching { appApi(note.id) }.getOrNull() } ?: return
             repo.upsert(
                 note.copy(
-                    content = t.current.content,
-                    contentHash = t.current.contentHash,
-                    rev = t.current.rev,
-                    updatedAt = epochMillis(t.current.updatedAt),
+                    content = current.content,
+                    contentHash = current.contentHash,
+                    rev = current.rev,
+                    updatedAt = epochMillis(current.updatedAt),
                     deleted = false,
                     dirty = false,
-                    lastSyncedHash = t.current.contentHash,
+                    lastSyncedHash = current.contentHash,
                 )
             )
         }
     }
 
-    private fun toEntity(r: com.connor.notes.net.NoteListing): NoteEntity = NoteEntity(
+    private suspend fun appApi(id: String): com.connor.notes.net.NoteDto =
+        (applicationContext as App).api.get(id)
+
+    private fun toEntity(r: com.connor.notes.net.NoteDto): NoteEntity = NoteEntity(
         id = r.id,
         path = r.path,
-        content = r.content ?: "",
+        content = r.content,
         contentHash = r.contentHash,
         rev = r.rev,
         deleted = r.deleted,
