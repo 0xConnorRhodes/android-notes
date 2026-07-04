@@ -52,7 +52,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                                 repo.delete(note.id)
                                 Log.i(TAG, "  deleted ${note.id} (${note.path})")
                             }
-                            .onFailure { handleConflict(it, note, repo) }
+                            .onFailure { handleConflict(it, note, repo, api) }
                         true
                     }
                     note.id.startsWith("local-") -> {
@@ -188,9 +188,10 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         t: Throwable,
         note: NoteEntity,
         repo: com.connor.notes.data.NotesRepository,
+        api: com.connor.notes.net.NotesApi,
     ) {
         if (t is ApiConflict.RevMismatch) {
-            val current = api.let { runCatching { appApi(note.id) }.getOrNull() } ?: return
+            val current = runCatching { api.get(note.id) }.getOrNull() ?: return
             repo.upsert(
                 note.copy(
                     content = current.content,
@@ -204,9 +205,6 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             )
         }
     }
-
-    private suspend fun appApi(id: String): com.connor.notes.net.NoteDto =
-        (applicationContext as App).api.get(id)
 
     private fun toEntity(r: com.connor.notes.net.NoteDto): NoteEntity = NoteEntity(
         id = r.id,
