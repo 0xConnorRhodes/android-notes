@@ -1,8 +1,6 @@
 package com.connor.notes.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,6 +31,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.connor.notes.App
 import com.connor.notes.data.NoteEntity
+import com.connor.notes.sync.SyncScheduler
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,35 +43,64 @@ fun NoteEditorScreen(
     val repo = remember { App.get().repository }
     val scope = rememberCoroutineScope()
 
-    // Loaded once; we don't reactively re-read on every keystroke.
+    // Single source of truth for the editor's text. We do NOT write to Room
+    // on every keystroke — that caused a race where the first character
+    // locked in the path and subsequent characters got lost in the gap
+    // between the create coroutine's launch and completion. Instead, the
+    // editor works against this in-memory draft and persists exactly once
+    // on back-press (see persistAndBack below).
     var note by remember { mutableStateOf<NoteEntity?>(null) }
-    var content by remember { mutableStateOf<String?>(null) }
-    var pathDraft by remember { mutableStateOf<String?>(null) }
+    var draft by remember { mutableStateOf<String?>(null) }
+    var loaded by remember { mutableStateOf(false) }
 
     LaunchedEffect(noteId) {
         if (noteId != null) {
             val n = repo.getById(noteId)
             note = n
-            content = n?.content ?: ""
-            pathDraft = n?.path ?: ""
+            draft = n?.content ?: ""
         } else {
-            // New note. Don't persist until first edit; lets the user back
-            // out of a stray tap on +.
             note = null
-            content = ""
-            pathDraft = ""
+            draft = ""
         }
+        loaded = true
     }
 
-    val loaded = content != null
-    val title = (note?.path ?: pathDraft ?: "").ifBlank { "New note" }
+    val title = remember(note, draft) {
+        val firstLine = draft
+            ?.lineSequence()
+            ?.firstOrNull { it.isNotBlank() }
+            ?.removePrefix("#")
+            ?.trim()
+            .orEmpty()
+        if (firstLine.isNotEmpty()) firstLine else (note?.path ?: "New note")
+    }
+
+    fun persistAndBack() {
+        val currentDraft = draft ?: return
+        val current = note
+        scope.launch {
+            if (current == null) {
+                // New note. Skip persisting if there's nothing meaningful.
+                if (currentDraft.isBlank()) return@launch
+                val path = derivePath(currentDraft)
+                repo.create(path, currentDraft)
+            } else {
+                // Existing note. Skip if nothing changed.
+                if (current.content != currentDraft) {
+                    repo.updateContent(current.id, currentDraft)
+                }
+            }
+            SyncScheduler.nudge(App.get())
+            onBack()
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(title, maxLines = 1) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = { persistAndBack() }) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -87,37 +115,9 @@ fun NoteEditorScreen(
                 CircularProgressIndicator()
             }
         } else {
-            val body = content!!
             BasicTextField(
-                value = body,
-                onValueChange = { new ->
-                    content = new
-                    val current = note
-                    if (current == null) {
-                        // First edit on a brand-new note: create it with a
-                        // default path derived from the first line (same
-                        // convention as Press / the python script). User can
-                        // rename later by editing the path.
-                        scope.launch {
-                            // Guard against rapid re-entry while the create
-                            // coroutine is in flight: mark note non-null with
-                            // a sentinel and replace it once the row exists.
-                            if (note != null) return@launch
-                            note = SENTINEL_CREATING
-                            val path = derivePath(new)
-                            val created = repo.create(path, new)
-                            note = created
-                            pathDraft = path
-                            triggerNudge()
-                        }
-                    } else if (current !== SENTINEL_CREATING) {
-                        scope.launch {
-                            repo.updateContent(current.id, new)
-                            // Per-keystroke nudge would spam WorkManager; rely
-                            // on the 15-min periodic worker to pick up edits.
-                        }
-                    }
-                },
+                value = draft!!,
+                onValueChange = { new -> draft = new },
                 textStyle = TextStyle(
                     color = MaterialTheme.colorScheme.onSurface,
                     fontSize = MaterialTheme.typography.bodyLarge.fontSize,
@@ -143,16 +143,4 @@ private fun derivePath(content: String): String {
         .trim('_')
         .ifBlank { "untitled" }
     return "$base.md"
-}
-
-/** Sentinel placed in `note` while the create coroutine is mid-flight. */
-private val SENTINEL_CREATING = NoteEntity(
-    id = "__creating__",
-    path = "",
-    content = "",
-    contentHash = "",
-)
-
-private fun triggerNudge() {
-    com.connor.notes.sync.SyncScheduler.nudge(App.get())
 }

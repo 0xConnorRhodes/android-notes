@@ -12,10 +12,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -23,13 +25,18 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.connor.notes.App
 import com.connor.notes.data.NoteEntity
+import com.connor.notes.sync.SyncScheduler
+import java.text.DateFormat
+import java.util.Date
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,10 +46,21 @@ fun NoteListScreen(
 ) {
     val repo = remember { App.get().repository }
     val notes by repo.observeLive().collectAsState(initial = emptyList())
+    var lastSyncLabel by remember { mutableStateOf("tap refresh to sync") }
 
     Scaffold(
         topBar = {
-            TopAppBar(title = { Text("Notes") })
+            TopAppBar(
+                title = { Text("Notes") },
+                actions = {
+                    IconButton(onClick = {
+                        SyncScheduler.nudge(App.get())
+                        lastSyncLabel = "requested at ${nowText()}"
+                    }) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = "Sync now")
+                    }
+                }
+            )
         },
         floatingActionButton = {
             FloatingActionButton(onClick = onCreateNote) {
@@ -50,24 +68,40 @@ fun NoteListScreen(
             }
         }
     ) { padding ->
-        if (notes.isEmpty()) {
-            Box(
-                Modifier.fillMaxSize().padding(padding),
-                contentAlignment = Alignment.Center,
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
+                val unsynced = notes.count { it.dirty }
                 Text(
-                    "No notes yet.\nTap + to create one, or wait for sync.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    "${notes.size} notes · $unsynced unsynced",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    lastSyncLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else {
-            LazyColumn(
-                Modifier.fillMaxSize().padding(padding),
-            ) {
-                items(notes, key = { it.id }) { note ->
-                    NoteRow(note = note, onClick = { onOpenNote(note.id) })
-                    HorizontalDivider()
+            if (notes.isEmpty()) {
+                Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "No notes yet.\nTap + to create one, or wait for sync.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    )
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(notes, key = { it.id }) { note ->
+                        NoteRow(note = note, onClick = { onOpenNote(note.id) })
+                        HorizontalDivider()
+                    }
                 }
             }
         }
@@ -118,3 +152,6 @@ private fun NoteRow(note: NoteEntity, onClick: () -> Unit) {
         }
     }
 }
+
+private fun nowText(): String =
+    DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date())

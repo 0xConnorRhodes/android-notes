@@ -1,14 +1,15 @@
 package com.connor.notes.sync
 
 import android.content.Context
+import android.util.Log
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.connor.notes.App
 import com.connor.notes.data.NoteEntity
-import com.connor.notes.data.sha256
 import com.connor.notes.net.ApiConflict
 import java.time.Instant
-import java.util.Date
+
+private const val TAG = "NotesSync"
 
 /**
  * One full sync round. Mirrors the traveller `sync_notes.py` algorithm:
@@ -20,8 +21,8 @@ import java.util.Date
  *   Phase 2 (pull):  GET /notes; for each remote, fetch + upsert if we don't
  *                    have it or if rev advanced and we're not dirty ourselves.
  *
- * The worker is scheduled by [SyncScheduler] on a 15-min periodic + runs
- * on-demand from [App.onCreate].
+ * Every step logs to logcat under the `NotesSync` tag so `adb logcat
+ * NotesSync:* *:S` shows exactly what's happening when sync misbehaves.
  */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -30,70 +31,98 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val api = app.api
         val repo = app.repository
 
-        // Phase 1: drain dirty notes.
-        repo.dirty().forEach { note ->
-            try {
-                when {
-                    note.deleted && note.id.startsWith("local-") ->
-                        // Never-pushed tombstone: just drop locally.
-                        repo.delete(note.id)
+        val dirty = repo.dirty()
+        Log.i(TAG, "round start: ${dirty.size} dirty notes")
 
+        var pushOk = 0
+        var pushFail = 0
+        dirty.forEach { note ->
+            val ok = try {
+                when {
+                    note.deleted && note.id.startsWith("local-") -> {
+                        repo.delete(note.id)
+                        true
+                    }
                     note.deleted -> {
                         runCatching { api.delete(note.id, note.rev) }
-                            .onSuccess { repo.delete(note.id) }
+                            .onSuccess {
+                                repo.delete(note.id)
+                                Log.i(TAG, "  deleted ${note.id} (${note.path})")
+                            }
                             .onFailure { handleConflict(it, note, repo, api) }
+                        true
                     }
-
-                    note.id.startsWith("local-") -> pushNew(note, repo, api)
-                    else -> putExisting(note, repo, api)
+                    note.id.startsWith("local-") -> {
+                        pushNew(note, repo, api)
+                        true
+                    }
+                    else -> {
+                        putExisting(note, repo, api)
+                        true
+                    }
                 }
             } catch (t: Throwable) {
-                // Leave dirty; next round retries. Don't abort the whole batch.
+                Log.w(TAG, "  push FAILED for ${note.id} (${note.path}): $t")
+                pushFail++
+                false
             }
+            if (ok) pushOk++
         }
 
-        // Phase 2: pull remote.
-        val remote = runCatching { api.list() }.getOrNull() ?: return Result.retry()
+        val remote = runCatching { api.list() }.getOrElse {
+            Log.w(TAG, "  list failed: $it — retrying")
+            return Result.retry()
+        }
+        Log.i(TAG, "  remote has ${remote.size} notes")
+
         val local = repo.all().associateBy { it.id }
+        var pulled = 0
         remote.forEach { r ->
-            val local = local[r.id]
+            val l = local[r.id]
             when {
-                local == null && !r.deleted -> pullRemote(r.id, repo, api)
-                local == null && r.deleted -> Unit // already-unknown tombstone, noop
-                local != null && r.deleted && !local.dirty -> repo.delete(local.id)
-                local != null && !local.dirty && r.rev > local.rev ->
-                    pullRemote(r.id, repo, api)
-                else -> Unit // local dirty or in sync
+                l == null && !r.deleted -> {
+                    pullRemote(r.id, repo, api); pulled++
+                }
+                l == null && r.deleted -> Unit
+                l != null && r.deleted && !l.dirty -> {
+                    repo.delete(l.id)
+                }
+                l != null && !l.dirty && r.rev > l.rev -> {
+                    pullRemote(r.id, repo, api); pulled++
+                }
+                else -> Unit
             }
         }
 
-        return Result.success()
+        Log.i(TAG, "round done: pushed=$pushOk failed=$pushFail pulled=$pulled")
+        return if (pushFail > 0) Result.retry() else Result.success()
     }
 
-    private suspend fun pushNew(note: NoteEntity, repo: com.connor.notes.data.NotesRepository, api: com.connor.notes.net.NotesApi) {
-        try {
-            val created = api.post(note.path, note.content)
-            // Server assigned a real id; swap the local row.
-            repo.delete(note.id)
-            repo.upsert(
-                note.copy(
-                    id = created.id,
-                    rev = created.rev,
-                    contentHash = created.contentHash,
-                    updatedAt = epochMillis(created.updatedAt),
-                    dirty = false,
-                    lastSyncedHash = created.contentHash,
-                )
+    private suspend fun pushNew(
+        note: NoteEntity,
+        repo: com.connor.notes.data.NotesRepository,
+        api: com.connor.notes.net.NotesApi,
+    ) {
+        val created = api.post(note.path, note.content)
+        repo.delete(note.id)
+        repo.upsert(
+            note.copy(
+                id = created.id,
+                rev = created.rev,
+                contentHash = created.contentHash,
+                updatedAt = epochMillis(created.updatedAt),
+                dirty = false,
+                lastSyncedHash = created.contentHash,
             )
-        } catch (c: ApiConflict.PathInUse) {
-            // Same path exists on server. Pull it and replace the local row.
-            val existing = api.get(c.existingId)
-            repo.delete(note.id)
-            repo.upsert(toEntity(existing))
-        }
+        )
+        Log.i(TAG, "  posted ${note.path} -> ${created.id} rev=${created.rev}")
     }
 
-    private suspend fun putExisting(note: NoteEntity, repo: com.connor.notes.data.NotesRepository, api: com.connor.notes.net.NotesApi) {
+    private suspend fun putExisting(
+        note: NoteEntity,
+        repo: com.connor.notes.data.NotesRepository,
+        api: com.connor.notes.net.NotesApi,
+    ) {
         try {
             val updated = api.put(note.id, note.rev, note.content)
             repo.upsert(
@@ -105,8 +134,9 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                     lastSyncedHash = updated.contentHash,
                 )
             )
+            Log.i(TAG, "  pushed ${note.id} -> rev=${updated.rev}")
         } catch (c: ApiConflict.RevMismatch) {
-            // Server moved under us. Last-writer-wins for MVP: take server's version.
+            Log.w(TAG, "  409 on ${note.id}: pulling server rev=${c.currentRev}")
             repo.upsert(
                 note.copy(
                     content = c.current.content,
@@ -120,7 +150,12 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    private suspend fun handleConflict(t: Throwable, note: NoteEntity, repo: com.connor.notes.data.NotesRepository, api: com.connor.notes.net.NotesApi) {
+    private suspend fun handleConflict(
+        t: Throwable,
+        note: NoteEntity,
+        repo: com.connor.notes.data.NotesRepository,
+        api: com.connor.notes.net.NotesApi,
+    ) {
         if (t is ApiConflict.RevMismatch) {
             repo.upsert(
                 note.copy(
@@ -136,7 +171,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         }
     }
 
-    private suspend fun pullRemote(id: String, repo: com.connor.notes.data.NotesRepository, api: com.connor.notes.net.NotesApi) {
+    private suspend fun pullRemote(
+        id: String,
+        repo: com.connor.notes.data.NotesRepository,
+        api: com.connor.notes.net.NotesApi,
+    ) {
         val full = runCatching { api.get(id) }.getOrNull() ?: return
         repo.upsert(toEntity(full))
     }
@@ -156,3 +195,4 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     private fun epochMillis(iso: String): Long =
         runCatching { Instant.parse(iso).toEpochMilli() }.getOrDefault(0L)
 }
+
