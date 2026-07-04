@@ -1,6 +1,7 @@
 package com.connor.notes
 
 import android.app.Application
+import android.content.Context
 import com.connor.notes.data.NotesDatabase
 import com.connor.notes.data.NotesRepository
 import com.connor.notes.net.NotesApi
@@ -11,6 +12,12 @@ class App : Application() {
         private set
     lateinit var api: NotesApi
         private set
+
+    /** Persisted across worker invocations. Stored in SharedPreferences so
+     *  the worker can pass `since=<lastSyncIso>` to GET /notes and only
+     *  receive notes updated since the last successful round (delta sync).
+     *  Zero / null on first run → server returns everything. */
+    val syncPrefs by lazy { getSharedPreferences("the desktop sync daemon", Context.MODE_PRIVATE) }
 
     override fun onCreate() {
         super.onCreate()

@@ -23,7 +23,8 @@ data class NoteDto(
     val updatedAt: String,
 )
 
-/** List-item shape returned by GET /notes (no content body). */
+/** List-item shape returned by GET /notes. `content` is null unless the
+ * caller passed includeContent=true (the bulk-pull path). */
 data class NoteListing(
     val id: String,
     val path: String,
@@ -31,6 +32,7 @@ data class NoteListing(
     val rev: Int,
     val deleted: Boolean,
     val updatedAt: String,
+    val content: String? = null,
 )
 
 /**
@@ -55,9 +57,24 @@ class NotesApi(baseOverride: String? = null) {
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    suspend fun list(): List<NoteListing> = withContext(Dispatchers.IO) {
+    /**
+     * List notes for sync. With [includeContent]=true and a [since] timestamp,
+     * returns the full markdown body for every note updated after [since] in
+     * a single round-trip — the bulk-pull path used by SyncWorker to avoid
+     * N+1 GETs on first sync and large backfills.
+     */
+    suspend fun list(
+        includeContent: Boolean = false,
+        since: String? = null,
+    ): List<NoteListing> = withContext(Dispatchers.IO) {
+        val urlBuilder = StringBuilder("$base/notes?")
+        if (includeContent) urlBuilder.append("include_content=true&")
+        if (since != null) urlBuilder.append("since=").append(enc(since)).append("&")
+        // Strip trailing '?' or '&'.
+        val url = urlBuilder.toString().trimEnd('?', '&')
+
         val req = Request.Builder()
-            .url("$base/notes")
+            .url(url)
             .header("x-api-key", BuildConfig.NOTES_API_KEY)
             .get()
             .build()
@@ -75,6 +92,7 @@ class NotesApi(baseOverride: String? = null) {
                             rev = o.getInt("rev"),
                             deleted = o.optBoolean("deleted", false),
                             updatedAt = o.optString("updated_at", ""),
+                            content = if (o.has("content")) o.getString("content") else null,
                         )
                     )
                 }
