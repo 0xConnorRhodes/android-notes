@@ -18,7 +18,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +56,10 @@ fun NoteEditorScreen(
     var note by remember { mutableStateOf<NoteEntity?>(null) }
     var draft by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(false) }
+    // True when the in-memory draft has unsaved changes. Persist fires both on
+    // back-press AND on lifecycle ON_PAUSE, so an edit is never lost just
+    // because the user closed the app without backing out of the editor.
+    var dirty by remember { mutableStateOf(false) }
 
     LaunchedEffect(noteId) {
         if (noteId != null) {
@@ -62,6 +70,7 @@ fun NoteEditorScreen(
             note = null
             draft = ""
         }
+        dirty = false
         loaded = true
     }
 
@@ -69,30 +78,51 @@ fun NoteEditorScreen(
         val firstLine = draft
             ?.lineSequence()
             ?.firstOrNull { it.isNotBlank() }
-            ?.removePrefix("#")
+            ?.trimStart('*')
             ?.trim()
             .orEmpty()
         if (firstLine.isNotEmpty()) firstLine else (note?.path ?: "New note")
     }
 
-    fun persistAndBack() {
-        val currentDraft = draft ?: return
+    /**
+     * Flush the current draft to Room and nudge sync. Idempotent via the
+     * [dirty] flag, which is cleared synchronously (Compose state mutations
+     * are main-thread, so a back-press followed immediately by ON_PAUSE can't
+     * race into a double-write). [then] runs after the write completes — used
+     * to navigate back from the toolbar arrow, and it MUST run inside the
+     * coroutine so the scope isn't cancelled before Room is written.
+     */
+    fun persist(then: () -> Unit = {}) {
+        if (!dirty) { then(); return }
+        val currentDraft = draft ?: run { then(); return }
+        dirty = false
         val current = note
         scope.launch {
             if (current == null) {
-                // New note. Skip persisting if there's nothing meaningful.
-                if (currentDraft.isBlank()) return@launch
-                val path = derivePath(currentDraft)
-                repo.create(path, currentDraft)
-            } else {
-                // Existing note. Skip if nothing changed.
-                if (current.content != currentDraft) {
-                    repo.updateContent(current.id, currentDraft)
-                }
+                if (currentDraft.isBlank()) { then(); return@launch }
+                val created = repo.create(derivePath(currentDraft), currentDraft)
+                note = created
+            } else if (current.content != currentDraft) {
+                repo.updateContent(current.id, currentDraft)
             }
             SyncScheduler.nudge(App.get())
-            onBack()
+            then()
         }
+    }
+
+    fun persistAndBack() = persist { onBack() }
+
+    // Flush on background/close so edits survive even when the user never taps
+    // the back arrow. ON_PAUSE fires before the activity stops or is destroyed,
+    // while this composable's coroutine scope is still alive to finish the
+    // Room write + enqueue the sync.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) persist()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     Scaffold(
@@ -117,7 +147,7 @@ fun NoteEditorScreen(
         } else {
             BasicTextField(
                 value = draft!!,
-                onValueChange = { new -> draft = new },
+                onValueChange = { new -> draft = new; dirty = true },
                 textStyle = TextStyle(
                     color = MaterialTheme.colorScheme.onSurface,
                     fontSize = MaterialTheme.typography.bodyLarge.fontSize,
@@ -136,11 +166,11 @@ fun NoteEditorScreen(
 
 private fun derivePath(content: String): String {
     val firstLine = content.lineSequence().firstOrNull { it.isNotBlank() }?.let {
-        it.trim().removePrefix("#").trim()
+        it.trim().trimStart('*').trim()
     } ?: "untitled"
     val base = firstLine.lowercase()
         .replace(Regex("[^a-z0-9]+"), "_")
         .trim('_')
         .ifBlank { "untitled" }
-    return "$base.md"
+    return "$base.org"
 }

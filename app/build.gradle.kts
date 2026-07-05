@@ -14,8 +14,8 @@ android {
         applicationId = "com.connor.notes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "8"
+        versionCode = 10
+        versionName = "10"
         vectorDrawables { useSupportLibrary = true }
         buildConfigField(
             "String",

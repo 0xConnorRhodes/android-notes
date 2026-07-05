@@ -1,6 +1,6 @@
 # notes (Android)
 
-Markdown notes editor for the example.com notes sync system. Mirrors
+Org-mode notes editor for the example.com notes sync system. Mirrors
 the architecture of `apps/android/movie_player` (Compose + OkHttp + scoped
 storage, single `app` module, no Jetpack Navigation — back-stack managed
 in `MainActivity`).

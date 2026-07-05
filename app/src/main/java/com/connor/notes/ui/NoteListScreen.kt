@@ -149,8 +149,8 @@ private fun NoteEntity.matchesQuery(q: String): Boolean {
 private fun NoteRow(note: NoteEntity, onClick: () -> Unit) {
     val title = remember(note.content, note.path) {
         val firstLine = note.content.lineSequence().firstOrNull { it.isNotBlank() } ?: ""
-        val trimmed = firstLine.removePrefix("#").trim()
-        if (trimmed.isNotEmpty()) trimmed else note.path.removeSuffix(".md")
+        val trimmed = firstLine.trimStart('*').trim()
+        if (trimmed.isNotEmpty()) trimmed else note.path.removeSuffix(".org")
     }
     val preview = remember(note.content) {
         val lines = note.content.lines().drop(1).joinToString(" ").take(120)
