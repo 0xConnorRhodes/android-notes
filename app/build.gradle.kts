@@ -20,7 +20,7 @@ android {
         buildConfigField(
             "String",
             "COUCH_URL",
-            "\"https://couch.example.com\""
+            "\"https://db.example.com\""
         )
         buildConfigField(
             "String",

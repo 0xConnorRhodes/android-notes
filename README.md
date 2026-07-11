@@ -14,7 +14,7 @@ UI (Compose)  ─▶  NotesRepository  ─▶  Room (notes.db, source of truth f
                   SyncWorker  ◀──  WorkManager (15-min periodic + on-demand)
                        │
                        ▼
-                  NotesApi  ─▶  couch.example.com/notes  ─▶  CouchDB
+                   NotesApi  ─▶  db.example.com/notes  ─▶  CouchDB
 ```
 
 All reads come from Room. All writes go to Room first with `dirty = true`;
