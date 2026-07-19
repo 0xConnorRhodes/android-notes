@@ -1,0 +1,535 @@
+package com.connor.notes.ui.document
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FormatSize
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MenuBook
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.connor.notes.data.Policy
+import com.connor.notes.data.PreferencesData
+import com.connor.notes.data.WritableDataSource
+import com.connor.notes.org.BibTeX
+import com.connor.notes.org.OrgSection
+import com.connor.notes.org.OrgTimestamp
+import com.connor.notes.org.rawTitle
+import com.connor.notes.org.expandAbbreviatedUrl
+import com.connor.notes.org.looksLikeOrgLink
+import com.connor.notes.org.relativeFileTarget
+import com.connor.notes.org.toPlainText
+import com.connor.notes.ui.DocumentViewModel
+import com.connor.notes.ui.FilterData
+import com.connor.notes.ui.QueryType
+import com.connor.notes.ui.SearchQuery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.Calendar
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DocumentScreen(
+    vm: DocumentViewModel,
+    prefs: PreferencesData,
+    onEdit: () -> Unit,
+    onNarrow: (target: String) -> Unit,
+    onOpenDocument: (type: String, arg: String) -> Unit,
+    onBack: () -> Unit,
+) {
+    val state by vm.state.collectAsState()
+    val snackbar = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var menuOpen by remember { mutableStateOf(false) }
+
+    // Reader-mode / text-scale / font: bound to persisted prefs (defaults).
+    val readerMode = prefs.readerMode
+    val textScale = prefs.textScale.toFloat()
+    val fontFamily = prefs.fontFamily
+    // Remote images: resolved from the policy + a session toggle for the "ask" path.
+    var remoteImages by remember { mutableStateOf(prefs.remoteImagesPolicy != Policy.Deny) }
+    var remoteAsked by remember { mutableStateOf(false) }
+
+    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
+    var imageViewer by remember { mutableStateOf<String?>(null) }
+    var pendingTimestamp by remember { mutableStateOf<OrgTimestamp?>(null) }
+    var pendingCitation by remember { mutableStateOf<List<String>?>(null) }
+
+    LaunchedEffect(state.savedMessage) {
+        state.savedMessage?.let { snackbar.showSnackbar(it); vm.showSaved(null) }
+    }
+
+    val analysis = remember(state.doc) { state.doc?.let { com.connor.notes.org.analyze(it) } }
+    val rows = remember(state.doc, state.filter) {
+        state.doc?.let { flattenDocument(it, state.filter) } ?: emptyList()
+    }
+    val matchedIndices by remember(rows, state.searchQuery) {
+        derivedStateOf {
+            val q = state.searchQuery ?: return@derivedStateOf emptyList()
+            rows.indices.filter { q.matches(rows[it].searchText()).isNotEmpty() }
+        }
+    }
+    var matchCursor by remember { mutableIntStateOf(-1) }
+
+    fun navigateMatches(forward: Boolean) {
+        if (matchedIndices.isEmpty()) return
+        val rel = if (matchCursor < 0) 0 else if (forward) 1 else -1
+        val size = matchedIndices.size
+        val curIdx = if (matchCursor < 0) -1 else matchedIndices.indexOf(matchCursor)
+        val nextIdx = ((curIdx + rel) % size + size) % size
+        matchCursor = matchedIndices[nextIdx]
+        scope.launch { listState.animateScrollToItem(matchCursor) }
+    }
+
+    Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (state.searchMode) {
+                        SearchField(
+                            query = state.searchQuery?.queryString ?: "",
+                            type = state.searchQuery?.type ?: QueryType.plain,
+                            onQueryChange = { text, type ->
+                                vm.setQuery(if (text.isBlank()) null else SearchQuery(text, type))
+                            },
+                            onToggleType = { t ->
+                                val q = state.searchQuery
+                                vm.setQuery(q?.copy(type = t))
+                            },
+                            onClose = { vm.setQuery(null); vm.setSearchMode(false) },
+                        )
+                    } else {
+                        Text(state.title, maxLines = 1)
+                    }
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") }
+                },
+                actions = {
+                    if (!state.searchMode) {
+                        IconButton(onClick = { vm.cycleVisibility() }) {
+                            Icon(Icons.Filled.UnfoldMore, "Cycle visibility")
+                        }
+                        IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "Edit") }
+                        IconButton(onClick = { vm.setSearchMode(true) }) {
+                            Icon(Icons.Filled.Search, "Search")
+                        }
+                    }
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (remoteImages) "Hide remote images" else "Show remote images") },
+                            onClick = { remoteImages = !remoteImages; menuOpen = false },
+                            leadingIcon = { Icon(Icons.Filled.Check, null) },
+                        )
+                        if (state.canUndo) DropdownMenuItem(
+                            text = { Text("Undo") },
+                            onClick = { vm.undo(); menuOpen = false },
+                            leadingIcon = { Icon(Icons.Filled.Undo, null) },
+                        )
+                        if (state.canRedo) DropdownMenuItem(
+                            text = { Text("Redo") },
+                            onClick = { vm.redo(); menuOpen = false },
+                            leadingIcon = { Icon(Icons.Filled.Redo, null) },
+                        )
+                        if (state.remoteChanged) DropdownMenuItem(
+                            text = { Text("Reload from disk") },
+                            onClick = { vm.reloadFromDisk(); menuOpen = false },
+                            leadingIcon = { Icon(Icons.Filled.Refresh, null) },
+                        )
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            if (state.searchMode && matchedIndices.isNotEmpty()) {
+                SearchResultsNav(
+                    cursor = matchCursor,
+                    total = matchedIndices.size,
+                    onPrev = { navigateMatches(false) },
+                    onNext = { navigateMatches(true) },
+                )
+            }
+        },
+    ) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            when {
+                state.loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                state.error != null -> Text("Error: ${state.error}", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+                state.doc != null -> Column(Modifier.fillMaxSize()) {
+                    if (state.remoteChanged) RemoteChangeBanner(
+                        onReload = { vm.reloadFromDisk() }, onDismiss = { vm.dismissRemoteChange() },
+                    )
+                    // First-run prompt for remote images (mirrors the original's banner).
+                    if (!remoteAsked && prefs.remoteImagesPolicy == Policy.Ask &&
+                        analysis?.hasRemoteImages == true && !remoteImages
+                    ) {
+                        InlineBanner(
+                            message = "This document references remote images. Load them?",
+                            actionLabel = "Allow",
+                            onAction = {
+                                remoteImages = true; remoteAsked = true
+                                scope.launch { com.connor.notes.NotesApp.get(context).preferences.setRemoteImagesPolicy(Policy.Allow) }
+                            },
+                            onDismiss = {
+                                remoteImages = false; remoteAsked = true
+                                scope.launch { com.connor.notes.NotesApp.get(context).preferences.setRemoteImagesPolicy(Policy.Deny) }
+                            },
+                        )
+                    }
+                    if (state.searchMode || !state.filter.isEmpty) {
+                        FilterChipBar(
+                            analysis = analysis,
+                            current = state.filter,
+                            onFilter = { vm.setFilter(it) },
+                        )
+                    }
+                    OrgDocumentView(
+                        doc = state.doc!!,
+                        settings = OrgRenderSettings(textScale, readerMode, remoteImages, fontFamily),
+                        searchQuery = state.searchQuery,
+                        filter = state.filter,
+                        onToggleSection = { vm.toggleSection(it) },
+                        onLongPressSection = { section -> onNarrow(sectionTarget(section)) },
+                        onLinkTap = { target ->
+                            scope.launch { openLink(context, vm, target, onNarrow, onOpenDocument) { imageViewer = it } }
+                        },
+                        onCheckboxToggle = { vm.toggleCheckbox(it) },
+                        onTimestampTap = { pendingTimestamp = it },
+                        onCitationTap = { pendingCitation = it },
+                        onImageTap = { imageViewer = it },
+                        onCycleTodo = { vm.cycleTodo(it) },
+                        modifier = Modifier.weight(1f),
+                        listState = listState,
+                    )
+                }
+            }
+        }
+    }
+
+    imageViewer?.let { ImageViewerDialog(it) { imageViewer = null } }
+
+    pendingTimestamp?.let { ts ->
+        TimestampEditDialog(ts, onDone = { newRaw ->
+            vm.updateTimestamp(ts, newRaw); pendingTimestamp = null
+        }, onCancel = { pendingTimestamp = null })
+    }
+
+    pendingCitation?.let { keys ->
+        CitationDialog(
+            keys = keys,
+            resolve = { vm.resolveCitations(it) },
+            onDismiss = { pendingCitation = null },
+        )
+    }
+}
+
+private fun sectionTarget(section: OrgSection): String =
+    com.connor.notes.org.targetString(section) ?: "*${section.rawTitle ?: ""}"
+
+@Composable
+private fun SearchField(
+    query: String,
+    type: QueryType,
+    onQueryChange: (String, QueryType) -> Unit,
+    onToggleType: (QueryType) -> Unit,
+    onClose: () -> Unit,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = { onQueryChange(it, type) },
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text("Search") },
+        singleLine = true,
+        trailingIcon = {
+            Row {
+                TextButton(onClick = { onToggleType(if (type == QueryType.plain) QueryType.regex else QueryType.plain) }) {
+                    Text(if (type == QueryType.plain) "Aa" else ".*")
+                }
+                IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close search") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun FilterChipBar(
+    analysis: com.connor.notes.org.DocumentAnalysis?,
+    current: FilterData,
+    onFilter: (FilterData) -> Unit,
+) {
+    if (analysis == null) return
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        analysis.keywords.filter { it.isNotBlank() }.distinct().forEach { kw ->
+            val active = current.keywords.any { it.equals(kw, true) }
+            AssistChip(
+                onClick = {
+                    val newKw = if (active) current.keywords.filter { !it.equals(kw, true) }
+                    else current.keywords + kw
+                    onFilter(current.copy(keywords = newKw))
+                },
+                label = { Text(kw) },
+                leadingIcon = if (active) { { Icon(Icons.Filled.Check, null) } } else null,
+            )
+        }
+        analysis.tags.forEach { tag ->
+            val active = current.tags.any { it.equals(tag, true) }
+            AssistChip(
+                onClick = {
+                    val newTags = if (active) current.tags.filter { !it.equals(tag, true) }
+                    else current.tags + tag
+                    onFilter(current.copy(tags = newTags))
+                },
+                label = { Text(":$tag:") },
+                leadingIcon = if (active) { { Icon(Icons.Filled.Check, null) } } else null,
+            )
+        }
+        analysis.priorities.forEach { p ->
+            val active = current.priorities.any { it.equals(p, true) }
+            AssistChip(
+                onClick = {
+                    val newP = if (active) current.priorities.filter { !it.equals(p, true) }
+                    else current.priorities + p
+                    onFilter(current.copy(priorities = newP))
+                },
+                label = { Text("#$p") },
+                leadingIcon = if (active) { { Icon(Icons.Filled.Check, null) } } else null,
+            )
+        }
+    }
+    HorizontalDivider()
+}
+
+@Composable
+private fun SearchResultsNav(
+    cursor: Int,
+    total: Int,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+) {
+    androidx.compose.foundation.layout.Row(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        modifier = Modifier.padding(16.dp),
+    ) {
+        FloatingActionButton(onClick = onPrev, containerColor = MaterialTheme.colorScheme.secondary) {
+            Icon(Icons.Filled.KeyboardArrowUp, "Previous", tint = MaterialTheme.colorScheme.onSecondary)
+        }
+        Card { Text(if (cursor < 0) "$total" else "${cursor + 1}/$total", Modifier.padding(8.dp)) }
+        FloatingActionButton(onClick = onNext, containerColor = MaterialTheme.colorScheme.secondary) {
+            Icon(Icons.Filled.KeyboardArrowDown, "Next", tint = MaterialTheme.colorScheme.onSecondary)
+        }
+    }
+}
+
+@Composable
+private fun RemoteChangeBanner(onReload: () -> Unit, onDismiss: () -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("This note changed on another device.", Modifier.weight(1f), color = MaterialTheme.colorScheme.onTertiaryContainer)
+            TextButton(onClick = onReload) { Text("Reload") }
+            TextButton(onClick = onDismiss) { Text("Dismiss") }
+        }
+    }
+}
+
+/** Date + (optional) time picker for editing a timestamp, mirroring the original's
+ *  `timestamps.dart` onTimestampTap flow. */
+@Composable
+private fun TimestampEditDialog(ts: OrgTimestamp, onDone: (String) -> Unit, onCancel: () -> Unit) {
+    val context = LocalContext.current
+    val cal = Calendar.getInstance().apply {
+        set(ts.year, ts.month - 1, ts.day, ts.hour ?: 0, ts.minute ?: 0)
+    }
+    LaunchedEffect(ts) {
+        DatePickerDialog(context, { _, y, m, d ->
+            val cal2 = Calendar.getInstance().apply { set(y, m, d, ts.hour ?: 0, ts.minute ?: 0) }
+            if (ts.hour != null && ts.minute != null) {
+                TimePickerDialog(context, { _, h, min ->
+                    onDone(formatTs(ts, cal2, h, min))
+                }, ts.hour, ts.minute, true).show()
+            } else {
+                onDone(formatTs(ts, cal2, null, null))
+            }
+        }, ts.year, ts.month - 1, ts.day).show()
+        onCancel() // dismiss the placeholder composable; the picker drives the result
+    }
+}
+
+private fun formatTs(ts: OrgTimestamp, cal: Calendar, h: Int?, m: Int?): String {
+    val open = if (ts.isActive) "<" else "["
+    val close = if (ts.isActive) ">" else "]"
+    val dayName = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")[cal.get(Calendar.DAY_OF_WEEK) - 1]
+    val date = "%04d-%02d-%02d %s".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH), dayName)
+    val time = if (h != null && m != null) " %02d:%02d".format(h, m) else ""
+    return open + date + time + (ts.repeater?.let { " $it" } ?: "") + close
+}
+
+/** Resolve citation keys against #+BIBLIOGRAPHY and show the entries. */
+@Composable
+private fun CitationDialog(
+    keys: List<String>,
+    resolve: suspend (List<String>) -> List<BibTeX.Entry>,
+    onDismiss: () -> Unit,
+) {
+    var entries by remember { mutableStateOf<List<BibTeX.Entry>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(keys) {
+        error = null
+        entries = withContext(Dispatchers.IO) {
+            runCatching { resolve(keys) }.getOrElse { error = it.message ?: "Failed"; emptyList() }
+        }
+    }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Citations") },
+        text = {
+            Column {
+                when {
+                    error != null -> Text("Error: $error", color = MaterialTheme.colorScheme.error)
+                    entries == null -> Text("Searching…")
+                    entries!!.isEmpty() -> Text("No matching bibliography entries found.")
+                    else -> entries!!.forEach { e ->
+                        val title = BibTeX.prettyValue(e.fields, "title") ?: e.key
+                        Text(title, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        val detail = e.fields.keys
+                            .filter { it != "title" }
+                            .mapNotNull { BibTeX.prettyValue(e.fields, it) }
+                            .joinToString(" • ")
+                        if (detail.isNotEmpty()) Text(detail, style = MaterialTheme.typography.bodySmall)
+                        androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+    )
+}
+
+/** Open an org link target — a richer port of the original's `links.dart`: relative
+ *  `.org` files open as new documents, image links open in the viewer,
+ *  `#+LINK:` abbreviations expand, remote `.org` URLs download+open,
+ *  org-protocol targets capture, and everything else hands off to the system. */
+private suspend fun openLink(
+    context: android.content.Context,
+    vm: DocumentViewModel,
+    target: String,
+    onNarrow: (String) -> Unit,
+    onOpenDocument: (String, String) -> Unit,
+    onImageView: (String) -> Unit,
+) {
+    // org-protocol capture
+    val uri = runCatching { Uri.parse(target) }.getOrNull()
+    if (uri != null && (uri.scheme?.equals("org-protocol", true) == true ||
+            uri.scheme?.startsWith("org-protocol", true) == true)) {
+        val app = com.connor.notes.NotesApp.get(context)
+        com.connor.notes.capture.CaptureHandler.runWithToast(context, app, uri)
+        return
+    }
+    // Internal links → narrow.
+    if (target.startsWith("#") || target.startsWith("*") || target.startsWith("id:", true)) {
+        onNarrow(target); return
+    }
+    // Relative file link: try to resolve against the current source.
+    val rel = relativeFileTarget(target)
+    if (rel != null && vm.source != null) {
+        val src = vm.source!!
+        val resolved = withContext(Dispatchers.IO) { runCatching { src.resolveRelative(rel) }.getOrNull() }
+        if (resolved != null) {
+            if (rel.substringBefore('#').lowercase().endsWith(".org")) {
+                onOpenDocument("web", rel); return // best-effort; read-only sources fall back below
+            }
+            if (com.connor.notes.org.OrgInline.isImageLink(rel)) {
+                val bytes = withContext(Dispatchers.IO) { runCatching { resolved.bytes() }.getOrNull() }
+                if (bytes != null) {
+                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    onImageView("data:image/png;base64,$b64"); return
+                }
+            }
+        }
+    }
+    // Abbreviated link (# +LINK:).
+    val doc = vm.state.value.doc
+    val expanded = doc?.expandAbbreviatedUrl(target) ?: target
+    // http(s)/mailto → external browser, unless it looks like an org doc.
+    if (expanded.startsWith("http://", true) || expanded.startsWith("https://", true)) {
+        if (withContext(Dispatchers.IO) { looksLikeOrgLink(expanded) }) {
+            onOpenDocument("web", expanded); return
+        }
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(expanded))) }
+        return
+    }
+    if (expanded.startsWith("mailto:", true)) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(expanded))) }
+        return
+    }
+    // Image link (remote data/file) → viewer.
+    if (com.connor.notes.org.OrgInline.isImageLink(expanded)) { onImageView(expanded); return }
+    // Fallback: hand to the system.
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(expanded))) }
+}

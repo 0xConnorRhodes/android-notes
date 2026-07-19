@@ -1,0 +1,100 @@
+package com.connor.notes
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.ContextCompat
+import com.connor.notes.capture.CaptureHandler
+import com.connor.notes.data.PreferencesData
+import com.connor.notes.ui.NavRequest
+import com.connor.notes.ui.NotesNavHost
+import com.connor.notes.ui.QuickActions
+import com.connor.notes.ui.theme.NotesTheme
+import com.connor.notes.ui.theme.shouldUseDark
+
+class MainActivity : ComponentActivity() {
+
+    private val notifPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { /* result ignored */ }
+
+    /** Pending navigation derived from the launch/new intent; consumed by the NavHost. */
+    private var pendingNav = mutableStateOf<NavRequest>(NavRequest.None)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val app = NotesApp.get(this)
+        // Resolve any ACTION_VIEW / quick-action carried by the launch intent.
+        pendingNav.value = intent?.let(::parseIntent) ?: NavRequest.None
+        setContent {
+            val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
+            // Wakelock: keep the screen on while a document is open, driven by the pref.
+            LaunchedEffect(prefs.wakelock) {
+                if (prefs.wakelock) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            // Request notification permission once (Android 13+) so agenda reminders can fire.
+            LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            // Re-publish quick actions once recents are loaded.
+            LaunchedEffect(prefs.recentFiles) { QuickActions.publish(this@MainActivity) }
+            NotesTheme(darkTheme = shouldUseDark(prefs.themeMode)) {
+                NotesNavHost(app = app, pendingNav = pendingNav.value, onNavConsumed = { pendingNav.value = NavRequest.None })
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // org-protocol capture never reaches here (it's a separate activity),
+        // but handle it defensively in case the scheme resolves to MAIN.
+        val uri = intent.data
+        if (uri != null && CaptureHandler.isCaptureUri(uri)) {
+            CaptureHandler.runWithToast(this, NotesApp.get(this), uri)
+            return
+        }
+        parseIntent(intent)?.let { pendingNav.value = it }
+    }
+
+    /** Map an incoming intent to a [NavRequest]. */
+    private fun parseIntent(intent: Intent): NavRequest? {
+        // Quick action shortcuts.
+        when (intent.getStringExtra(QuickActions.EXTRA_QUICK_ACTION)) {
+            QuickActions.ACTION_NEW -> return NavRequest.NewNote
+            QuickActions.ACTION_TOP -> {
+                val type = intent.getStringExtra(QuickActions.EXTRA_TARGET_TYPE) ?: return NavRequest.NewNote
+                val arg = intent.getStringExtra(QuickActions.EXTRA_TARGET_ARG) ?: return NavRequest.NewNote
+                return NavRequest.OpenDocument(type, arg)
+            }
+        }
+        val uri = intent.data ?: return null
+        if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
+            val scheme = uri.scheme?.lowercase()
+            return when {
+                CaptureHandler.isCaptureUri(uri) -> { CaptureHandler.runWithToast(this, NotesApp.get(this), uri); null }
+                scheme == "http" || scheme == "https" -> NavRequest.OpenDocument("web", uri.toString())
+                scheme == "content" || scheme == "file" -> NavRequest.OpenDocument("native", uri.toString())
+                else -> null
+            }
+        }
+        return null
+    }
+}

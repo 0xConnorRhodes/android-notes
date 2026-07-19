@@ -1,0 +1,406 @@
+package com.connor.notes.sync
+
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.Instant
+
+/**
+ * CouchSync — bidirectional replication between the `notes` CouchDB database
+ * and a local directory of `.org` files. A faithful port of the original's
+ * `couch_sync.dart` (and the equivalent of the desktop sync daemon and
+ * the Kotlin `notes` app's SyncWorker). All three speak the same
+ * plaintext-`content` schema and treat CouchDB as canonical; each client
+ * materializes notes to its own working surface (here, real files under
+ * [notesDir] opened via [FileDataSource]).
+ *
+ * Loop
+ * ----
+ *   1. Bootstrap: on first run, `_all_docs` pulls every note and seeds the
+ *      `last_seq` watermark.
+ *   2. Pull: a `_changes?feed=longpoll` loop holds a connection open for
+ *      instant remote→local delivery; on each batch it writes changed notes
+ *      to [notesDir] and advances the watermark. Files the user is actively
+ *      editing are deferred until the in-flight push lands.
+ *   3. Push: [pushLocal] (called by [FileDataSource.write]) PUTs a note with
+ *      its last-known `_rev`. A 409 triggers a line-based 3-way merge against
+ *      the retained common ancestor; true conflicts land as `<<<<<<<` markers
+ *      plus a `.<ts>.conflict.org` snapshot of the remote side.
+ *
+ * Local files are the persistent cache AND the outbound queue. A push that
+ * fails leaves the file on disk; the next foreground event retries.
+ */
+
+enum class SyncStatus { idle, syncing, error, offline }
+
+data class SyncSnapshot(
+    val status: SyncStatus = SyncStatus.idle,
+    val lastSeq: String = "0",
+    val noteCount: Int = 0,
+    val pendingPushes: Int = 0,
+    val lastError: String? = null,
+)
+
+data class NoteEntry(val path: String, val file: File, val modified: Long, val size: Long) {
+    val displayName: String get() = path.substringAfterLast('/').removeSuffix(".org")
+}
+
+class CouchSync private constructor(
+    val client: CouchClient,
+    val notesDir: File,
+    val state: SyncState,
+    private val mergePolicy: MergePolicy,
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _snapshot = MutableStateFlow(
+        SyncSnapshot(status = SyncStatus.idle, lastSeq = "0")
+    )
+    val snapshot: StateFlow<SyncSnapshot> = _snapshot.asStateFlow()
+
+    /** Fires the relative path whenever a *remote* change is written to disk
+     *  (or a remote delete removes a tracked file). The open document page
+     *  observes this for its "file changed on disk — reload?" banner. */
+    private val _remoteFileChanges = MutableSharedFlow<String>(extraBufferCapacity = 64)
+    val remoteFileChanges: SharedFlow<String> = _remoteFileChanges.asSharedFlow()
+
+    // Paths with un-pushed local edits. Pull skips these and defers the remote
+    // doc so the user's edit is never silently reverted.
+    private val localDirty = mutableSetOf<String>()
+    private val deferredRemote = mutableMapOf<String, NoteDoc>()
+    private val pushing = mutableSetOf<String>()
+    private val dirtyLock = Mutex()
+    private val pushTimers = mutableMapOf<String, Job>()
+
+    @Volatile private var started = false
+
+    companion object {
+        private const val TAG = "CouchSync"
+
+        suspend fun create(
+            notesDir: File,
+            config: CouchSyncConfig,
+            mergePolicy: MergePolicy = MergePolicy.markers,
+        ): CouchSync {
+            notesDir.mkdirs()
+            val state = SyncState.open(notesDir)
+            val client = CouchClient(
+                url = config.url, db = config.db,
+                user = config.user, password = config.password,
+                device = config.device,
+            )
+            val sync = CouchSync(client, notesDir, state, mergePolicy)
+            sync.refreshNoteCount()
+            return sync
+        }
+    }
+
+    // --- Lifecycle -------------------------------------------------------
+
+    fun start() {
+        if (started) return
+        started = true
+        emit(status = SyncStatus.syncing)
+        scope.launch {
+            try {
+                bootstrapIfNeeded()
+                catchUp()
+            } catch (e: Exception) {
+                warn("bootstrap/catch-up failed", e)
+            }
+            emit(status = SyncStatus.idle)
+            loop()
+        }
+    }
+
+    fun stop() {
+        started = false
+        client.close()
+        scope.cancel()
+    }
+
+    /** One-shot foreground refresh. Returns true on success. */
+    suspend fun pullOnce(): Boolean {
+        return try {
+            catchUp()
+            flushPendingPushes()
+            emit(status = SyncStatus.idle)
+            true
+        } catch (e: java.net.SocketException) {
+            warn("pullOnce offline", e); emit(status = SyncStatus.offline, lastError = e.toString()); false
+        } catch (e: Exception) {
+            warn("pullOnce failed", e); emit(status = SyncStatus.error, lastError = e.toString()); false
+        }
+    }
+
+    // --- Pull ------------------------------------------------------------
+
+    private suspend fun bootstrapIfNeeded() {
+        if (state.lastSeq() != "0") return
+        val startSeq = client.currentSeq()
+        Log.i(TAG, "bootstrap via _all_docs from seq=$startSeq")
+        val result = client.allDocs()
+        var applied = 0
+        for (entry in result.results) {
+            val doc = entry.doc ?: continue
+            applyRemote(doc, deferIfDirty = false)
+            applied++
+        }
+        state.setLastSeq(startSeq)
+        refreshNoteCount()
+        Log.i(TAG, "bootstrap applied $applied notes, seq=$startSeq")
+    }
+
+    private suspend fun catchUp() {
+        val result = client.changes(state.lastSeq())
+        applyChanges(result)
+    }
+
+    private suspend fun loop() {
+        while (started) {
+            try {
+                emit(status = SyncStatus.syncing)
+                val result = client.changesLongpoll(since = state.lastSeq())
+                applyChanges(result)
+                emit(status = SyncStatus.idle, lastSeq = result.lastSeq)
+            } catch (e: java.net.SocketException) {
+                warn("longpoll dropped (offline)", e)
+                emit(status = SyncStatus.offline, lastError = e.toString())
+                retryDelay()
+            } catch (e: Exception) {
+                warn("longpoll error", e)
+                emit(status = SyncStatus.error, lastError = e.toString())
+                retryDelay()
+            }
+        }
+    }
+
+    private suspend fun applyChanges(result: ChangesResult) {
+        for (entry in result.results) {
+            val doc = entry.doc
+            if (doc == null) {
+                val path = state.pathForId(entry.id)
+                if (path != null) handleRemoteDelete(path)
+                continue
+            }
+            applyRemote(doc, deferIfDirty = true)
+        }
+        if (result.lastSeq.isNotEmpty() && result.lastSeq != state.lastSeq()) {
+            state.setLastSeq(result.lastSeq)
+            emit(lastSeq = result.lastSeq)
+        }
+        refreshNoteCount()
+    }
+
+    private suspend fun applyRemote(doc: NoteDoc, deferIfDirty: Boolean) {
+        val path = doc.path
+        if (path.isEmpty()) return
+        val shouldDefer = deferIfDirty && dirtyLock.withLock {
+            path in localDirty || path in pushing
+        }
+        if (shouldDefer) {
+            deferredRemote[path] = doc
+            Log.i(TAG, "deferring remote update for dirty path $path")
+            return
+        }
+        val wrote = writeLocal(path, doc.content)
+        val hash = if (doc.contentHash.isEmpty()) sha256Hex(doc.content) else doc.contentHash
+        state.updateById(doc.id, path, doc.rev, hash, doc.content)
+        if (wrote) _remoteFileChanges.tryEmit(path)
+    }
+
+    private suspend fun handleRemoteDelete(path: String) {
+        val local = localFile(path)
+        if (local.exists()) {
+            val st = state[path]
+            val content = local.readText()
+            if (st != null && sha256Hex(content) != st.hash) {
+                writeConflictSnapshot(path, content, "remote-deleted")
+            }
+            local.delete()
+            _remoteFileChanges.tryEmit(path)
+        }
+        state.forget(path)
+        refreshNoteCount()
+    }
+
+    private suspend fun writeLocal(path: String, content: String): Boolean {
+        val file = localFile(path)
+        file.parentFile?.mkdirs()
+        if (file.exists()) {
+            try {
+                if (sha256Hex(file.readText()) == sha256Hex(content)) return false
+            } catch (_: Exception) {}
+        }
+        file.writeText(content)
+        return true
+    }
+
+    // --- Push ------------------------------------------------------------
+
+    /** Called by [FileDataSource] whenever the editor writes a note. Debounced
+     *  by ~1s so a burst of edits coalesces into one PUT. */
+    fun pushLocal(path: String, content: String) {
+        scope.launch {
+            dirtyLock.withLock { localDirty.add(path) }
+            emit(pendingPushes = pendingPushCount())
+            pushTimers[path]?.cancel()
+            pushTimers[path] = scope.launch {
+                delay(1000)
+                dirtyLock.withLock { pushTimers.remove(path) }
+                try { pushOne(path) }
+                catch (e: Exception) { warn("push failed for $path", e) }
+            }
+        }
+    }
+
+    private fun pendingPushCount(): Int {
+        return localDirty.size + pushing.size
+    }
+
+    private suspend fun flushPendingPushes() {
+        val paths = dirtyLock.withLock { localDirty.toList() }
+        for (path in paths) {
+            try { pushOne(path) }
+            catch (e: Exception) { warn("flush push failed for $path", e) }
+        }
+    }
+
+    private suspend fun pushOne(path: String) {
+        val file = localFile(path)
+        if (!file.exists()) {
+            dirtyLock.withLock { localDirty.remove(path) }
+            return
+        }
+        val content = file.readText()
+        val hash = sha256Hex(content)
+        val st = state[path]
+        if (st != null && st.hash == hash) {
+            dirtyLock.withLock { localDirty.remove(path) }
+            applyDeferredIfAny(path)
+            return
+        }
+        dirtyLock.withLock { pushing.add(path) }
+        emit(pendingPushes = pendingPushCount())
+        try {
+            if (st == null) {
+                val id = generateCouchId()
+                val created = client.put(id, "", path, content, hash)
+                state.put(path, id, created.rev, hash, content)
+            } else {
+                putWithMerge(path, content, hash, st)
+            }
+            dirtyLock.withLock { localDirty.remove(path) }
+            applyDeferredIfAny(path)
+            emit(pendingPushes = pendingPushCount(), lastSeq = state.lastSeq())
+        } finally {
+            dirtyLock.withLock { pushing.remove(path) }
+        }
+    }
+
+    private suspend fun putWithMerge(path: String, content: String, hash: String, st: FileState) {
+        try {
+            val updated = client.put(st.id, st.rev, path, content, hash)
+            state.updateById(st.id, path, updated.rev, hash, content)
+        } catch (e: RevConflictException) {
+            // Server moved on since our last sync. Fetch its version and 3-way merge.
+            val remote = client.get(st.id)
+            val base = st.ancestor
+            val merged = merge3(base, content, remote.content, mergePolicy)
+            writeLocal(path, merged.content)
+            if (merged.hadConflict) {
+                writeConflictSnapshot(path, remote.content, "theirs")
+                Log.i(TAG, "merge conflict in $path — markers written, remote snapshot saved")
+            }
+            val mergedHash = sha256Hex(merged.content)
+            val committed = client.put(st.id, remote.rev, path, merged.content, mergedHash)
+            state.updateById(st.id, path, committed.rev, mergedHash, merged.content)
+        }
+    }
+
+    private suspend fun applyDeferredIfAny(path: String) {
+        val deferred = deferredRemote.remove(path) ?: return
+        val file = localFile(path)
+        if (!file.exists()) return
+        val current = sha256Hex(file.readText())
+        val st = state[path]
+        if (st != null && current == st.hash) {
+            applyRemote(deferred, deferIfDirty = false)
+        } else {
+            deferredRemote[path] = deferred
+        }
+    }
+
+    private suspend fun writeConflictSnapshot(path: String, content: String, suffix: String) {
+        val ts = Instant.now().toString().replace(":", "-").replace(".", "-")
+        val base = if (path.endsWith(".org")) path.removeSuffix(".org") else path
+        val snap = localFile("$base.conflict.$suffix.$ts.org")
+        snap.parentFile?.mkdirs()
+        snap.writeText(content)
+    }
+
+    // --- Local surface ---------------------------------------------------
+
+    suspend fun listNotes(): List<NoteEntry> = withContext(Dispatchers.IO) {
+        val entries = mutableListOf<NoteEntry>()
+        val root = notesDir.canonicalPath
+        notesDir.walkTopDown().forEach { f ->
+            if (!f.isFile) return@forEach
+            val rel = f.canonicalPath.removePrefix(root.removeSuffix("/") + "/")
+            if (rel.startsWith(".")) return@forEach
+            if (!rel.endsWith(".org")) return@forEach
+            if (rel.contains(".conflict.")) return@forEach
+            entries += NoteEntry(rel, f, f.lastModified(), f.length())
+        }
+        entries.sortedByDescending { it.modified }
+    }
+
+    fun localFile(relPath: String): File = File(notesDir, relPath)
+
+    private suspend fun refreshNoteCount() {
+        emit(noteCount = listNotes().size)
+    }
+
+    /** Create a brand-new synced note file and return its data source. */
+    suspend fun createNote(relPath: String): FileDataSource {
+        val file = localFile(relPath)
+        file.parentFile?.mkdirs()
+        if (!file.exists()) file.writeText("")
+        return FileDataSource(relPath, file, this, notesDir)
+    }
+
+    private fun emit(
+        status: SyncStatus? = null, lastSeq: String? = null,
+        noteCount: Int? = null, pendingPushes: Int? = null, lastError: String? = null,
+    ) {
+        val cur = _snapshot.value
+        _snapshot.value = cur.copy(
+            status = status ?: cur.status,
+            lastSeq = lastSeq ?: cur.lastSeq,
+            noteCount = noteCount ?: cur.noteCount,
+            pendingPushes = pendingPushes ?: cur.pendingPushes,
+            lastError = lastError ?: cur.lastError,
+        )
+    }
+
+    private suspend fun retryDelay() { delay(5000) }
+
+    private fun warn(msg: String, e: Throwable) {
+        Log.w(TAG, "$msg: $e")
+    }
+}

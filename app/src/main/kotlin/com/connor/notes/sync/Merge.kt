@@ -1,0 +1,114 @@
+package com.connor.notes.sync
+
+/**
+ * Line-based 3-way merge for org-mode notes, mirroring the original's `merge.dart`.
+ *
+ * Org files are line-oriented, so a diff3-style merge over lines is the right
+ * granularity: edits to disjoint regions auto-merge; only overlapping edits
+ * produce conflicts (the same model `git merge-file` uses). The base is the
+ * last-synced content the sync engine retains per document.
+ *
+ * Dependency-free: a compact LCS DP over lines, O(n*m) in time/space — fine
+ * for note-sized documents.
+ */
+
+enum class MergePolicy {
+    /** Insert `<<<<<<< / ======= / >>>>>>>` markers for user resolution. */
+    markers,
+    /** Take ours; caller preserves theirs as a `.conflict.<ts>.org` snapshot. */
+    ours,
+}
+
+data class MergeResult(val content: String, val hadConflict: Boolean)
+
+/** Merge [ours] and [theirs] against common ancestor [base]. */
+fun merge3(base: String, ours: String, theirs: String, policy: MergePolicy = MergePolicy.markers): MergeResult {
+    val b = splitLines(base)
+    val o = splitLines(ours)
+    val t = splitLines(theirs)
+
+    val bToO = matchIndex(b, o) // baseIdx -> oursIdx
+    val bToT = matchIndex(b, t) // baseIdx -> theirsIdx
+
+    // Anchor points: base lines matched in BOTH ours and theirs.
+    val anchors = (0 until b.size).filter { it in bToO && it in bToT }
+
+    val out = mutableListOf<String>()
+    var hadConflict = false
+    var pb = 0; var po = 0; var pt = 0
+
+    fun emitSegment(bSeg: List<String>, oSeg: List<String>, tSeg: List<String>) {
+        val oChanged = !eq(oSeg, bSeg)
+        val tChanged = !eq(tSeg, bSeg)
+        when {
+            !oChanged && !tChanged -> out += bSeg
+            oChanged && !tChanged -> out += oSeg
+            !oChanged && tChanged -> out += tSeg
+            eq(oSeg, tSeg) -> out += oSeg // identical edit — not a conflict
+            else -> {
+                hadConflict = true
+                when (policy) {
+                    MergePolicy.markers -> {
+                        out += "<<<<<<< (ours)"; out += oSeg
+                        out += "======="; out += tSeg
+                        out += ">>>>>>> (theirs)"
+                    }
+                    MergePolicy.ours -> out += oSeg
+                }
+            }
+        }
+    }
+
+    for (bIdx in anchors) {
+        val oIdx = bToO.getValue(bIdx)
+        val tIdx = bToT.getValue(bIdx)
+        emitSegment(b.subList(pb, bIdx), o.subList(po, oIdx), t.subList(pt, tIdx))
+        out += b[bIdx]
+        pb = bIdx + 1; po = oIdx + 1; pt = tIdx + 1
+    }
+    emitSegment(b.subList(pb, b.size), o.subList(po, o.size), t.subList(pt, t.size))
+
+    var merged = out.joinToString("\n")
+    if (base.endsWith('\n') || ours.endsWith('\n') || theirs.endsWith('\n')) merged += '\n'
+    return MergeResult(merged, hadConflict)
+}
+
+private fun splitLines(text: String): List<String> {
+    if (text.isEmpty()) return emptyList()
+    var lines = text.split('\n')
+    if (lines.isNotEmpty() && lines.last().isEmpty() && text.endsWith('\n')) {
+        lines = lines.subList(0, lines.size - 1)
+    }
+    return lines
+}
+
+private fun eq(a: List<String>, b: List<String>): Boolean {
+    if (a === b) return true
+    if (a.size != b.size) return false
+    for (i in a.indices) if (a[i] != b[i]) return false
+    return true
+}
+
+/** LCS DP backtrack: map from `a` index to `b` index for matched lines. */
+private fun matchIndex(a: List<String>, b: List<String>): Map<Int, Int> {
+    val n = a.size; val m = b.size
+    if (n == 0 || m == 0) return emptyMap()
+    val dp = Array(n + 1) { IntArray(m + 1) }
+    for (i in n - 1 downTo 0) {
+        val cur = dp[i]; val nxt = dp[i + 1]; val ai = a[i]
+        for (j in m - 1 downTo 0) {
+            cur[j] = if (ai == b[j]) nxt[j + 1] + 1
+            else if (nxt[j] >= cur[j + 1]) nxt[j] else cur[j + 1]
+        }
+    }
+    val result = mutableMapOf<Int, Int>()
+    var i = 0; var j = 0
+    while (i < n && j < m) {
+        when {
+            a[i] == b[j] -> { result[i] = j; i++; j++ }
+            dp[i + 1][j] >= dp[i][j + 1] -> i++
+            else -> j++
+        }
+    }
+    return result
+}

@@ -1,22 +1,9 @@
-# Build outputs
-build/
-app/build/
-.gradle/
-captures/
-
-# Local config
-local.properties
-
-# IDE
-.idea/
 *.iml
-*.iws
-.vscode/
-
-# OS
+.gradle
+/local.properties
+/.idea
 .DS_Store
-Thumbs.db
-
-# Keystore (don't ship signing keys)
-*.jks
-*.keystore
+/build
+/captures
+.externalNativeBuild
+.cxx

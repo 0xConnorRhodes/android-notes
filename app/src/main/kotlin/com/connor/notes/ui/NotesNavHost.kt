@@ -1,0 +1,154 @@
+package com.connor.notes.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.connor.notes.NotesApp
+import com.connor.notes.ui.agenda.AgendaScreen
+import com.connor.notes.ui.editor.EditorScreen
+import com.connor.notes.ui.document.DocumentScreen
+import com.connor.notes.ui.narrow.NarrowScreen
+import com.connor.notes.ui.narrow.NarrowViewModel
+import com.connor.notes.ui.settings.SettingsScreen
+import com.connor.notes.ui.start.StartScreen
+import com.connor.notes.ui.synced.SyncedNotesScreen
+
+/** Navigation routes — mirrors the original's `routes.dart`. */
+object Routes {
+    const val start = "start"
+    const val document = "document/{sourceType}/{sourceArg}"
+    const val editor = "editor/{sourceType}/{sourceArg}"
+    const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
+    const val settings = "settings"
+    const val syncedNotes = "syncedNotes"
+    const val agenda = "agenda"
+
+    fun document(type: String, arg: String) = "document/$type/${enc(arg)}"
+    fun editor(type: String, arg: String) = "editor/$type/${enc(arg)}"
+    fun narrow(type: String, arg: String, target: String) = "narrow/$type/${enc(arg)}/${enc(target)}"
+}
+
+private fun enc(s: String): String = android.net.Uri.encode(s)
+
+/** A pending navigation request derived from a launch/`onNewIntent` intent
+ *  (VIEW for a `.org` file, or a quick-action extra). Consumed once. */
+sealed class NavRequest {
+    object None : NavRequest()
+    data class OpenDocument(val type: String, val arg: String) : NavRequest()
+    object NewNote : NavRequest()
+}
+
+@Composable
+fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Unit) {
+    val nav = rememberNavController()
+    val prefs by app.preferences.flow.collectAsState(initial = com.connor.notes.data.PreferencesData())
+
+    // Honour an intent-driven nav request exactly once.
+    LaunchedEffect(pendingNav) {
+        when (val r = pendingNav) {
+            is NavRequest.OpenDocument -> {
+                nav.navigate(Routes.document(r.type, r.arg)) { launchSingleTop = true }
+                onNavConsumed()
+            }
+            NavRequest.NewNote -> { /* StartScreen consumes via its autoCreate flag */ }
+            NavRequest.None -> {}
+        }
+    }
+
+    NavHost(navController = nav, startDestination = Routes.start) {
+        composable(Routes.start) {
+            StartScreen(
+                app = app,
+                autoCreate = pendingNav is NavRequest.NewNote,
+                onOpenDocument = { type, arg -> nav.navigate(Routes.document(type, arg)) },
+                onOpenSettings = { nav.navigate(Routes.settings) },
+                onOpenSyncedNotes = { nav.navigate(Routes.syncedNotes) },
+                onOpenAgenda = { nav.navigate(Routes.agenda) },
+            )
+        }
+        composable(
+            route = Routes.document,
+            arguments = listOf(
+                navArgument("sourceType") { type = NavType.StringType },
+                navArgument("sourceArg") { type = NavType.StringType },
+            ),
+        ) { entry ->
+            val vm: DocumentViewModel = viewModel(
+                factory = DocumentViewModel.factory(
+                    app = app,
+                    sourceType = entry.arguments?.getString("sourceType") ?: "asset",
+                    sourceArg = entry.arguments?.getString("sourceArg") ?: "manual.org",
+                )
+            )
+            // Receive the editor's edited text and splice it into the open doc.
+            val handle = entry.savedStateHandle
+            LaunchedEffect(handle) {
+                handle.getStateFlow<String?>("editedText", null).collect { t ->
+                    if (t != null) { vm.applyEditText(t); handle.remove<String>("editedText") }
+                }
+            }
+            DocumentScreen(
+                vm = vm,
+                prefs = prefs,
+                onEdit = { nav.navigate(Routes.editor(vm.sourceType, vm.sourceArg)) },
+                onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
+                onOpenDocument = { type, arg -> nav.navigate(Routes.document(type, arg)) },
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable(
+            route = Routes.editor,
+            arguments = listOf(
+                navArgument("sourceType") { type = NavType.StringType },
+                navArgument("sourceArg") { type = NavType.StringType },
+            ),
+        ) { entry ->
+            EditorScreen(
+                app = app,
+                sourceType = entry.arguments?.getString("sourceType") ?: "asset",
+                sourceArg = entry.arguments?.getString("sourceArg") ?: "manual.org",
+                onSave = { text ->
+                    nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
+                    nav.popBackStack()
+                },
+                onClose = { nav.popBackStack() },
+            )
+        }
+        composable(
+            route = Routes.narrow,
+            arguments = listOf(
+                navArgument("sourceType") { type = NavType.StringType },
+                navArgument("sourceArg") { type = NavType.StringType },
+                navArgument("target") { type = NavType.StringType },
+            ),
+        ) { entry ->
+            val vm: NarrowViewModel = viewModel(
+                factory = NarrowViewModel.factory(
+                    app = app,
+                    type = entry.arguments?.getString("sourceType") ?: "asset",
+                    arg = entry.arguments?.getString("sourceArg") ?: "manual.org",
+                    target = entry.arguments?.getString("target") ?: "",
+                )
+            )
+            NarrowScreen(vm = vm, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.settings) { SettingsScreen(app = app, onBack = { nav.popBackStack() }) }
+        composable(Routes.syncedNotes) {
+            SyncedNotesScreen(app = app, onOpenNote = { path ->
+                nav.navigate(Routes.document("couch", path))
+            }, onBack = { nav.popBackStack() })
+        }
+        composable(Routes.agenda) {
+            AgendaScreen(app = app, onOpenNote = { path ->
+                nav.navigate(Routes.document("couch", path))
+            }, onBack = { nav.popBackStack() })
+        }
+    }
+}

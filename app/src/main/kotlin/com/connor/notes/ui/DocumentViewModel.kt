@@ -1,0 +1,317 @@
+package com.connor.notes.ui
+
+import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.connor.notes.NotesApp
+import com.connor.notes.data.AssetDataSource
+import com.connor.notes.data.DataSource
+import com.connor.notes.data.NativeDataSource
+import com.connor.notes.data.WritableDataSource
+import com.connor.notes.data.WebDataSource
+import com.connor.notes.org.CheckboxState
+import com.connor.notes.org.OrgDocument
+import com.connor.notes.org.OrgListItem
+import com.connor.notes.org.OrgParser
+import com.connor.notes.org.OrgSection
+import com.connor.notes.org.OrgSerializer
+import com.connor.notes.org.OrgTimestamp
+import com.connor.notes.org.Visibility
+import com.connor.notes.org.applyDefaultVisibility
+import com.connor.notes.org.bibliographies
+import com.connor.notes.org.recalculateHeadlineStats
+import com.connor.notes.org.recalculateListStats
+import com.connor.notes.org.replaceNode
+import com.connor.notes.org.resolveTransclusions
+import com.connor.notes.org.withCycledTodo
+import com.connor.notes.org.BibTeX
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class DocumentUiState(
+    val loading: Boolean = true,
+    val error: String? = null,
+    val title: String = "",
+    val doc: OrgDocument? = null,
+    val remoteChanged: Boolean = false,
+    val savedMessage: String? = null,
+    val searchQuery: SearchQuery? = null,
+    val searchMode: Boolean = false,
+    val filter: FilterData = FilterData(),
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
+)
+
+/** Resolves a [sourceType]/[sourceArg] pair into a concrete [DataSource]. */
+fun resolveSource(context: Context, app: NotesApp, type: String, arg: String): DataSource? {
+    return when (type) {
+        "asset" -> AssetDataSource(context, arg)
+        "web" -> WebDataSource(arg)
+        "native" -> NativeDataSource(context, arg, arg.substringAfterLast('/'))
+        "couch" -> {
+            val sync = app.sync ?: return null
+            com.connor.notes.sync.FileDataSource(arg, sync.localFile(arg), sync, sync.notesDir)
+        }
+        else -> null
+    }
+}
+
+class DocumentViewModel(
+    private val app: NotesApp,
+    val sourceType: String,
+    val sourceArg: String,
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(DocumentUiState())
+    val state: StateFlow<DocumentUiState> = _state.asStateFlow()
+
+    val source: DataSource? = resolveSource(app, app, sourceType, sourceArg)
+
+    private val undoStack = mutableListOf<OrgDocument>()
+    private val redoStack = mutableListOf<OrgDocument>()
+    private var saveJob: Job? = null
+
+    init {
+        load()
+        if (source is com.connor.notes.sync.FileDataSource) {
+            viewModelScope.launch {
+                source.sync?.remoteFileChanges?.collectLatest { path ->
+                    if (path == source.relativePath) {
+                        _state.value = _state.value.copy(remoteChanged = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun load() {
+        val src = source ?: run {
+            _state.value = DocumentUiState(loading = false, error = "No data source")
+            return
+        }
+        viewModelScope.launch {
+            try {
+                val text = src.content()
+                val doc = withContext(Dispatchers.Default) {
+                    OrgParser.parse(text).also { applyDefaultVisibility(it) }
+                }
+                // Resolve #+INCLUDE transclusions (file links spliced inline).
+                val resolved = runCatching {
+                    withContext(Dispatchers.IO) { doc.resolveTransclusions(src) }
+                }.getOrDefault(doc)
+                _state.value = DocumentUiState(
+                    loading = false,
+                    title = doc.title ?: src.name,
+                    doc = resolved,
+                )
+            } catch (e: Exception) {
+                _state.value = DocumentUiState(loading = false, error = e.message ?: e.toString())
+            }
+        }
+    }
+
+    fun reloadFromDisk() {
+        val src = source ?: return
+        viewModelScope.launch {
+            try {
+                val doc = withContext(Dispatchers.Default) {
+                    OrgParser.parse(src.content()).also { applyDefaultVisibility(it) }
+                }
+                _state.value = _state.value.copy(doc = doc, remoteChanged = false)
+            } catch (_: Exception) {
+                _state.value = _state.value.copy(remoteChanged = false)
+            }
+        }
+    }
+
+    fun dismissRemoteChange() { _state.value = _state.value.copy(remoteChanged = false) }
+
+    // --- Visibility (view toggle, NOT an undoable edit) ------------------
+
+    fun cycleVisibility() {
+        val doc = _state.value.doc ?: return
+        doc.sections.forEach { s -> s.headline?.let { cycleSectionVisibility(it) } }
+        bump()
+    }
+
+    fun toggleSection(section: OrgSection) {
+        section.headline?.let { cycleSectionVisibility(it) }
+        bump()
+    }
+
+    private fun cycleSectionVisibility(h: com.connor.notes.org.OrgHeadline) {
+        h.visibility = when (h.visibility) {
+            Visibility.folded -> Visibility.children
+            Visibility.children -> Visibility.folded
+            Visibility.content -> Visibility.folded
+            Visibility.unchanged -> Visibility.children
+        }
+    }
+
+    // --- Search / filter -------------------------------------------------
+
+    fun setSearchMode(enabled: Boolean) { _state.value = _state.value.copy(searchMode = enabled) }
+    fun setQuery(q: SearchQuery?) {
+        _state.value = _state.value.copy(searchQuery = q, searchMode = q != null && !q.isEmpty)
+    }
+    fun setFilter(f: FilterData) { _state.value = _state.value.copy(filter = f) }
+
+    // --- Structural edits (undoable + save-back) -------------------------
+
+    /** Toggle a list-item checkbox, recalc the parent headline cookie, persist. */
+    fun toggleCheckbox(item: OrgListItem) {
+        val doc = _state.value.doc ?: return
+        val next = when (item.checkbox) {
+            null, CheckboxState.off, CheckboxState.started -> CheckboxState.done
+            CheckboxState.done -> CheckboxState.off
+        }
+        val replacement = OrgListItem(item.bullet, item.counter, next, item.content, item.body, item.tag)
+        val afterToggle = doc.replaceNode(item, replacement) as OrgDocument
+        val recalc = recalculateListStats(afterToggle, replacement)
+        commitEdit(recalc)
+    }
+
+    /** Cycle a section's TODO keyword forward, recalc headline cookie, persist. */
+    fun cycleTodo(section: OrgSection) {
+        val doc = _state.value.doc ?: return
+        val h = section.headline ?: return
+        val newHeadline = h.withCycledTodo(doc.todoSettings)
+        val newSection = OrgSection(newHeadline, section.body)
+        val after = doc.replaceNode(section, newSection) as OrgDocument
+        val recalc = recalculateHeadlineStats(after, newHeadline)
+        commitEdit(recalc)
+    }
+
+    /** Replace a timestamp (inline editing via date/time pickers), persist. */
+    fun updateTimestamp(old: OrgTimestamp, newRaw: String) {
+        val doc = _state.value.doc ?: return
+        val parsed = com.connor.notes.org.OrgInline.parseTimestamp(newRaw) ?: return
+        commitEdit(doc.replaceNode(old, parsed) as OrgDocument)
+    }
+
+    /** Resolve citation keys against #+BIBLIOGRAPHY files; returns entries. */
+    suspend fun resolveCitations(keys: List<String>): List<BibTeX.Entry> {
+        val doc = _state.value.doc ?: return emptyList()
+        val src = source ?: return emptyList()
+        val bibPaths = doc.bibliographies()
+        if (bibPaths.isEmpty()) return emptyList()
+        val remaining = keys.map { it.lowercase() }.toMutableSet()
+        val out = mutableListOf<BibTeX.Entry>()
+        for (bibPath in bibPaths.asReversed()) {
+            if (remaining.isEmpty()) break
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { src.resolveRelative(bibPath).content() }.getOrNull()
+            } ?: continue
+            val entries = BibTeX.parse(bytes)
+            for (e in entries) {
+                if (e.key.lowercase() in remaining) {
+                    out += e
+                    remaining.remove(e.key.lowercase())
+                }
+            }
+        }
+        return out
+    }
+
+    /** Replace a section (used by narrow edit-back). */
+    fun replaceSection(original: OrgSection, replacement: OrgSection) {
+        val doc = _state.value.doc ?: return
+        commitEdit(doc.replaceNode(original, replacement) as OrgDocument)
+    }
+
+    fun applyEditText(newText: String) {
+        viewModelScope.launch {
+            val newDoc = withContext(Dispatchers.Default) {
+                OrgParser.parse(newText).also { applyDefaultVisibility(it) }
+            }
+            commitEdit(newDoc, serialize = false)
+            scheduleSave(newText)
+        }
+    }
+
+    private fun commitEdit(newDoc: OrgDocument, serialize: Boolean = true) {
+        val old = _state.value.doc
+        if (old != null) {
+            undoStack.add(old)
+            if (undoStack.size > 50) undoStack.removeAt(0)
+            redoStack.clear()
+        }
+        _state.value = _state.value.copy(doc = newDoc, canUndo = undoStack.isNotEmpty(), canRedo = false)
+        if (serialize) scheduleSave(OrgSerializer.serialize(newDoc))
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val current = _state.value.doc ?: return
+        redoStack.add(current)
+        val prev = undoStack.removeAt(undoStack.lastIndex)
+        _state.value = _state.value.copy(
+            doc = prev, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
+        )
+        scheduleSave(OrgSerializer.serialize(prev))
+    }
+
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        val current = _state.value.doc ?: return
+        undoStack.add(current)
+        val next = redoStack.removeAt(redoStack.lastIndex)
+        _state.value = _state.value.copy(
+            doc = next, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
+        )
+        scheduleSave(OrgSerializer.serialize(next))
+    }
+
+    private fun scheduleSave(markup: String) {
+        val src = source as? WritableDataSource ?: return
+        saveJob?.cancel()
+        saveJob = viewModelScope.launch {
+            delay(3000) // debounce, matching the original's auto-save timer
+            try {
+                withContext(Dispatchers.IO) { src.write(markup) }
+                _state.value = _state.value.copy(savedMessage = "Saved")
+            } catch (e: Exception) {
+                _state.value = _state.value.copy(savedMessage = "Save failed: ${e.message}")
+            }
+        }
+    }
+
+    fun showSaved(msg: String?) { _state.value = _state.value.copy(savedMessage = msg) }
+
+    /** Force recomposition after an in-place visibility mutation. */
+    private fun bump() { _state.value = _state.value.copy() }
+
+    companion object {
+        fun factory(app: NotesApp, sourceType: String, sourceArg: String): ViewModelProvider.Factory =
+            viewModelFactory { DocumentViewModel(app, sourceType, sourceArg) }
+    }
+}
+
+/** Apply #+STARTUP visibility defaults to a freshly parsed document. */
+fun applyDefaultVisibility(doc: OrgDocument) {
+    val defaultState = when {
+        doc.startup.showAll || doc.startup.showEverything -> Visibility.content
+        doc.startup.content -> Visibility.content
+        doc.startup.overview -> Visibility.folded
+        else -> Visibility.children
+    }
+    fun apply(section: OrgSection) {
+        val h = section.headline ?: return
+        if (h.visibility == Visibility.unchanged) h.visibility = defaultState
+        section.childrenSections.forEach(::apply)
+    }
+    doc.sections.forEach(::apply)
+}
+
+fun viewModelFactory(init: () -> ViewModel): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = init() as T
+}

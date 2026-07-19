@@ -1,0 +1,23 @@
+#+STARTUP: showeverything
+
+Sample org tables for the table renderer.
+
+* Table Renders Correctly
+|-------+-------|
+| ~Text | -Text |
+|-------+-------|
+|   +5+ |   -10 |
+|-------+-------|
+
+* Tables Render Incorrectly
+|------+------|
+| Text | Text |
+|------+------|
+|   +5 |  -10 |
+|------+------|
+
+|-------+------|
+| +Text | Text |
+|-------+------|
+|     5 |  -10 |
+|-------+------|

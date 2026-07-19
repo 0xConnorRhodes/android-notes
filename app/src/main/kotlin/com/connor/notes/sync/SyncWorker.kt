@@ -1,0 +1,47 @@
+package com.connor.notes.sync
+
+import android.content.Context
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.connor.notes.NotesApp
+import com.connor.notes.notifications.AgendaWorker
+import java.util.concurrent.TimeUnit
+
+/** Periodic background sync — calls [CouchSync.pullOnce] to catch up the
+ *  `notes` database while the app is closed. Mirrors the `notes` app's
+ *  SyncWorker and the original's in-process longpoll (which only runs while the app
+ *  is foreground). */
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val app = NotesApp.get(applicationContext)
+        val sync = app.sync ?: return Result.retry()
+        return try {
+            if (sync.pullOnce()) Result.success() else Result.retry()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+}
+
+/** Schedules the periodic sync + agenda-notification workers. Call once from
+ *  [com.connor.notes.NotesApp.onCreate]. Uses KEEP so re-calling is
+ *  idempotent. */
+object BackgroundScheduler {
+    private const val SYNC_WORK = "the Kotlin port-sync"
+    private const val AGENDA_WORK = "the Kotlin port-agenda"
+
+    fun init(context: Context) {
+        val wm = WorkManager.getInstance(context)
+        wm.enqueueUniquePeriodicWork(
+            SYNC_WORK, ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).build(),
+        )
+        wm.enqueueUniquePeriodicWork(
+            AGENDA_WORK, ExistingPeriodicWorkPolicy.KEEP,
+            PeriodicWorkRequestBuilder<AgendaWorker>(1, TimeUnit.HOURS).build(),
+        )
+    }
+}

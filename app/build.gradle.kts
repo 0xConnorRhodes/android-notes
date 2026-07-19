@@ -2,7 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.google.devtools.ksp")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 android {
@@ -14,37 +14,35 @@ android {
         applicationId = "com.connor.notes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "11"
+        versionCode = 1
+        versionName = "1"
         vectorDrawables { useSupportLibrary = true }
-        buildConfigField(
-            "String",
-            "COUCH_URL",
-            "\"https://db.example.com\""
-        )
-        buildConfigField(
-            "String",
-            "COUCH_USER",
-            "\"connor\""
-        )
+
+        // CouchDB sync credentials — same `notes` database as the Flutter the original app,
+        // the Kotlin `notes` app, and the the desktop sync daemon daemon. Rotate in lockstep
+        // with apps/android/notes/app/build.gradle.kts and secrets.yaml.
+        buildConfigField("String", "COUCH_URL", "\"https://db.example.com\"")
+        buildConfigField("String", "COUCH_DB", "\"notes\"")
+        buildConfigField("String", "COUCH_USER", "\"connor\"")
         buildConfigField(
             "String",
             REDACTEDREDACTED=\""
         )
-        // Content hash of the app source, passed by scripts/android-release as
-        // -Papp.sourceHash. Baked into the APK so the release script can verify
-        // the built APK matches the source it was invoked against (see
-        // read_apk_source_hash). Defaults to "dev" for normal local builds.
-        buildConfigField(
-            "String",
-            "SOURCE_HASH",
-            "\"SRCHASH:" + providers.gradleProperty("app.sourceHash").getOrElse("dev") + "\""
-        )
+        buildConfigField("String", "COUCH_DEVICE", "\"phone-the Kotlin port\"")
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            java.srcDirs("src/main/kotlin")
+        }
+        getByName("test") {
+            java.srcDirs("src/test/kotlin")
         }
     }
 
@@ -70,20 +68,30 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
-    // HTTP client
+    // Navigation
+    implementation("androidx.navigation:navigation-compose:2.8.5")
+
+    // Preferences persistence
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+
+    // HTTP client (CouchDB sync)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
-    // Room (local cache + offline write queue)
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // Serialization (sync state, remembered files)
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
-    // WorkManager (periodic + on-demand sync)
+    // WorkManager (background sync)
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+
+    // Image loading (remote image links in org docs)
+    implementation("io.coil-kt:coil-compose:2.7.0")
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-tooling-preview")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
 }
