@@ -19,6 +19,7 @@ import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.Visibility
 import com.connor.notes.org.applyDefaultVisibility
+import com.connor.notes.org.analyze
 import com.connor.notes.org.bibliographies
 import com.connor.notes.org.recalculateHeadlineStats
 import com.connor.notes.org.recalculateListStats
@@ -107,12 +108,38 @@ class DocumentViewModel(
                 val resolved = runCatching {
                     withContext(Dispatchers.IO) { doc.resolveTransclusions(src) }
                 }.getOrDefault(doc)
+                // Pre-flight the analysis the renderer depends on. If the engine
+                // throws on this note, surface a readable error (with telemetry)
+                // instead of letting it crash during Compose rendering.
+                runCatching { analyze(resolved) }.onFailure { e ->
+                    com.connor.notes.telemetry.Telemetry.event(
+                        "note_render_error",
+                        mapOf(
+                            "path" to sourceArg, "phase" to "analyze",
+                            "error" to (e.message ?: e.toString()),
+                            "stack" to e.stackTraceToString(),
+                        ),
+                    )
+                    _state.value = DocumentUiState(
+                        loading = false,
+                        title = doc.title ?: src.name,
+                        error = "Could not render this note: ${e.message ?: e.javaClass.simpleName}.",
+                    )
+                    return@launch
+                }
                 _state.value = DocumentUiState(
                     loading = false,
                     title = doc.title ?: src.name,
                     doc = resolved,
                 )
+                com.connor.notes.telemetry.Telemetry.event(
+                    "note_open", mapOf("path" to sourceArg, "bytes" to text.length, "type" to sourceType)
+                )
             } catch (e: Exception) {
+                com.connor.notes.telemetry.Telemetry.event(
+                    "note_open_error",
+                    mapOf("path" to sourceArg, "error" to (e.message ?: e.toString())),
+                )
                 _state.value = DocumentUiState(loading = false, error = e.message ?: e.toString())
             }
         }

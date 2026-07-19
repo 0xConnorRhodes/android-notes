@@ -100,6 +100,7 @@ fun DocumentScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
+    var renderError by remember { mutableStateOf<String?>(null) }
 
     // Reader-mode / text-scale / font: bound to persisted prefs (defaults).
     val readerMode = prefs.readerMode
@@ -118,9 +119,23 @@ fun DocumentScreen(
         state.savedMessage?.let { snackbar.showSnackbar(it); vm.showSaved(null) }
     }
 
-    val analysis = remember(state.doc) { state.doc?.let { com.connor.notes.org.analyze(it) } }
+    val analysis = remember(state.doc) {
+        runCatching { state.doc?.let { com.connor.notes.org.analyze(it) } }
+            .getOrElse { renderError = it.message ?: it.toString(); null }
+    }
     val rows = remember(state.doc, state.filter) {
-        state.doc?.let { flattenDocument(it, state.filter) } ?: emptyList()
+        runCatching {
+            state.doc?.let { flattenDocument(it, state.filter) } ?: emptyList()
+        }.getOrElse { renderError = it.message ?: it.toString(); emptyList() }
+    }
+    // Report a renderer failure once (don't spam telemetry on recomposition).
+    LaunchedEffect(renderError) {
+        renderError?.let {
+            com.connor.notes.telemetry.Telemetry.event(
+                "note_render_error",
+                mapOf("path" to vm.sourceArg, "phase" to "render", "error" to it),
+            )
+        }
     }
     val matchedIndices by remember(rows, state.searchQuery) {
         derivedStateOf {
@@ -215,6 +230,11 @@ fun DocumentScreen(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 state.loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 4.dp))
+                renderError != null -> Text(
+                    "Could not render this note.\n\n$renderError",
+                    Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.error,
+                )
                 state.error != null -> Text("Error: ${state.error}", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                 state.doc != null -> Column(Modifier.fillMaxSize()) {
                     if (state.remoteChanged) RemoteChangeBanner(

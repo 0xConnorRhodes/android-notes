@@ -35,9 +35,10 @@ app/src/main/kotlin/com/connor/notes/
     document/          # DocumentScreen + OrgRenderer (the Compose AST renderer)
     editor/            # plain-text editor (save → push)
     settings/          # theme + policy toggles
-  NotesApp.kt          # app container (Preferences + CouchSync)
+  NotesApp.kt          # app container (Preferences + CouchSync + notesDir + crash handler)
+  telemetry/Telemetry.kt  # best-effort event + crash reporting → the original app_kotlin_telemetry CouchDB DB
   MainActivity.kt
-app/src/test/kotlin/   # JVM unit tests (parser + merge): ./gradlew :app:test
+app/src/test/kotlin/   # JVM unit tests (parser, merge, note listing, engine robustness): ./gradlew :app:test
 ```
 
 ## Sync credentials

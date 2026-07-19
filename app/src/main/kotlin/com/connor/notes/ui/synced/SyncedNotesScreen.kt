@@ -49,12 +49,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.connor.notes.NotesApp
-import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.NoteEntry
+import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.sync.SyncStatus
+import com.connor.notes.sync.listOrgFiles
 import com.connor.notes.ui.QuickActions
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,7 +66,11 @@ import java.util.Locale
 /** The app home: the list of CouchDB-synced notes (the same `notes` database
  *  the Flutter the original app, the `notes` app, and the daemon replicate). Shows live
  *  sync status, lets the user refresh, open a note, or create a new one. This
- *  is the launch screen — the whole app is oriented around synced notes. */
+ *  is the launch screen — the whole app is oriented around synced notes.
+ *
+ *  The list is read straight off disk ([NotesApp.notesDir]) so it appears
+ *  instantly on launch and survives offline restarts — it does NOT wait for
+ *  the (async) sync engine to finish bootstrapping. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SyncedNotesScreen(
@@ -74,7 +82,6 @@ fun SyncedNotesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sync = app.sync
     var menuOpen by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     var createTriggered by remember { mutableStateOf(false) }
@@ -127,17 +134,7 @@ fun SyncedNotesScreen(
             }
         },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            if (sync == null) {
-                Text(
-                    "Sync engine starting…",
-                    modifier = Modifier.padding(24.dp),
-                    color = MaterialTheme.colorScheme.outline,
-                )
-            } else {
-                SyncedContent(sync = sync, onOpenNote = onOpenNote)
-            }
-        }
+        NotesList(app = app, onOpenNote = onOpenNote, modifier = Modifier.fillMaxSize().padding(padding))
     }
 
     if (showCreate) {
@@ -161,88 +158,107 @@ fun SyncedNotesScreen(
 }
 
 @Composable
-private fun SyncedContent(sync: CouchSync, onOpenNote: (String) -> Unit) {
-    val context = LocalContext.current
+private fun NotesList(
+    app: NotesApp,
+    onOpenNote: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val scope = rememberCoroutineScope()
-    val snapshot by sync.snapshot.collectAsState()
     val notes = remember { mutableStateListOf<NoteEntry>() }
     var lastTopPath by remember { mutableStateOf<String?>(null) }
     val df = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
-    LaunchedEffect(snapshot) {
-        // Re-list whenever a sync cycle completes (the snapshot bumps on every
-        // pull/push), so the list reflects the latest on-disk state.
-        notes.clear()
-        notes.addAll(sync.listNotes())
-        // Refresh the launcher "top note" quick-action only when the top note
-        // actually changes (not on every snapshot bump).
-        val top = notes.firstOrNull()?.path
+    // Observe sync attachment so the status row recomposes once the engine is
+    // ready (app.sync is a plain var — reading it alone wouldn't trigger it).
+    val syncReady by app.syncReady.collectAsState()
+    val sync = if (syncReady) app.sync else null
+    val snapshotFlow = remember(sync) {
+        sync?.snapshot ?: kotlinx.coroutines.flow.MutableStateFlow(SyncSnapshot())
+    }
+    val snapshot by snapshotFlow.collectAsState()
+
+    suspend fun reload() {
+        val listed = withContext(Dispatchers.IO) { listOrgFiles(app.notesDir) }
+        notes.clear(); notes.addAll(listed)
+        val top = listed.firstOrNull()?.path
         if (top != lastTopPath) {
             lastTopPath = top
-            runCatching { QuickActions.publish(context) }
+            runCatching { QuickActions.publish(app) }
         }
     }
 
-    SyncStatusRow(snapshot.status, snapshot.noteCount, snapshot.pendingPushes, snapshot.lastError)
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.End,
-    ) {
-        IconButton(onClick = { scope.launch { sync.pullOnce() } }) {
-            Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
-        }
+    // Initial disk read + refresh whenever a sync cycle completes and on resume.
+    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(snapshot) { reload() }
+    LifecycleResumeEffect(Unit) {
+        scope.launch { reload() }
+        onPauseOrDispose {}
     }
-    HorizontalDivider()
-    if (notes.isEmpty()) {
-        Column(
-            modifier = Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                "No synced notes yet.",
-                color = MaterialTheme.colorScheme.outline,
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Tap + to create one.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.outline,
-            )
-        }
-    } else {
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(notes, key = { it.path }) { entry ->
-                ListItem(
-                    headlineContent = {
-                        Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    },
-                    supportingContent = {
-                        Text(
-                            entry.path + " · " + df.format(Date(entry.modified)),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    leadingContent = { Icon(Icons.Filled.Description, null) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenNote(entry.path) },
+
+    Column(modifier = modifier) {
+        SyncStatusRow(
+            status = if (sync != null) snapshot.status else null,
+            noteCount = notes.size,
+            pending = snapshot.pendingPushes,
+            error = snapshot.lastError,
+            onRefresh = { scope.launch { app.sync?.pullOnce(); reload() } },
+        )
+        HorizontalDivider()
+        if (notes.isEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("No synced notes yet.", color = MaterialTheme.colorScheme.outline)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Tap + to create one.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
                 )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                items(notes, key = { it.path }) { entry ->
+                    ListItem(
+                        headlineContent = {
+                            Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        },
+                        supportingContent = {
+                            Text(
+                                entry.path + " · " + df.format(Date(entry.modified)),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        leadingContent = { Icon(Icons.Filled.Description, null) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenNote(entry.path) },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SyncStatusRow(status: SyncStatus, noteCount: Int, pending: Int, error: String?) {
+private fun SyncStatusRow(
+    status: SyncStatus?,
+    noteCount: Int,
+    pending: Int,
+    error: String?,
+    onRefresh: () -> Unit,
+) {
     val color = when (status) {
-        SyncStatus.idle -> MaterialTheme.colorScheme.outline
+        null, SyncStatus.idle -> MaterialTheme.colorScheme.outline
         SyncStatus.syncing -> MaterialTheme.colorScheme.primary
         SyncStatus.error, SyncStatus.offline -> MaterialTheme.colorScheme.error
     }
     val label = when (status) {
+        null -> "Opening notes…"
         SyncStatus.idle -> "Up to date"
         SyncStatus.syncing -> "Syncing…"
         SyncStatus.error -> "Sync error"
@@ -254,14 +270,18 @@ private fun SyncStatusRow(status: SyncStatus, noteCount: Int, pending: Int, erro
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = color)
-        Column(horizontalAlignment = Alignment.End) {
-            Text("$noteCount notes", style = MaterialTheme.typography.bodySmall)
-            if (pending > 0) Text("$pending pending", style = MaterialTheme.typography.bodySmall, color = color)
-            // Only surface the detail for genuine server errors — "Offline" is
-            // already conveyed by the label, and idle/syncing never carry one
-            // (the engine clears stale errors on recovery).
-            if (status == SyncStatus.error && !error.isNullOrEmpty()) {
-                Text(error, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(horizontalAlignment = Alignment.End) {
+                Text("$noteCount notes", style = MaterialTheme.typography.bodySmall)
+                if (pending > 0) {
+                    Text("$pending pending", style = MaterialTheme.typography.bodySmall, color = color)
+                }
+                if (status == SyncStatus.error && !error.isNullOrEmpty()) {
+                    Text(error, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1)
+                }
+            }
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
             }
         }
     }

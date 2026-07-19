@@ -164,6 +164,9 @@ class CouchSync private constructor(
         state.setLastSeq(startSeq)
         refreshNoteCount()
         Log.i(TAG, "bootstrap applied $applied notes, seq=$startSeq")
+        com.connor.notes.telemetry.Telemetry.event(
+            "sync_bootstrap", mapOf("notes" to applied, "seq" to startSeq)
+        )
     }
 
     private suspend fun catchUp() {
@@ -186,6 +189,9 @@ class CouchSync private constructor(
             } catch (e: Exception) {
                 warn("longpoll error", e)
                 emit(status = SyncStatus.error, lastError = friendlyError(e))
+                com.connor.notes.telemetry.Telemetry.event(
+                    "sync_error", mapOf("phase" to "longpoll", "error" to (e.message ?: e.toString()))
+                )
                 retryDelay()
             }
         }
@@ -358,17 +364,7 @@ class CouchSync private constructor(
     // --- Local surface ---------------------------------------------------
 
     suspend fun listNotes(): List<NoteEntry> = withContext(Dispatchers.IO) {
-        val entries = mutableListOf<NoteEntry>()
-        val root = notesDir.canonicalPath
-        notesDir.walkTopDown().forEach { f ->
-            if (!f.isFile) return@forEach
-            val rel = f.canonicalPath.removePrefix(root.removeSuffix("/") + "/")
-            if (rel.startsWith(".")) return@forEach
-            if (!rel.endsWith(".org")) return@forEach
-            if (rel.contains(".conflict.")) return@forEach
-            entries += NoteEntry(rel, f, f.lastModified(), f.length())
-        }
-        entries.sortedByDescending { it.modified }
+        listOrgFiles(notesDir)
     }
 
     fun localFile(relPath: String): File = File(notesDir, relPath)
@@ -429,4 +425,24 @@ class CouchSync private constructor(
     private fun warn(msg: String, e: Throwable) {
         Log.w(TAG, "$msg: $e")
     }
+}
+
+/** List the synced `.org` notes under [dir], newest-first. Pure file IO — no
+ *  network, no sync engine required — so the home screen can call it on launch
+ *  before [CouchSync] is ready and survive offline restarts. Skips dotfiles,
+ *  non-`.org` files, and `.conflict.` snapshots. */
+fun listOrgFiles(dir: File): List<NoteEntry> {
+    val entries = mutableListOf<NoteEntry>()
+    val root = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+    runCatching {
+        dir.walkTopDown().forEach { f ->
+            if (!f.isFile) return@forEach
+            val rel = f.canonicalPath.removePrefix(root.removeSuffix("/") + "/")
+            if (rel.startsWith(".")) return@forEach
+            if (!rel.endsWith(".org")) return@forEach
+            if (rel.contains(".conflict.")) return@forEach
+            entries += NoteEntry(rel, f, f.lastModified(), f.length())
+        }
+    }
+    return entries.sortedByDescending { it.modified }
 }

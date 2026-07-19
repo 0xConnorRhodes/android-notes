@@ -6,10 +6,14 @@ import android.util.Log
 import com.connor.notes.data.Preferences
 import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.CouchSyncConfig
+import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.QuickActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -24,10 +28,25 @@ class NotesApp : Application() {
     lateinit var preferences: Preferences
         private set
 
+    /** The on-disk synced-notes directory. Created synchronously in [onCreate]
+     *  so the home screen can list notes from disk *immediately* on launch —
+     *  before the (async) sync engine is ready. The sync engine materializes
+     *  .org files here; they persist across restarts, so the list survives even
+     *  when the device is offline or the engine is mid-bootstrap. */
+    lateinit var notesDir: File
+        private set
+
     /** The CouchDB sync engine. Created eagerly; starts its longpoll loop on
      *  first foreground. Null only in unit tests. */
     var sync: CouchSync? = null
         private set
+
+    /** Flips true once [sync] is attached, so Compose screens that read
+     *  [sync] (a plain var) still recompose when it becomes available —
+     *  otherwise the home screen would never notice the engine finished
+     *  bootstrapping and would stay stuck on a placeholder. */
+    private val _syncReady = MutableStateFlow(false)
+    val syncReady: StateFlow<Boolean> = _syncReady.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -38,20 +57,43 @@ class NotesApp : Application() {
         super.onCreate()
         instance = this
         preferences = Preferences(this)
+        // Local notes dir is cheap to create and must exist before the home
+        // screen tries to list it — do it on the main thread, up front.
+        notesDir = File(filesDir, "notes").apply { mkdirs() }
+
+        // Telemetry + crash capture first, so even an early crash is logged.
+        Telemetry.init(this)
+        Telemetry.flushPendingCrash()
+        Telemetry.event("app_open")
+        installCrashHandler()
+
         scope.launch {
             try {
-                val notesDir = File(filesDir, "notes")
                 val s = CouchSync.create(notesDir, CouchSyncConfig.default)
                 sync = s
+                _syncReady.value = true
                 s.start()
             } catch (e: Exception) {
                 Log.e(TAG, "Failed to create CouchSync", e)
+                Telemetry.event("sync_start_error", mapOf("error" to (e.message ?: e.toString())))
             }
         }
         // Schedule periodic background sync + agenda reminders (idempotent).
         runCatching { com.connor.notes.sync.BackgroundScheduler.init(this) }
         // Publish launcher quick actions (New note / top recent).
         runCatching { QuickActions.publish(this) }
+    }
+
+    /** Capture every uncaught exception, ship the stack trace to the telemetry
+     *  DB, then defer to the platform's default handler (which terminates the
+     *  process). The report is persisted locally first so it survives even if
+     *  the network call fails mid-crash. */
+    private fun installCrashHandler() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching { Telemetry.reportCrash(thread, throwable) }
+            previous?.uncaughtException(thread, throwable)
+        }
     }
 
     /** Re-nudge the sync loop (idempotent) on app foreground. */

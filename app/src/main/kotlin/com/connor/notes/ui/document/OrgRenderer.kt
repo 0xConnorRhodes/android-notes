@@ -557,14 +557,19 @@ private fun renderInline(
     nodes: List<OrgNode>,
     settings: OrgRenderSettings,
     searchQuery: SearchQuery?,
-): AnnotatedString = buildAnnotatedString {
-    val sb = StringBuilder()
-    nodes.forEach { appendInline(it, settings, sb) }
-    if (searchQuery != null && sb.isNotEmpty()) {
-        for (range in searchQuery.matches(sb.toString())) {
-            addStyle(SpanStyle(background = Color(0x66FFEB3B)), range.first, range.last + 1)
+): AnnotatedString = runCatching {
+    buildAnnotatedString {
+        val sb = StringBuilder()
+        nodes.forEach { appendInline(it, settings, sb) }
+        if (searchQuery != null && sb.isNotEmpty()) {
+            for (range in searchQuery.matches(sb.toString())) {
+                addStyle(SpanStyle(background = Color(0x66FFEB3B)), range.first, range.last + 1)
+            }
         }
     }
+}.getOrElse {
+    // Defensive: never let an inline-rendering hiccup crash the whole screen.
+    AnnotatedString(nodes.joinToString("") { runCatching { it.toPlainText() }.getOrElse { "" } })
 }
 
 private fun AnnotatedString.Builder.appendInline(node: OrgNode, settings: OrgRenderSettings, sb: StringBuilder) {
