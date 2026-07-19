@@ -75,7 +75,16 @@ data class OrgHeadline(
         get() = title + listOfNotNull(planning, propertyDrawer)
 }
 
-enum class Visibility { folded, children, content, unchanged }
+/** Visibility (fold) state of a headline. Mirrors the upstream Flutter package's
+ *  `OrgVisibilityState` (lib/src/folding.dart), which is what the Flutter
+ *  the original's `the upstream Flutter package` package uses to drive folding:
+ *  - [folded]   — only this headline (org "overview")
+ *  - [contents] — this headline + all descendant headlines (no body text)
+ *  - [children] — headline + body + direct child sections
+ *  - [subtree]  — headline + body + entire subtree expanded
+ *  - [hidden]   — not shown at all (sparse-tree filtering)
+ *  - [unchanged] — sentinel for "not yet initialized" by applyDefaultVisibility. */
+enum class Visibility { folded, contents, children, subtree, hidden, unchanged }
 
 /** `[2024-01-02 Wed]` and ranges/repeats/active-ness. */
 data class OrgTimestamp(

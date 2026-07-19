@@ -42,23 +42,31 @@ import coil.request.ImageRequest
 
 /** A tappable + selectable annotated text. Compose's [SelectionContainer] gives
  *  copy/select within a single rendered text (the closest analogue to Flutter's
- *  `SelectionArea` over a sliver list), while a [pointerInput] maps taps to the
- *  annotation at the touched offset so links/timestamps/citations still fire. */
+ *  `SelectionArea` over a sliver list), while a single [pointerInput] maps taps
+ *  and long-presses to the annotation at the touched offset so
+ *  links/timestamps/citations still fire and headlines can be long-pressed to
+ *  narrow. Using one `detectTapGestures` (onTap + onLongPress together) avoids
+ *  the gesture-competition that previously swallowed long-presses. */
 @Composable
 fun SelectableAnnotatedText(
     text: AnnotatedString,
     style: TextStyle,
     modifier: Modifier = Modifier,
     onClick: ((Int) -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val tapModifier = if (onClick != null) {
-        Modifier.pointerInput(text) {
-            detectTapGestures { offset ->
-                val lr = layoutResult ?: return@detectTapGestures
-                val pos = lr.getOffsetForPosition(offset)
-                onClick(pos)
-            }
+    val tapModifier = if (onClick != null || onLongClick != null) {
+        Modifier.pointerInput(text, onClick, onLongClick) {
+            detectTapGestures(
+                onTap = { offset ->
+                    val cb = onClick ?: return@detectTapGestures
+                    val lr = layoutResult ?: return@detectTapGestures
+                    val pos = lr.getOffsetForPosition(offset)
+                    cb(pos)
+                },
+                onLongPress = { onLongClick?.invoke() },
+            )
         }
     } else Modifier
     androidx.compose.foundation.text.selection.SelectionContainer {

@@ -123,7 +123,7 @@ fun DocumentScreen(
         runCatching { state.doc?.let { com.connor.notes.org.analyze(it) } }
             .getOrElse { renderError = it.message ?: it.toString(); null }
     }
-    val rows = remember(state.doc, state.filter) {
+    val rows = remember(state.doc, state.filter, state.revision) {
         runCatching {
             state.doc?.let { flattenDocument(it, state.filter) } ?: emptyList()
         }.getOrElse { renderError = it.message ?: it.toString(); emptyList() }

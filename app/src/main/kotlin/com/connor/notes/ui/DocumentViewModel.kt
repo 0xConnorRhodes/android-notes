@@ -21,6 +21,8 @@ import com.connor.notes.org.Visibility
 import com.connor.notes.org.applyDefaultVisibility
 import com.connor.notes.org.analyze
 import com.connor.notes.org.bibliographies
+import com.connor.notes.org.cycleVisibilityGlobal
+import com.connor.notes.org.cycleVisibilityOf
 import com.connor.notes.org.recalculateHeadlineStats
 import com.connor.notes.org.recalculateListStats
 import com.connor.notes.org.replaceNode
@@ -49,6 +51,12 @@ data class DocumentUiState(
     val filter: FilterData = FilterData(),
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
+    /** Monotonic counter bumped on in-place visibility mutations so the
+     *  StateFlow actually emits (visibility is mutated on the same OrgDocument
+     *  instance, so a plain `copy()` is structurally `==` to the previous
+     *  value and StateFlow would silently drop it — which is why folding and
+     *  the global visibility cycle used to do nothing). */
+    val revision: Int = 0,
 )
 
 /** Resolves a [sourceType]/[sourceArg] pair into a concrete [DataSource]. */
@@ -163,24 +171,21 @@ class DocumentViewModel(
 
     // --- Visibility (view toggle, NOT an undoable edit) ------------------
 
-    fun cycleVisibility() {
+    /** Toolbar action: cycle the whole document's visibility, mirroring
+     *  the upstream Flutter package's `OrgController.cycleVisibility()`. Long-press the toolbar
+     *  button to jump straight to fully expanded (subtree). */
+    fun cycleVisibility(toSubtree: Boolean = false) {
         val doc = _state.value.doc ?: return
-        doc.sections.forEach { s -> s.headline?.let { cycleSectionVisibility(it) } }
+        doc.cycleVisibilityGlobal(if (toSubtree) Visibility.subtree else null)
         bump()
     }
 
+    /** Headline tap: cycle this section's subtree visibility, mirroring
+     *  the upstream Flutter package's `OrgController.cycleVisibilityOf()`. */
     fun toggleSection(section: OrgSection) {
-        section.headline?.let { cycleSectionVisibility(it) }
+        val doc = _state.value.doc ?: return
+        doc.cycleVisibilityOf(section)
         bump()
-    }
-
-    private fun cycleSectionVisibility(h: com.connor.notes.org.OrgHeadline) {
-        h.visibility = when (h.visibility) {
-            Visibility.folded -> Visibility.children
-            Visibility.children -> Visibility.folded
-            Visibility.content -> Visibility.folded
-            Visibility.unchanged -> Visibility.children
-        }
     }
 
     // --- Search / filter -------------------------------------------------
@@ -313,8 +318,11 @@ class DocumentViewModel(
 
     fun showSaved(msg: String?) { _state.value = _state.value.copy(savedMessage = msg) }
 
-    /** Force recomposition after an in-place visibility mutation. */
-    private fun bump() { _state.value = _state.value.copy() }
+    /** Force recomposition after an in-place visibility mutation. Bumps a
+     *  revision counter so the StateFlow emits a distinct value. */
+    private fun bump() {
+        _state.value = _state.value.copy(revision = _state.value.revision + 1)
+    }
 
     companion object {
         fun factory(app: NotesApp, sourceType: String, sourceArg: String): ViewModelProvider.Factory =

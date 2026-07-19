@@ -218,18 +218,112 @@ fun OrgHeadline.withCycledTodo(settings: TodoSettings): OrgHeadline {
     return copy(keyword = next)
 }
 
-/** Apply #+STARTUP visibility defaults to a freshly parsed document. */
+/** Apply #+STARTUP visibility defaults to a freshly parsed document.
+ *
+ *  Matches the upstream Flutter package's `OrgSettings.startupFolded` mapping
+ *  (lib/src/settings.dart) and its default of `folded` (overview):
+ *  - `overview`         -> folded
+ *  - `content`          -> contents   (all headlines, no body)
+ *  - `showall`/`showeverything` -> subtree
+ *  - (no #+STARTUP)     -> folded      (the upstream Flutter package's `_kDefaultVisibilityState`)
+ *
+ *  Headlines tagged ARCHIVE default to folded regardless (the upstream Flutter package folds
+ *  archives on init). */
 fun applyDefaultVisibility(doc: OrgDocument) {
     val defaultState = when {
-        doc.startup.showAll || doc.startup.showEverything -> Visibility.content
-        doc.startup.content -> Visibility.content
+        doc.startup.showAll || doc.startup.showEverything -> Visibility.subtree
+        doc.startup.content -> Visibility.contents
         doc.startup.overview -> Visibility.folded
-        else -> Visibility.children
+        else -> Visibility.folded
     }
     fun apply(section: OrgSection) {
         val h = section.headline ?: return
-        if (h.visibility == Visibility.unchanged) h.visibility = defaultState
+        if (h.visibility == Visibility.unchanged) {
+            val isArchive = h.tags.any { it.equals("ARCHIVE", ignoreCase = false) }
+            h.visibility = if (isArchive) Visibility.folded else defaultState
+        }
         section.childrenSections.forEach(::apply)
     }
     doc.sections.forEach(::apply)
+}
+
+// ---------------------------------------------------------------------------
+// Visibility cycling — a faithful port of the upstream Flutter package's `folding.dart`
+// (`OrgVisibilityStateCycling`) + the controller logic in `controller.dart`
+// (`_cycleVisibility` / `_cycleVisibilityOf`).
+// ---------------------------------------------------------------------------
+
+/** A section is "empty" (for cycling purposes) if it has neither body content
+ *  nor child sections — mirrors the upstream Flutter package `OrgSection.isEmpty`. */
+val OrgSection.isEmpty: Boolean
+    get() = childrenSections.isEmpty() && body.none { it !is OrgSection }
+
+/** Global cycle: folded -> contents -> subtree -> folded.
+ *  (`children` also collapses to `folded`; `hidden` is sticky for sparse trees.) */
+fun Visibility.cycleGlobal(): Visibility = when (this) {
+    Visibility.folded -> Visibility.contents
+    Visibility.contents -> Visibility.subtree
+    Visibility.subtree, Visibility.children -> Visibility.folded
+    Visibility.hidden -> Visibility.hidden
+    Visibility.unchanged -> Visibility.contents
+}
+
+/** Per-headline subtree cycle: folded -> children -> subtree -> folded.
+ *  Mirrors `OrgVisibilityState.cycleSubtree(empty)`. */
+fun Visibility.cycleSubtree(empty: Boolean): Visibility = when (this) {
+    Visibility.folded -> Visibility.children
+    Visibility.contents -> if (empty) Visibility.subtree else Visibility.folded
+    Visibility.children -> if (empty) Visibility.folded else Visibility.subtree
+    Visibility.subtree -> Visibility.folded
+    Visibility.hidden -> Visibility.hidden
+    Visibility.unchanged -> Visibility.children
+}
+
+/** State to apply to a section's descendants when the section itself cycles.
+ *  Mirrors `OrgVisibilityState.subtreeState`. */
+fun Visibility.subtreeState(): Visibility = when (this) {
+    Visibility.folded, Visibility.contents, Visibility.children -> Visibility.folded
+    Visibility.subtree -> Visibility.subtree
+    Visibility.hidden, Visibility.unchanged -> this
+}
+
+private fun OrgHeadline.isArchiveTag(): Boolean =
+    tags.any { it.equals("ARCHIVE", ignoreCase = false) }
+
+/** Cycle the visibility of EVERY section in the document (the toolbar action).
+ *  Mirrors the upstream Flutter package `OrgController.cycleVisibility()`: if all non-archive
+ *  sections share one state, advance to the next global state; otherwise jump
+ *  to folded (overview). Archive sections that are folded stay folded. */
+fun OrgDocument.cycleVisibilityGlobal(to: Visibility? = null) {
+    val participating = allSections().filterNot { it.headline?.isArchiveTag() == true }
+    val states = participating.mapNotNull { it.headline?.visibility }.toSet()
+    val current = if (states.size == 1) states.single() else null
+    var next = to ?: current?.cycleGlobal() ?: Visibility.folded
+    if (next == current) return
+    allSections().forEach { s ->
+        val h = s.headline ?: return@forEach
+        if (h.isArchiveTag() && h.visibility == Visibility.folded) return@forEach
+        h.visibility = next
+    }
+}
+
+/** Cycle the visibility of a single section's subtree (a headline tap).
+ *  Mirrors the upstream Flutter package `OrgController.cycleVisibilityOf()`: the section itself
+ *  advances through folded -> children -> subtree -> folded, and every
+ *  descendant is set to the cycled [subtreeState]. */
+fun OrgDocument.cycleVisibilityOf(section: OrgSection) {
+    val h = section.headline ?: return
+    val empty = section.isEmpty
+    val newVis = h.visibility.cycleSubtree(empty)
+    val descendantState = newVis.subtreeState()
+    section.childrenSections.forEach { sub -> setSubtreeVisibility(sub, descendantState) }
+    h.visibility = newVis
+}
+
+private fun setSubtreeVisibility(section: OrgSection, state: Visibility) {
+    val h = section.headline
+    if (h != null) {
+        if (!(h.isArchiveTag() && h.visibility == Visibility.folded)) h.visibility = state
+    }
+    section.childrenSections.forEach { setSubtreeVisibility(it, state) }
 }

@@ -2,11 +2,10 @@ package com.connor.notes.ui.document
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,20 +18,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.ArrowRight
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LocalContentColor
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -65,6 +62,7 @@ import com.connor.notes.org.OrgText
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.Visibility
 import com.connor.notes.org.OrgInline
+import com.connor.notes.org.isEmpty
 import com.connor.notes.org.toPlainText
 import com.connor.notes.ui.FilterData
 import com.connor.notes.ui.SearchQuery
@@ -76,6 +74,11 @@ data class OrgRenderSettings(
     val remoteImages: Boolean = true,
     val fontFamily: String = "monospace",
 )
+
+/** Base body font size (sp). the original app uses 18sp (Fira Code); we use 16sp as a
+ *  comfortable mobile default. Headlines inherit this size — the upstream Flutter package
+ *  renders headlines at the same size as body text, just bold + level-colored. */
+private const val BASE_FONT_SP = 16
 
 private fun fontFamilyFor(name: String): FontFamily = when (name) {
     "serif" -> FontFamily.Serif
@@ -127,9 +130,25 @@ private class FootnoteRow(val fn: OrgFootnote, val depth: Int) : RenderRow() {
     override val key get() = fn
     override fun searchText() = fn.toPlainText()
 }
+private class KeywordRow(val kw: com.connor.notes.org.OrgKeyword, val depth: Int) : RenderRow() {
+    override val key get() = kw
+    override fun searchText() = "#+${kw.key}: ${kw.value}"
+}
+private class CommentRow(val comment: com.connor.notes.org.OrgComment, val depth: Int) : RenderRow() {
+    override val key get() = comment
+    override fun searchText() = comment.text
+}
 private class FixedWidthRowData(val text: String)
 
-/** Flatten the document into display rows, applying visibility + filter. */
+/** Flatten the document into display rows, applying visibility + filter.
+ *
+ *  Visibility follows the upstream Flutter package's `OrgSectionWidget` semantics:
+ *  - folded   → headline only (body + children hidden)
+ *  - contents → headline only, but recurse into child sections (so all
+ *               descendant headlines show; body text hidden everywhere)
+ *  - children → headline + body content + child sections (each per own state)
+ *  - subtree  → headline + body + child sections fully expanded
+ *  - hidden   → omitted entirely (sparse-tree filter) */
 fun flattenDocument(
     doc: OrgDocument,
     filter: FilterData = FilterData(),
@@ -142,8 +161,7 @@ fun flattenDocument(
 /** Flatten a single section as a root, fully expanded (for narrow view). */
 fun flattenSubtree(section: OrgSection): List<RenderRow> {
     val out = mutableListOf<RenderRow>()
-    out += HeadlineRow(section, 0)
-    section.body.forEach { flattenNode(it, 1, FilterData(), out) }
+    flattenSectionExpanded(section, 0, out)
     return out
 }
 
@@ -163,19 +181,35 @@ private fun rowKey(row: RenderRow, index: Int): String = when (row) {
     is TableRow -> "t-${row.table.hashCode()}-$index"
     is ListRow -> "l-${row.list.hashCode()}-$index"
     is FootnoteRow -> "f-${row.fn.hashCode()}-$index"
+    is KeywordRow -> "k-${row.kw.hashCode()}-$index"
+    is CommentRow -> "c-${row.comment.hashCode()}-$index"
     is FixedWidthRow -> "w-$index"
     is RuleRow -> "r-$index"
 }
 
 private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
-    if (!filter.isEmpty && !sectionSurvives(section, filter)) return
     val h = section.headline
-    if (h != null) out += HeadlineRow(section, depth)
-    val showBody = h == null || h.visibility == Visibility.children ||
-        h.visibility == Visibility.content || h.visibility == Visibility.unchanged
-    if (showBody) {
-        section.body.forEach { flattenNode(it, depth + 1, filter, out) }
+    if (h != null) {
+        if (h.visibility == Visibility.hidden) return
+        if (!filter.isEmpty && !sectionSurvives(section, filter)) return
+        out += HeadlineRow(section, depth)
     }
+    val showBody = h == null || h.visibility == Visibility.children ||
+        h.visibility == Visibility.subtree || h.visibility == Visibility.unchanged
+    val showChildren = h == null || h.visibility != Visibility.folded && h.visibility != Visibility.hidden
+    if (showBody) {
+        section.body.filter { it !is OrgSection }.forEach { flattenNode(it, depth + 1, filter, out) }
+    }
+    if (showChildren) {
+        section.childrenSections.forEach { flattenSection(it, depth + 1, filter, out) }
+    }
+}
+
+/** Fully-expanded flatten (narrow view): ignore per-section visibility. */
+private fun flattenSectionExpanded(section: OrgSection, depth: Int, out: MutableList<RenderRow>) {
+    if (section.headline != null) out += HeadlineRow(section, depth)
+    section.body.filter { it !is OrgSection }.forEach { flattenNodeExpanded(it, depth + 1, out) }
+    section.childrenSections.forEach { flattenSectionExpanded(it, depth + 1, out) }
 }
 
 private fun flattenNode(node: OrgNode, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
@@ -187,8 +221,17 @@ private fun flattenNode(node: OrgNode, depth: Int, filter: FilterData, out: Muta
         is OrgTable -> out += TableRow(node, depth)
         is OrgRule -> out += RuleRow()
         is com.connor.notes.org.OrgFixedWidth -> out += FixedWidthRow(FixedWidthRowData(node.text), depth)
+        is com.connor.notes.org.OrgKeyword -> out += KeywordRow(node, depth)
+        is com.connor.notes.org.OrgComment -> out += CommentRow(node, depth)
         is OrgFootnote -> out += FootnoteRow(node, depth)
         else -> {}
+    }
+}
+
+private fun flattenNodeExpanded(node: OrgNode, depth: Int, out: MutableList<RenderRow>) {
+    when (node) {
+        is OrgSection -> flattenSectionExpanded(node, depth, out)
+        else -> flattenNode(node, depth, FilterData(), out)
     }
 }
 
@@ -244,6 +287,7 @@ fun OrgDocumentView(
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val rows = flattenDocument(doc, filter)
+    val colors = orgColors()
     val ix = remember(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
         onTimestampTap, onCitationTap, onImageTap, onCycleTodo,
@@ -252,10 +296,10 @@ fun OrgDocumentView(
     }
     LazyColumn(
         state = listState,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
     ) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
-            RenderRowView(rows[i], doc, settings, searchQuery, ix)
+            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
         }
         item { Spacer(Modifier.size(72.dp)) }
     }
@@ -280,12 +324,13 @@ fun OrgSubtreeView(
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val rows = flattenSubtree(section)
+    val colors = orgColors()
     val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo) {
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo)
     }
-    LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+    LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
-            RenderRowView(rows[i], doc, settings, searchQuery, ix)
+            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
         }
         item { Spacer(Modifier.size(72.dp)) }
     }
@@ -298,35 +343,56 @@ private fun RenderRowView(
     settings: OrgRenderSettings,
     searchQuery: SearchQuery?,
     ix: RowInteractions,
+    colors: OrgColors,
 ) {
     when (row) {
-        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix)
-        is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth)
-        is ListRow -> ListComposable(row.list, settings, searchQuery, ix, row.depth)
-        is BlockRow -> BlockComposable(row.block, settings)
-        is TableRow -> TableComposable(row.table, settings)
+        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors)
+        is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth, colors)
+        is ListRow -> ListComposable(row.list, settings, searchQuery, ix, row.depth, colors)
+        is BlockRow -> BlockComposable(row.block, settings, colors)
+        is TableRow -> TableComposable(row.table, settings, colors)
         is RuleRow -> HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
         is FixedWidthRow -> SelectableAnnotatedText(
             text = AnnotatedString(": " + row.fw.text),
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontFamily = FontFamily.Monospace,
-                fontSize = (13 * settings.textScale).sp,
-            ),
+            style = baseTextStyle(settings).copy(color = colors.codeColor),
             modifier = Modifier.padding(start = (row.depth * 4).dp),
+        )
+        is KeywordRow -> SelectableAnnotatedText(
+            text = AnnotatedString("#+${row.kw.key}: ${row.kw.value}"),
+            style = baseTextStyle(settings).copy(color = colors.metaColor),
+            modifier = Modifier.padding(start = (row.depth * 4).dp, top = 1.dp, bottom = 1.dp),
+        )
+        is CommentRow -> SelectableAnnotatedText(
+            text = AnnotatedString("#${row.comment.text}"),
+            style = baseTextStyle(settings).copy(color = colors.metaColor),
+            modifier = Modifier.padding(start = (row.depth * 4).dp, top = 1.dp, bottom = 1.dp),
         )
         is FootnoteRow -> SelectableAnnotatedText(
             text = AnnotatedString("[fn:${row.fn.label}] " + row.fn.body.joinToString("") { it.toPlainText() }),
-            style = MaterialTheme.typography.bodyLarge.copy(
-                color = MaterialTheme.colorScheme.outline,
-                fontSize = (12 * settings.textScale).sp,
+            style = baseTextStyle(settings).copy(
+                color = colors.footnoteColor,
+                fontSize = ((BASE_FONT_SP - 1) * settings.textScale).sp,
             ),
         )
     }
 }
 
+/** The body text style everything inherits from (the upstream Flutter package's NotesRootWidget
+ *  `style`). Monospace (the original's default Fira Code), BASE sp. */
+@Composable
+private fun baseTextStyle(settings: OrgRenderSettings) = androidx.compose.ui.text.TextStyle(
+    fontFamily = fontFamilyFor(settings.fontFamily),
+    fontSize = (BASE_FONT_SP * settings.textScale).sp,
+    color = MaterialTheme.colorScheme.onSurface,
+)
+
 // --- Headline ---------------------------------------------------------
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/** Render a headline exactly as the upstream Flutter package's `OrgHeadlineWidget` does:
+ *  leading stars (colored by level), the whole line bold and level-colored,
+ *  TODO/DONE keyword in red/green, `[#priority]` in the priority color, tags
+ *  appended inline, and a trailing `...` ellipsis when the section is folded
+ *  (NO arrow icon — that's the "dots, not arrows" the Flutter app shows). */
 @Composable
 private fun HeadlineComposable(
     section: OrgSection,
@@ -334,104 +400,181 @@ private fun HeadlineComposable(
     settings: OrgRenderSettings,
     searchQuery: SearchQuery?,
     ix: RowInteractions,
+    colors: OrgColors,
 ) {
     val headline = section.headline ?: return
-    val base = Modifier
-        .fillMaxWidth()
-        .combinedClickable(onClick = { ix.onToggleSection(section) }, onLongClick = { ix.onLongPressSection(section) })
-        .pointerInput(section) {
-            // Swipe-to-cycle-TODO (the original's section slide action).
-            var acc = 0f
-            var fired = false
-            detectHorizontalDragGestures(
-                onDragStart = { acc = 0f; fired = false },
-                onDragEnd = {},
-            ) { _, dragAmount ->
-                acc += dragAmount
-                if (!fired && acc > 120f) { fired = true; ix.onCycleTodo(section) }
-            }
+    val isArchive = headline.tags.any { it.equals("ARCHIVE", ignoreCase = false) }
+    val levelColor = if (isArchive) colors.codeColor else colors.levelColor(headline.level)
+    val showEllipsis = showEllipsis(section, headline.visibility)
+
+    val annotated = remember(headline, settings, searchQuery, colors, showEllipsis) {
+        buildHeadlineString(headline, settings, searchQuery, colors, levelColor, showEllipsis) { kw ->
+            doc.todoSettings.isDone(kw)
         }
-        .padding(start = (section.headline.level - 1).coerceAtLeast(0).let { it * 4 }.dp, top = 4.dp, bottom = 2.dp)
-    val isDone = headline.keyword != null && doc.todoSettings.isDone(headline.keyword!!)
-    val keywordColor = if (isDone) Color(0xFF2E7D32) else Color(0xFFC62828)
-    val folded = headline.visibility == Visibility.folded
-    Row(verticalAlignment = Alignment.Top, modifier = base) {
-        if (!settings.readerMode) {
-            Icon(
-                imageVector = if (folded) Icons.Filled.ArrowRight else Icons.Filled.ArrowDropDown,
-                contentDescription = if (folded) "Expand" else "Fold",
-                modifier = Modifier.size(18.dp).padding(top = 2.dp),
-                tint = MaterialTheme.colorScheme.outline,
-            )
-            Spacer(Modifier.width(2.dp))
-        }
-        Column(modifier = Modifier.widthIn(max = 1000.dp)) {
-            Row(verticalAlignment = Alignment.Top) {
-                if (headline.keyword != null) {
-                    Text(
-                        headline.keyword!!,
-                        color = keywordColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (14 * settings.textScale).sp,
-                        modifier = Modifier.padding(end = 6.dp),
-                    )
-                }
-                headline.priority?.let {
-                    Text(
-                        "[#$it]",
-                        color = Color(0xFF6A1B9A),
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (14 * settings.textScale).sp,
-                        modifier = Modifier.padding(end = 4.dp),
-                    )
-                }
-                SelectableAnnotatedText(
-                    text = renderInline(headline.title, settings, searchQuery),
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontWeight = FontWeight.Bold,
-                        fontSize = (15 * settings.textScale).sp,
-                        fontFamily = fontFamilyFor(settings.fontFamily),
-                    ),
-                    onClick = { off -> handleInlineClick(headline.title, off, ix) { ix.onToggleSection(section) } },
-                    modifier = Modifier.widthIn(max = 700.dp),
+    }
+    val base = androidx.compose.ui.text.TextStyle(
+        fontFamily = fontFamilyFor(settings.fontFamily),
+        fontSize = (BASE_FONT_SP * settings.textScale).sp,
+        color = levelColor,
+        fontWeight = FontWeight.Bold,
+        lineHeight = ((BASE_FONT_SP * 1.8) * settings.textScale).sp,
+    )
+    // Text layout captured so a tap can be mapped to an offset for inline
+    // link/timestamp/citation dispatch. Gestures live on the PARENT (not on a
+    // child SelectableAnnotatedText) so the headline's tap/long-press/drag all
+    // cooperate — a child pointerInput would consume the initial down and starve
+    // the parent detectors (which is why long-press-to-narrow got swallowed).
+    var layoutResult by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier
+            .fillMaxWidth()
+            // Tap = follow inline link/timestamp/citation else cycle visibility;
+            // long-press = narrow (the original's onSectionLongPress → doNarrow).
+            .pointerInput(section, annotated) {
+                detectTapGestures(
+                    onTap = { offset ->
+                        val pos = layoutResult?.getOffsetForPosition(offset)
+                        if (pos != null) {
+                            dispatchInlineClick(annotated, pos, ix) { ix.onToggleSection(section) }
+                        } else {
+                            ix.onToggleSection(section)
+                        }
+                    },
+                    onLongPress = { ix.onLongPressSection(section) },
                 )
             }
-            headline.planning?.let { PlanningLine(it, settings) }
-            if (!settings.readerMode && headline.tags.isNotEmpty()) {
-                Row(
-                    horizontalArrangement = Arrangement.End,
-                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
-                ) {
-                    headline.tags.forEach { tag ->
-                        Text(
-                            ":$tag:",
-                            color = MaterialTheme.colorScheme.outline,
-                            fontSize = (11 * settings.textScale).sp,
-                            modifier = Modifier
-                                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(3.dp))
-                                .padding(horizontal = 3.dp, vertical = 1.dp),
-                        )
-                        Spacer(Modifier.width(3.dp))
-                    }
+            // Swipe-to-cycle-TODO (the original's section slide action). Lives in its
+            // own pointerInput; a horizontal drag cancels the tap detector above.
+            .pointerInput(section) {
+                var acc = 0f
+                var fired = false
+                detectHorizontalDragGestures(
+                    onDragStart = { acc = 0f; fired = false },
+                    onDragEnd = {},
+                ) { _, dragAmount ->
+                    acc += dragAmount
+                    if (!fired && acc > 120f) { fired = true; ix.onCycleTodo(section) }
                 }
             }
+            .padding(top = 2.dp, bottom = 2.dp),
+    ) {
+        Column(modifier = Modifier.widthIn(max = 1000.dp)) {
+            // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
+            // would turn a long-press into a text-selection gesture and swallow
+            // the narrow long-press above. Headline text isn't selectable as a
+            // result — an acceptable trade so narrow stays reliable.
+            Text(text = annotated, style = base, onTextLayout = { layoutResult = it })
+            headline.planning?.let { PlanningLine(it, settings, colors) }
         }
     }
 }
 
-@Composable
-private fun PlanningLine(planning: OrgPlanning, settings: OrgRenderSettings) {
-    val parts = buildList {
-        planning.scheduled?.let { add("SCHEDULED: ${it.raw}") }
-        planning.deadline?.let { add("DEADLINE: ${it.raw}") }
-        if (!settings.readerMode) planning.closed?.let { add("CLOSED: ${it.raw}") }
+/** Whether the headline should show the org-mode `...` "folded" ellipsis.
+ *  Mirrors the upstream Flutter package `OrgSectionWidget._openEnough`. */
+private fun showEllipsis(section: OrgSection, vis: Visibility): Boolean = when (vis) {
+    Visibility.folded -> !section.isEmpty
+    Visibility.contents -> section.body.any { it !is OrgSection }
+    Visibility.children, Visibility.subtree, Visibility.unchanged -> false
+    Visibility.hidden -> false
+}
+
+private fun buildHeadlineString(
+    headline: OrgHeadline,
+    settings: OrgRenderSettings,
+    searchQuery: SearchQuery?,
+    colors: OrgColors,
+    levelColor: androidx.compose.ui.graphics.Color,
+    showEllipsis: Boolean,
+    isDoneKeyword: (String) -> Boolean,
+): AnnotatedString = runCatching {
+    buildAnnotatedString {
+        // Leading stars (colored by level), then the separating space.
+        val stars = "*".repeat(headline.level.coerceAtLeast(1))
+        withStyle(SpanStyle(color = levelColor)) { append(stars) }
+        append(' ')
+        // TODO/DONE keyword.
+        headline.keyword?.let { kw ->
+            val kc = if (isDoneKeyword(kw)) colors.doneColor else colors.todoColor
+            withStyle(SpanStyle(color = kc)) { append(kw) }
+            append(' ')
+        }
+        // Priority [#A].
+        headline.priority?.let { p ->
+            withStyle(SpanStyle(color = colors.priorityColor)) { append("[#$p]") }
+            append(' ')
+        }
+        // Title (inline markup/links/timestamps, level-colored by inheritance).
+        // Track the title's plain text in `sb` so search highlights can be
+        // applied at the correct absolute offsets (offset by the prefix length).
+        val titleStart = this.length
+        val titleSb = StringBuilder()
+        appendInlineNodes(headline.title, settings, colors, titleSb, searchQuery, settings.readerMode)
+        if (searchQuery != null && titleSb.isNotEmpty()) {
+            for (range in searchQuery.matches(titleSb.toString())) {
+                addStyle(SpanStyle(background = colors.highlightColor), titleStart + range.first, titleStart + range.last + 1)
+            }
+        }
+        // Tags inline (the upstream Flutter package simpleLayout path).
+        if (!settings.readerMode && headline.tags.isNotEmpty()) {
+            append(' ')
+            withStyle(SpanStyle(color = levelColor)) {
+                append(headline.tags.joinToString("") { ":$it" } + ":")
+            }
+        }
+        if (showEllipsis) append("...")
     }
-    if (parts.isEmpty()) return
+}.getOrElse {
+    AnnotatedString(headline.toPlainText())
+}
+
+/** Look up an inline annotation at [offset] in the already-built [annotated]
+ *  string and dispatch the right callback; fall back to [fallback] (e.g. cycle
+ *  the section's visibility). Offset alignment is exact because the annotation
+ *  ranges were laid down at absolute positions while building the string. */
+private fun dispatchInlineClick(
+    annotated: AnnotatedString,
+    offset: Int,
+    ix: RowInteractions,
+    fallback: () -> Unit,
+) {
+    annotated.getStringAnnotations(TS_TAG, offset, offset).firstOrNull()?.let {
+        ix.onTimestampTap(OrgInline.parseTimestamp(it.item) ?: return@let); return
+    }
+    annotated.getStringAnnotations(CITE_TAG, offset, offset).firstOrNull()?.let {
+        ix.onCitationTap(it.item.split(',').filter(String::isNotBlank)); return
+    }
+    annotated.getStringAnnotations(LINK_TAG, offset, offset).firstOrNull()?.let {
+        ix.onLinkTap(it.item); return
+    }
+    fallback()
+}
+
+@Composable
+private fun PlanningLine(planning: OrgPlanning, settings: OrgRenderSettings, colors: OrgColors) {
+    val annotated = remember(planning, settings, colors) {
+        buildAnnotatedString {
+            planning.scheduled?.let {
+                withStyle(SpanStyle(color = colors.keywordColor, fontWeight = FontWeight.Bold)) { append("SCHEDULED: ") }
+                withStyle(SpanStyle(color = colors.dateColor, textDecoration = TextDecoration.Underline)) { append(it.raw) }
+                append("  ")
+            }
+            planning.deadline?.let {
+                withStyle(SpanStyle(color = colors.keywordColor, fontWeight = FontWeight.Bold)) { append("DEADLINE: ") }
+                withStyle(SpanStyle(color = colors.dateColor, textDecoration = TextDecoration.Underline)) { append(it.raw) }
+                append("  ")
+            }
+            if (!settings.readerMode) planning.closed?.let {
+                withStyle(SpanStyle(color = colors.keywordColor, fontWeight = FontWeight.Bold)) { append("CLOSED: ") }
+                withStyle(SpanStyle(color = colors.dateColor, textDecoration = TextDecoration.Underline)) { append(it.raw) }
+            }
+        }
+    }
     Text(
-        parts.joinToString("  "),
-        color = MaterialTheme.colorScheme.outline,
-        fontSize = (12 * settings.textScale).sp,
-        modifier = Modifier.padding(start = 18.dp, bottom = 2.dp),
+        annotated,
+        fontSize = (BASE_FONT_SP * settings.textScale).sp,
+        lineHeight = ((BASE_FONT_SP * 1.4) * settings.textScale).sp,
+        modifier = Modifier.padding(start = 0.dp, top = 2.dp, bottom = 2.dp),
     )
 }
 
@@ -444,6 +587,7 @@ private fun ParagraphComposable(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     depth: Int,
+    colors: OrgColors,
 ) {
     val single = para.content.singleOrNull()
     if (single is OrgLink && single.isImage) {
@@ -459,14 +603,12 @@ private fun ParagraphComposable(
         }
         return
     }
+    val annotated = renderInline(para.content, settings, searchQuery, colors, settings.readerMode)
     SelectableAnnotatedText(
-        text = renderInline(para.content, settings, searchQuery),
-        style = MaterialTheme.typography.bodyLarge.copy(
-            fontSize = (14 * settings.textScale).sp,
-            fontFamily = fontFamilyFor(settings.fontFamily),
-        ),
-        onClick = { off -> handleInlineClick(para.content, off, ix) {} },
-        modifier = Modifier.fillMaxWidth().padding(start = (depth * 4).dp, top = 3.dp, bottom = 3.dp),
+        text = annotated,
+        style = baseTextStyle(settings).copy(lineHeight = (BASE_FONT_SP * 1.4 * settings.textScale).sp),
+        onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
+        modifier = Modifier.fillMaxWidth().padding(start = (depth * 4).dp, top = 2.dp, bottom = 2.dp),
     )
 }
 
@@ -477,37 +619,47 @@ private fun ListComposable(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     depth: Int,
+    colors: OrgColors,
 ) {
-    Column(modifier = Modifier.padding(start = (depth * 4 + 4).dp, bottom = 4.dp)) {
+    Column(modifier = Modifier.padding(start = (depth * 4).dp, bottom = 4.dp)) {
         list.items.forEach { item ->
             Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
-                Text(
-                    if (list.ordered) "${item.counter ?: ""}." else "•",
-                    fontSize = (14 * settings.textScale).sp,
-                    modifier = Modifier.width(20.dp),
+                // the upstream Flutter package renders the literal bullet ("-"/"+"/"*"/"1.") and
+                // the checkbox ("[ ]"/"[-]/"[X]") as bold text — not a "•" glyph.
+                SelectableAnnotatedText(
+                    text = AnnotatedString(
+                        (item.bullet + " ") +
+                            (item.checkbox?.let { cb ->
+                                when (cb) {
+                                    CheckboxState.off -> "[ ]"
+                                    CheckboxState.started -> "[-]"
+                                    CheckboxState.done -> "[X]"
+                                }
+                            } ?: "") + (if (item.checkbox != null) " " else "")
+                    ),
+                    style = baseTextStyle(settings).copy(fontWeight = FontWeight.Bold),
+                    modifier = Modifier
+                        .widthIn(min = 24.dp)
+                        .then(
+                            if (item.checkbox != null) Modifier.clickable { ix.onCheckboxToggle(item) } else Modifier,
+                        ),
                 )
-                item.checkbox?.let { cb ->
-                    Text(
-                        when (cb) {
-                            CheckboxState.off -> "[ ]"
-                            CheckboxState.started -> "[-]"
-                            CheckboxState.done -> "[X]"
-                        },
-                        fontSize = (14 * settings.textScale).sp,
-                        color = if (cb == CheckboxState.done) Color(0xFF2E7D32) else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(end = 6.dp).clickable { ix.onCheckboxToggle(item) },
+                item.tag?.let { tag ->
+                    val annotated = AnnotatedString(tag, SpanStyle(fontWeight = FontWeight.Bold))
+                    SelectableAnnotatedText(
+                        text = annotated,
+                        style = baseTextStyle(settings),
+                    )
+                    SelectableAnnotatedText(
+                        text = AnnotatedString(" :: "),
+                        style = baseTextStyle(settings).copy(fontWeight = FontWeight.Bold),
                     )
                 }
-                item.tag?.let { tag ->
-                    Text("$tag :: ", fontWeight = FontWeight.Bold, fontSize = (14 * settings.textScale).sp)
-                }
+                val annotated = renderInline(item.content, settings, searchQuery, colors, settings.readerMode)
                 SelectableAnnotatedText(
-                    text = renderInline(item.content, settings, searchQuery),
-                    style = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = (14 * settings.textScale).sp,
-                        fontFamily = fontFamilyFor(settings.fontFamily),
-                    ),
-                    onClick = { off -> handleInlineClick(item.content, off, ix) {} },
+                    text = annotated,
+                    style = baseTextStyle(settings).copy(lineHeight = (BASE_FONT_SP * 1.4 * settings.textScale).sp),
+                    onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
                     modifier = Modifier.widthIn(max = 700.dp),
                 )
             }
@@ -516,46 +668,73 @@ private fun ListComposable(
 }
 
 @Composable
-private fun BlockComposable(block: OrgBlock, settings: OrgRenderSettings) {
+private fun BlockComposable(block: OrgBlock, settings: OrgRenderSettings, colors: OrgColors) {
     when (block.blockType) {
-        "src", "example", "export" -> Box(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
-                .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)),
-        ) {
-            Text(
-                block.body,
-                fontFamily = FontFamily.Monospace,
-                fontSize = (12 * settings.textScale).sp,
-                modifier = Modifier.padding(8.dp).horizontalScroll(rememberScrollState()),
-            )
+        "src", "example", "export" -> {
+            // the upstream Flutter package: example/export bodies are codeColor; src blocks are
+            // monospace (optionally syntax-highlighted). We render verbatim in a
+            // tinted box.
+            val bodyColor = if (block.blockType == "src") MaterialTheme.colorScheme.onSurface else colors.codeColor
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp)),
+            ) {
+                val header = "#+BEGIN_${block.blockType}${if (block.parameters.isNotBlank()) " " + block.parameters else ""}"
+                Text(
+                    header,
+                    color = colors.metaColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = ((BASE_FONT_SP - 2) * settings.textScale).sp,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, top = 6.dp),
+                )
+                Text(
+                    block.body,
+                    color = bodyColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = ((BASE_FONT_SP - 2) * settings.textScale).sp,
+                    modifier = Modifier.padding(8.dp).horizontalScroll(rememberScrollState()),
+                )
+                Text(
+                    "#+END_${block.blockType}",
+                    color = colors.metaColor,
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = ((BASE_FONT_SP - 2) * settings.textScale).sp,
+                    modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+                )
+            }
         }
         "quote" -> Column(modifier = Modifier.padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant) {
-                Text(block.body, fontStyle = FontStyle.Italic, fontSize = (14 * settings.textScale).sp,
+                Text(block.body, fontStyle = FontStyle.Italic, fontSize = (BASE_FONT_SP * settings.textScale).sp,
                     modifier = Modifier.padding(start = 8.dp).widthIn(max = 700.dp))
             }
         }
-        "center" -> Text(block.body, fontSize = (14 * settings.textScale).sp,
+        "center" -> Text(block.body, fontSize = (BASE_FONT_SP * settings.textScale).sp,
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).widthIn(max = 700.dp))
         "verse" -> Text(block.body, fontStyle = FontStyle.Italic, fontFamily = FontFamily.Serif,
-            fontSize = (14 * settings.textScale).sp, modifier = Modifier.padding(vertical = 4.dp))
+            fontSize = (BASE_FONT_SP * settings.textScale).sp, modifier = Modifier.padding(vertical = 4.dp))
         "comment" -> {}
-        else -> Text(block.body, fontSize = (14 * settings.textScale).sp, modifier = Modifier.padding(vertical = 4.dp))
+        else -> Text(block.body, fontSize = (BASE_FONT_SP * settings.textScale).sp, modifier = Modifier.padding(vertical = 4.dp))
     }
 }
 
 @Composable
-private fun TableComposable(table: OrgTable, settings: OrgRenderSettings) {
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+private fun TableComposable(table: OrgTable, settings: OrgRenderSettings, colors: OrgColors) {
+    val tColor = colors.tableColor
+    Column(modifier = Modifier.padding(vertical = 4.dp).widthIn(max = 1000.dp)) {
         table.rows.forEach { row ->
             if (row.isSeparator) {
-                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                HorizontalDivider(
+                    color = tColor.copy(alpha = 0.5f),
+                    thickness = 1.dp,
+                    modifier = Modifier.padding(vertical = 2.dp),
+                )
             } else {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     row.cells.forEach { cell ->
-                        Text(
-                            text = renderInline(cell, settings, null),
-                            fontSize = (13 * settings.textScale).sp,
+                        SelectableAnnotatedText(
+                            text = renderInline(cell, settings, null, colors, settings.readerMode),
+                            style = baseTextStyle(settings).copy(color = tColor),
                             modifier = Modifier.widthIn(min = 40.dp).padding(end = 12.dp, bottom = 1.dp),
                         )
                     }
@@ -566,7 +745,13 @@ private fun TableComposable(table: OrgTable, settings: OrgRenderSettings) {
 }
 
 // ===========================================================================
-// Inline rendering → AnnotatedString, with search highlighting + citations
+// Inline rendering → AnnotatedString, with search highlighting + citations.
+// Mirrors the upstream Flutter package's `OrgSpanBuilder` (lib/src/span.dart):
+//  - emphasis markers (`*`, `/`, …) are kept VISIBLE by default (the upstream Flutter package's
+//    `hideEmphasisMarkers` is false); reader mode hides them.
+//  - code/verbatim → codeColor (no font-family switch; base is already mono).
+//  - links → linkColor + underline; timestamps → dateColor + underline;
+//    citations → citationColor.
 // ===========================================================================
 
 private const val LINK_TAG = "link"
@@ -577,65 +762,101 @@ private fun renderInline(
     nodes: List<OrgNode>,
     settings: OrgRenderSettings,
     searchQuery: SearchQuery?,
+    colors: OrgColors,
+    hideEmphasisMarkers: Boolean = false,
 ): AnnotatedString = runCatching {
     buildAnnotatedString {
         val sb = StringBuilder()
-        nodes.forEach { appendInline(it, settings, sb) }
+        appendInlineNodes(nodes, settings, colors, sb, searchQuery, hideEmphasisMarkers)
         if (searchQuery != null && sb.isNotEmpty()) {
             for (range in searchQuery.matches(sb.toString())) {
-                addStyle(SpanStyle(background = Color(0x66FFEB3B)), range.first, range.last + 1)
+                addStyle(SpanStyle(background = colors.highlightColor), range.first, range.last + 1)
             }
         }
     }
 }.getOrElse {
-    // Defensive: never let an inline-rendering hiccup crash the whole screen.
     AnnotatedString(nodes.joinToString("") { runCatching { it.toPlainText() }.getOrElse { "" } })
 }
 
-private fun AnnotatedString.Builder.appendInline(node: OrgNode, settings: OrgRenderSettings, sb: StringBuilder) {
+private fun AnnotatedString.Builder.appendInlineNodes(
+    nodes: List<OrgNode>,
+    settings: OrgRenderSettings,
+    colors: OrgColors,
+    sb: StringBuilder,
+    searchQuery: SearchQuery?,
+    hideEmphasisMarkers: Boolean,
+) {
+    nodes.forEach { appendInlineNode(it, settings, colors, sb, searchQuery, hideEmphasisMarkers) }
+}
+
+private fun AnnotatedString.Builder.appendInlineNode(
+    node: OrgNode,
+    settings: OrgRenderSettings,
+    colors: OrgColors,
+    sb: StringBuilder,
+    searchQuery: SearchQuery?,
+    hideEmphasisMarkers: Boolean,
+) {
     when (node) {
         is OrgText -> { append(node.text); sb.append(node.text) }
         is OrgMarkup -> {
+            // the upstream Flutter package `fontStyleForOrgStyle`: bold/italic/underline/strike
+            // mutate style; code/verbatim just recolor to codeColor.
             val style = when (node.marker) {
                 '*' -> SpanStyle(fontWeight = FontWeight.Bold)
                 '/' -> SpanStyle(fontStyle = FontStyle.Italic)
                 '_' -> SpanStyle(textDecoration = TextDecoration.Underline)
                 '+' -> SpanStyle(textDecoration = TextDecoration.LineThrough)
-                '=', '~' -> SpanStyle(fontFamily = FontFamily.Monospace)
+                '=', '~' -> SpanStyle(color = colors.codeColor)
                 else -> null
             }
-            if (style != null) withStyle(style) { node.content.forEach { appendInline(it, settings, sb) } }
-            else node.content.forEach { appendInline(it, settings, sb) }
+            if (!hideEmphasisMarkers) {
+                val markerStyle = when (node.marker) {
+                    '=', '~' -> SpanStyle(color = colors.codeColor)
+                    else -> style ?: SpanStyle()
+                }
+                withStyle(markerStyle) { append(node.marker) }
+                sb.append(node.marker)
+            }
+            if (style != null) withStyle(style) {
+                appendInlineNodes(node.content, settings, colors, sb, searchQuery, hideEmphasisMarkers)
+            } else {
+                appendInlineNodes(node.content, settings, colors, sb, searchQuery, hideEmphasisMarkers)
+            }
+            if (!hideEmphasisMarkers) {
+                val markerStyle2 = when (node.marker) {
+                    '=', '~' -> SpanStyle(color = colors.codeColor)
+                    else -> style ?: SpanStyle()
+                }
+                withStyle(markerStyle2) { append(node.marker) }
+                sb.append(node.marker)
+            }
         }
         is OrgLink -> {
-            // Citations: [cite:@key] come through OrgInline as a link with
-            // target "cite:@key" (no protocol). Render as a styled badge.
             val keys = citationKeys(node.target)
             if (keys != null) {
                 val display = keys.joinToString(",") { it }
                 pushStringAnnotation(CITE_TAG, keys.joinToString(","))
-                withStyle(SpanStyle(color = Color(0xFF00695C), fontWeight = FontWeight.Bold)) {
-                    append("[$display]")
-                }
+                withStyle(SpanStyle(color = colors.citationColor)) { append("[$display]") }
                 pop()
                 sb.append("[$display]")
                 return
             }
             val display = node.description ?: listOf(OrgText(node.target))
             pushStringAnnotation(LINK_TAG, node.target)
-            withStyle(SpanStyle(color = Color(0xFF00695C), textDecoration = TextDecoration.Underline)) {
-                display.forEach { appendInline(it, settings, sb) }
+            withStyle(SpanStyle(color = colors.linkColor, textDecoration = TextDecoration.Underline)) {
+                display.forEach { appendInlineNode(it, settings, colors, sb, searchQuery, hideEmphasisMarkers) }
             }
             pop()
         }
         is OrgTimestamp -> {
             pushStringAnnotation(TS_TAG, node.raw)
-            withStyle(SpanStyle(color = Color(0xFF1565C0))) { append(node.raw) }
+            withStyle(SpanStyle(color = colors.dateColor, textDecoration = TextDecoration.Underline)) { append(node.raw) }
             pop()
             sb.append(node.raw)
         }
         is OrgLatex -> {
-            withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = Color(0xFF6A1B9A))) { append(node.raw) }
+            withStyle(SpanStyle(fontFamily = FontFamily.Monospace, color = colors.metaColor)) { append(node.raw) }
             sb.append(node.raw)
         }
         else -> {}
@@ -651,25 +872,4 @@ private fun citationKeys(target: String): List<String>? {
         if (trimmed.isEmpty()) null else if (trimmed.startsWith("@")) trimmed else "@$trimmed"
     }
     return keys.ifEmpty { null }
-}
-
-/** Dispatch a tap at [offset] to the right callback based on the annotation
- *  sitting under it (link / timestamp / citation); fall back to [fallback]. */
-private fun handleInlineClick(
-    nodes: List<OrgNode>,
-    offset: Int,
-    ix: RowInteractions,
-    fallback: () -> Unit,
-) {
-    val annotated = renderInline(nodes, OrgRenderSettings(), null)
-    annotated.getStringAnnotations(TS_TAG, offset, offset).firstOrNull()?.let {
-        ix.onTimestampTap(OrgInline.parseTimestamp(it.item) ?: return@let); return
-    }
-    annotated.getStringAnnotations(CITE_TAG, offset, offset).firstOrNull()?.let {
-        ix.onCitationTap(it.item.split(',').filter(String::isNotBlank)); return
-    }
-    annotated.getStringAnnotations(LINK_TAG, offset, offset).firstOrNull()?.let {
-        ix.onLinkTap(it.item); return
-    }
-    fallback()
 }

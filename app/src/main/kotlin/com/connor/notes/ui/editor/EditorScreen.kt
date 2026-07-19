@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.FormatIndentDecrease
 import androidx.compose.material.icons.filled.FormatIndentIncrease
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Link
@@ -138,7 +139,7 @@ fun EditorScreen(
                     modifier = Modifier.fillMaxSize().padding(8.dp),
                     textStyle = TextStyle(
                         fontFamily = FontFamily.Monospace,
-                        fontSize = 14.sp,
+                        fontSize = 16.sp,
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
@@ -172,7 +173,8 @@ private fun EditorToolbar(tv: TextFieldValue, onChange: (TextFieldValue) -> Unit
             ToolbarBtn(Icons.Filled.Code, "Code") { onChange(wrap(tv, "=")) }
             ToolbarBtn(Icons.Filled.Link, "Link") { onChange(insertLink(tv)) }
             ToolbarBtn(Icons.Filled.CalendarToday, "Insert date") { onChange(insertDate(tv)) }
-            ToolbarBtn(Icons.Filled.FormatListBulleted, "List item") { onChange(toggleLinePrefix(tv, "- ")) }
+            ToolbarBtn(Icons.Filled.FormatListBulleted, "Unordered list") { onChange(toggleLinePrefix(tv, "- ")) }
+            ToolbarBtn(Icons.Filled.FormatListNumbered, "Ordered list") { onChange(toggleLinePrefix(tv, "1. ")) }
             ToolbarBtn(Icons.Filled.FormatIndentDecrease, "Outdent") { onChange(changeIndent(tv, +1)) }
             ToolbarBtn(Icons.Filled.FormatIndentIncrease, "Indent") { onChange(changeIndent(tv, -1)) }
         }
