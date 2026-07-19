@@ -142,9 +142,9 @@ class CouchSync private constructor(
             emit(status = SyncStatus.idle)
             true
         } catch (e: java.net.SocketException) {
-            warn("pullOnce offline", e); emit(status = SyncStatus.offline, lastError = e.toString()); false
+            warn("pullOnce offline", e); emit(status = SyncStatus.offline, lastError = friendlyError(e)); false
         } catch (e: Exception) {
-            warn("pullOnce failed", e); emit(status = SyncStatus.error, lastError = e.toString()); false
+            warn("pullOnce failed", e); emit(status = SyncStatus.error, lastError = friendlyError(e)); false
         }
     }
 
@@ -177,14 +177,15 @@ class CouchSync private constructor(
                 emit(status = SyncStatus.syncing)
                 val result = client.changesLongpoll(since = state.lastSeq())
                 applyChanges(result)
-                emit(status = SyncStatus.idle, lastSeq = result.lastSeq)
+                // Healthy cycle — clear any stale error from a prior dropped poll.
+                emit(status = SyncStatus.idle, lastSeq = result.lastSeq, lastError = "")
             } catch (e: java.net.SocketException) {
                 warn("longpoll dropped (offline)", e)
-                emit(status = SyncStatus.offline, lastError = e.toString())
+                emit(status = SyncStatus.offline, lastError = friendlyError(e))
                 retryDelay()
             } catch (e: Exception) {
                 warn("longpoll error", e)
-                emit(status = SyncStatus.error, lastError = e.toString())
+                emit(status = SyncStatus.error, lastError = friendlyError(e))
                 retryDelay()
             }
         }
@@ -389,13 +390,38 @@ class CouchSync private constructor(
         noteCount: Int? = null, pendingPushes: Int? = null, lastError: String? = null,
     ) {
         val cur = _snapshot.value
+        val resolvedStatus = status ?: cur.status
+        // A stale error from a prior dropped longpoll must not linger once the
+        // engine is healthy again: drop it whenever we leave error/offline.
+        // (Callers may also pass lastError = "" to force-clear.)
+        val baseError = if (resolvedStatus == SyncStatus.error || resolvedStatus == SyncStatus.offline) {
+            cur.lastError
+        } else {
+            null
+        }
+        val resolvedError = when {
+            lastError != null -> lastError.ifEmpty { null }
+            else -> baseError
+        }
         _snapshot.value = cur.copy(
-            status = status ?: cur.status,
+            status = resolvedStatus,
             lastSeq = lastSeq ?: cur.lastSeq,
             noteCount = noteCount ?: cur.noteCount,
             pendingPushes = pendingPushes ?: cur.pendingPushes,
-            lastError = lastError ?: cur.lastError,
+            lastError = resolvedError,
         )
+    }
+
+    /** Short, human-readable summary of a sync failure — never the raw
+     *  `java.net.SocketException: Software caused connection abort: recv
+     *  failed` toString() (which is meaningless noise to a user and is what
+     *  used to bleed through next to the "Up to date" label). */
+    private fun friendlyError(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "Offline — cannot reach server"
+        is java.net.SocketTimeoutException -> "Network timed out"
+        is java.net.SocketException -> "Connection dropped"
+        is CouchHttpException -> "Server error (${e.statusCode})"
+        else -> e.message ?: e.javaClass.simpleName
     }
 
     private suspend fun retryDelay() { delay(5000) }

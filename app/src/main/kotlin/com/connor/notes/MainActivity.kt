@@ -54,8 +54,9 @@ class MainActivity : ComponentActivity() {
                     notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            // Re-publish quick actions once recents are loaded.
-            LaunchedEffect(prefs.recentFiles) { QuickActions.publish(this@MainActivity) }
+            // Publish launcher quick actions once at launch; the synced-notes
+            // home re-publishes as the sync engine loads/updates notes.
+            LaunchedEffect(Unit) { QuickActions.publish(this@MainActivity) }
             NotesTheme(darkTheme = shouldUseDark(prefs.themeMode)) {
                 NotesNavHost(app = app, pendingNav = pendingNav.value, onNavConsumed = { pendingNav.value = NavRequest.None })
             }

@@ -31,11 +31,10 @@ app/src/main/kotlin/com/connor/notes/
     SyncConfig.kt      # credentials from BuildConfig
   ui/
     theme/             # Material3 theme (the original's #006058 palette)
-    start/             # start page (recent files, open/create/URL/manual)
+    synced/            # app home / launch screen: CouchDB-synced notes list, live status, create
     document/          # DocumentScreen + OrgRenderer (the Compose AST renderer)
     editor/            # plain-text editor (save → push)
     settings/          # theme + policy toggles
-    synced/            # CouchDB-synced notes list + live status
   NotesApp.kt          # app container (Preferences + CouchSync)
   MainActivity.kt
 app/src/test/kotlin/   # JVM unit tests (parser + merge): ./gradlew :app:test
@@ -58,8 +57,8 @@ off. (Unit tests via `./gradlew :app:test` are fine on the build machine.)
 ## Status / scope
 
 Faithful port of the architecture and the sync/conflict layer. **Implemented:**
-parsing + rendering of the full org construct set; the start/document/editor/
-settings/synced/agenda/narrow screens; full bidirectional CouchDB replication
+parsing + rendering of the full org construct set; the synced/document/editor/
+settings/agenda/narrow screens; full bidirectional CouchDB replication
 with 3-way merge; DataStore-backed preferences; in-document search (plain +
 regex, with match highlighting and prev/next navigation over a flattened
 LazyColumn); sparse-tree filtering (TODO/tag/priority/custom chips); narrow-to-

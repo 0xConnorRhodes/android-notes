@@ -17,17 +17,15 @@ import com.connor.notes.ui.document.DocumentScreen
 import com.connor.notes.ui.narrow.NarrowScreen
 import com.connor.notes.ui.narrow.NarrowViewModel
 import com.connor.notes.ui.settings.SettingsScreen
-import com.connor.notes.ui.start.StartScreen
 import com.connor.notes.ui.synced.SyncedNotesScreen
 
 /** Navigation routes — mirrors the original's `routes.dart`. */
 object Routes {
-    const val start = "start"
+    const val syncedNotes = "syncedNotes"
     const val document = "document/{sourceType}/{sourceArg}"
     const val editor = "editor/{sourceType}/{sourceArg}"
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
     const val settings = "settings"
-    const val syncedNotes = "syncedNotes"
     const val agenda = "agenda"
 
     fun document(type: String, arg: String) = "document/$type/${enc(arg)}"
@@ -57,20 +55,21 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 nav.navigate(Routes.document(r.type, r.arg)) { launchSingleTop = true }
                 onNavConsumed()
             }
-            NavRequest.NewNote -> { /* StartScreen consumes via its autoCreate flag */ }
+            // SyncedNotesScreen consumes this via its `autoCreate` flag
+            // (createTriggered guard prevents re-triggering).
+            NavRequest.NewNote -> {}
             NavRequest.None -> {}
         }
     }
 
-    NavHost(navController = nav, startDestination = Routes.start) {
-        composable(Routes.start) {
-            StartScreen(
+    NavHost(navController = nav, startDestination = Routes.syncedNotes) {
+        composable(Routes.syncedNotes) {
+            SyncedNotesScreen(
                 app = app,
                 autoCreate = pendingNav is NavRequest.NewNote,
-                onOpenDocument = { type, arg -> nav.navigate(Routes.document(type, arg)) },
-                onOpenSettings = { nav.navigate(Routes.settings) },
-                onOpenSyncedNotes = { nav.navigate(Routes.syncedNotes) },
+                onOpenNote = { path -> nav.navigate(Routes.document("couch", path)) },
                 onOpenAgenda = { nav.navigate(Routes.agenda) },
+                onOpenSettings = { nav.navigate(Routes.settings) },
             )
         }
         composable(
@@ -140,11 +139,6 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             NarrowScreen(vm = vm, onBack = { nav.popBackStack() })
         }
         composable(Routes.settings) { SettingsScreen(app = app, onBack = { nav.popBackStack() }) }
-        composable(Routes.syncedNotes) {
-            SyncedNotesScreen(app = app, onOpenNote = { path ->
-                nav.navigate(Routes.document("couch", path))
-            }, onBack = { nav.popBackStack() })
-        }
         composable(Routes.agenda) {
             AgendaScreen(app = app, onOpenNote = { path ->
                 nav.navigate(Routes.document("couch", path))
