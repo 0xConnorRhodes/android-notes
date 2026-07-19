@@ -14,8 +14,8 @@ android {
         applicationId = "com.connor.notes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "5"
+        versionCode = 6
+        versionName = "6"
         vectorDrawables { useSupportLibrary = true }
 
         // CouchDB sync credentials — same `notes` database as the Flutter the original app,
