@@ -147,6 +147,26 @@ fun flattenSubtree(section: OrgSection): List<RenderRow> {
     return out
 }
 
+/** A LazyColumn item key that is (a) Bundle-saveable — Compose stores per-item
+ *  saveable state (e.g. a block's horizontal scroll) keyed by this, and Bundle
+ *  only holds primitives/Parcelable/Serializable, NOT arbitrary AST objects —
+ *  and (b) unique + stable. Using the AST node itself as the key crashed every
+ *  document open with `IllegalArgumentException: Type of the key … is not
+ *  supported. On Android you can only use types which can be stored inside the
+ *  Bundle.` (see telemetry). The node's identity hash is stable for the life of
+ *  the parsed doc; appending the index guarantees uniqueness even if two nodes
+ *  happen to share a hash code. */
+private fun rowKey(row: RenderRow, index: Int): String = when (row) {
+    is HeadlineRow -> "h-${row.section.hashCode()}-$index"
+    is ParagraphRow -> "p-${row.para.hashCode()}-$index"
+    is BlockRow -> "b-${row.block.hashCode()}-$index"
+    is TableRow -> "t-${row.table.hashCode()}-$index"
+    is ListRow -> "l-${row.list.hashCode()}-$index"
+    is FootnoteRow -> "f-${row.fn.hashCode()}-$index"
+    is FixedWidthRow -> "w-$index"
+    is RuleRow -> "r-$index"
+}
+
 private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
     if (!filter.isEmpty && !sectionSurvives(section, filter)) return
     val h = section.headline
@@ -234,7 +254,7 @@ fun OrgDocumentView(
         state = listState,
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp),
     ) {
-        items(rows.size, key = { i -> if (rows[i] is RuleRow) "rule-$i" else rows[i].key }) { i ->
+        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
             RenderRowView(rows[i], doc, settings, searchQuery, ix)
         }
         item { Spacer(Modifier.size(72.dp)) }
@@ -264,7 +284,7 @@ fun OrgSubtreeView(
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        items(rows.size, key = { i -> if (rows[i] is RuleRow) "rule-$i" else rows[i].key }) { i ->
+        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
             RenderRowView(rows[i], doc, settings, searchQuery, ix)
         }
         item { Spacer(Modifier.size(72.dp)) }
