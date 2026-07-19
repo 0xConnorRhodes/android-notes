@@ -250,7 +250,7 @@ object OrgParser {
                 titleStr = tokens.getOrNull(1) ?: ""
             }
             // Priority [#A]
-            val pm = Regex("^\[([A-Z0-9#@!])\]\s?(.*)").matchEntire(titleStr.trim())
+            val pm = Regex("^\\[#([A-Z0-9@!])\\]\\s?(.*)").matchEntire(titleStr.trim())
             if (pm != null) {
                 priority = pm.groupValues[1]
                 titleStr = pm.groupValues[2]
@@ -447,7 +447,7 @@ object OrgParser {
             while (hasNext()) {
                 val l = next()
                 if (Regex("^\\s*:END:\\s*$", RegexOption.IGNORE_CASE).matches(l)) break
-                val pm = Regex("^\\s*:(\\S+):\s?(.*)$").matchEntire(l)
+                val pm = Regex("^\\s*:(\\S+):\\s?(.*)$").matchEntire(l)
                 if (pm != null) props += pm.groupValues[1] to pm.groupValues[2].trim()
             }
             return OrgPropertyDrawer(props)

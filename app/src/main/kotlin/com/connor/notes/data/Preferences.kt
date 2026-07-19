@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -147,7 +148,7 @@ class Preferences(private val context: Context) {
         val recentFilesSortOrder = stringPreferencesKey("recent_files_sort_order")
         val customFilterQueries = stringSetPreferencesKey("custom_filter_queries")
         val captureTarget = stringPreferencesKey("capture_target")
-        val agendaLeadMinutes = doublePreferencesKey("agenda_lead_minutes")
+        val agendaLeadMinutes = intPreferencesKey("agenda_lead_minutes")
     }
 
     private fun Preferences.toData(): PreferencesData {

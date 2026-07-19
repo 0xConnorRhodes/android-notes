@@ -52,7 +52,7 @@ class OrgTreeUtilsTest {
 
     @Test
     fun toPlainTextExtractsMarkup() {
-        assertEquals("bold and italic", OrgInline.parse("*bold* and /italic/").toPlainText())
+        assertEquals("bold and italic", OrgInline.parse("*bold* and /italic/").joinToString("") { it.toPlainText() })
     }
 
     @Test

@@ -26,7 +26,7 @@ private val LightColors = lightColorScheme(
     secondary = NotesSecondary,
     onSecondary = Color.White,
     secondaryContainer = NotesSecondaryContainer,
-    onSecondary = Color.White,
+    onSecondaryContainer = Color.White,
 )
 private val DarkColors = darkColorScheme(
     primary = NotesPrimary,
@@ -36,7 +36,7 @@ private val DarkColors = darkColorScheme(
     secondary = NotesSecondary,
     onSecondary = Color.White,
     secondaryContainer = NotesSecondaryContainer,
-    onSecondary = Color.White,
+    onSecondaryContainer = Color.White,
 )
 
 val NotesTypography = Typography(

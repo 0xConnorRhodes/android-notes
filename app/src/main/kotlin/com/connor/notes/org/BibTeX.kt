@@ -17,7 +17,9 @@ object BibTeX {
             val m = entryStart.find(text, i) ?: break
             val type = m.groupValues[1]
             val bodyStart = m.range.last + 1
-            val (bodyEnd, _) = matchBraces(text, bodyStart) ?: run { i = m.range.last + 1; continue }
+            val braces = matchBraces(text, bodyStart)
+            if (braces == null) { i = m.range.last + 1; continue }
+            val bodyEnd = braces.first
             val body = text.substring(bodyStart, bodyEnd)
             when (type.lowercase()) {
                 "string", "comment", "preamble" -> { /* skip */ }

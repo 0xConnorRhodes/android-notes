@@ -142,7 +142,6 @@ fun EditorScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     ),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
                 )
             }
         }

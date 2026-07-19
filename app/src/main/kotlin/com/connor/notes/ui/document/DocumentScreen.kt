@@ -71,6 +71,7 @@ import com.connor.notes.org.BibTeX
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.rawTitle
+import com.connor.notes.org.targetString
 import com.connor.notes.org.expandAbbreviatedUrl
 import com.connor.notes.org.looksLikeOrgLink
 import com.connor.notes.org.relativeFileTarget
@@ -284,7 +285,7 @@ fun DocumentScreen(
 }
 
 private fun sectionTarget(section: OrgSection): String =
-    com.connor.notes.org.targetString(section) ?: "*${section.rawTitle ?: ""}"
+    section.targetString() ?: "*${section.rawTitle ?: ""}"
 
 @Composable
 private fun SearchField(

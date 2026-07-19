@@ -36,10 +36,12 @@ class FileDataSource(
     override fun minimize(): DataSource =
         FileDataSource(relativePath, file, sync, rootDir)
 
-    override suspend fun write(content: String) = withContext(Dispatchers.IO) {
-        file.parentFile?.mkdirs()
-        file.writeText(content)
-        sync?.pushLocal(relativePath, content)
+    override suspend fun write(content: String) {
+        withContext(Dispatchers.IO) {
+            file.parentFile?.mkdirs()
+            file.writeText(content)
+            sync?.pushLocal(relativePath, content)
+        }
     }
 
     override suspend fun resolveRelative(relativePathToResolve: String): DataSource {

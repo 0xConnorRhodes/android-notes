@@ -45,7 +45,7 @@ fun OrgNode.replaceNode(target: OrgNode, replacement: OrgNode): OrgNode {
         is OrgMarkup -> OrgMarkup(marker, content.map { it.replaceNode(target, replacement) })
         is OrgLink -> {
             val newDesc = description?.map { it.replaceNode(target, replacement) }
-            OrgLink(target, newDesc, isImage)
+            OrgLink(this.target, newDesc, isImage)
         }
         is OrgTable -> OrgTable(rows.map { row ->
             if (row.isSeparator) row else OrgTableRow(row.cells.map { cell -> cell.map { it.replaceNode(target, replacement) } }, false)

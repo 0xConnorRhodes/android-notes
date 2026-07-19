@@ -46,6 +46,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
     val p = prefs
 
@@ -64,7 +65,7 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
                     onSelect = { scope.launch { app.preferences.setThemeMode(it) } },
                 )
             }
-            HorizontalDivider()
+            item { HorizontalDivider() }
             item {
                 ToggleRow(
                     title = "Reader mode (default)",
@@ -86,7 +87,7 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
                     onCheck = { scope.launch { app.preferences.setWakelock(it) } },
                 )
             }
-            HorizontalDivider()
+            item { HorizontalDivider() }
             item { ListHeader("Text") }
             item {
                 FontFamilyRow(current = p.fontFamily) { scope.launch { app.preferences.setFontFamily(it) } }
@@ -94,12 +95,12 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
             item {
                 TextScaleRow(current = p.textScale) { scope.launch { app.preferences.setTextScale(it.toDouble()) } }
             }
-            HorizontalDivider()
+            item { HorizontalDivider() }
             item { ListHeader("Capture") }
             item {
                 CaptureTargetRow(current = p.captureTarget) { scope.launch { app.preferences.setCaptureTarget(it) } }
             }
-            HorizontalDivider()
+            item { HorizontalDivider() }
             item { ListHeader("Notifications") }
             item {
                 LeadTimeRow(current = p.agendaLeadMinutes) { scope.launch { app.preferences.setAgendaLeadMinutes(it) } }
@@ -114,7 +115,7 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
                     },
                 )
             }
-            HorizontalDivider()
+            item { HorizontalDivider() }
             item { ListHeader("Data management") }
             item {
                 ListItem(
@@ -142,7 +143,7 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
                     },
                 )
             }
-            HorizontalDivider()
+            item { HorizontalDivider() }
             item {
                 PolicyRow(
                     title = "Save changes",
@@ -171,7 +172,7 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
                     onSet = { scope.launch { app.preferences.setDecryptPolicy(it) } },
                 )
             }
-            HorizontalDivider()
+            item { HorizontalDivider() }
             item {
                 ListItem(
                     headlineContent = { Text("Reset preferences") },

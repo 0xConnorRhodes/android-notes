@@ -295,7 +295,7 @@ private fun RenderRowView(
             modifier = Modifier.padding(start = (row.depth * 4).dp),
         )
         is FootnoteRow -> SelectableAnnotatedText(
-            text = AnnotatedString("[fn:${row.fn.label}] " + row.fn.body.toPlainText()),
+            text = AnnotatedString("[fn:${row.fn.label}] " + row.fn.body.joinToString("") { it.toPlainText() }),
             style = MaterialTheme.typography.bodyLarge.copy(
                 color = MaterialTheme.colorScheme.outline,
                 fontSize = (12 * settings.textScale).sp,
@@ -430,7 +430,7 @@ private fun ParagraphComposable(
         if (settings.remoteImages) {
             AsyncImage(
                 model = single.target,
-                contentDescription = single.description?.toPlainText(),
+                contentDescription = single.description?.joinToString("") { it.toPlainText() },
                 modifier = Modifier
                     .padding(vertical = 4.dp)
                     .widthIn(max = 700.dp)

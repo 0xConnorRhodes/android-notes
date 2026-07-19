@@ -84,7 +84,7 @@ class CouchClient(
 
     /** Initial bulk pull via `_all_docs`, filtered to `type == "note"`. */
     suspend fun allDocs(): ChangesResult = withContext(Dispatchers.IO) {
-        val req = get("$base/_all_docs?include_docs=true&limit=10000")
+        val req = buildGet("$base/_all_docs?include_docs=true&limit=10000")
         val body = execute(req)
         val rows = body.getJSONArray("rows")
         val docs = mutableListOf<ChangeEntry>()
@@ -100,7 +100,7 @@ class CouchClient(
     }
 
     suspend fun changes(since: String): ChangesResult = withContext(Dispatchers.IO) {
-        val req = get("$base/_changes?feed=normal&since=${enc(since)}&include_docs=true")
+        val req = buildGet("$base/_changes?feed=normal&since=${enc(since)}&include_docs=true")
         parseChanges(execute(req), since)
     }
 
@@ -108,7 +108,7 @@ class CouchClient(
      *  change arrives (or the heartbeat keeps it alive), then returns. */
     suspend fun changesLongpoll(since: String, heartbeatMs: Long = 30_000): ChangesResult =
         withContext(Dispatchers.IO) {
-            val req = get(
+            val req = buildGet(
                 "$base/_changes?feed=longpoll&since=${enc(since)}" +
                     "&include_docs=true&heartbeat=$heartbeatMs"
             )
@@ -117,7 +117,7 @@ class CouchClient(
 
     /** Current `_changes?since=now` watermark. */
     suspend fun currentSeq(): String = withContext(Dispatchers.IO) {
-        val req = get("$base/_changes?since=now&limit=0")
+        val req = buildGet("$base/_changes?since=now&limit=0")
         execute(req).optString("last_seq", "0")
     }
 
@@ -157,10 +157,10 @@ class CouchClient(
 
     // --- internals -------------------------------------------------------
 
-    private fun get(url: String): Request =
+    private fun buildGet(url: String): Request =
         Request.Builder().url(url).apply { headers.forEach { (k, v) -> header(k, v) } }.get().build()
 
-    private fun rawGet(url: String) = httpClient.newCall(get(url)).execute()
+    private fun rawGet(url: String) = httpClient.newCall(buildGet(url)).execute()
 
     private fun execute(req: Request): JSONObject {
         httpClient.newCall(req).execute().use { resp ->

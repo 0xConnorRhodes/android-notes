@@ -295,22 +295,6 @@ class DocumentViewModel(
     }
 }
 
-/** Apply #+STARTUP visibility defaults to a freshly parsed document. */
-fun applyDefaultVisibility(doc: OrgDocument) {
-    val defaultState = when {
-        doc.startup.showAll || doc.startup.showEverything -> Visibility.content
-        doc.startup.content -> Visibility.content
-        doc.startup.overview -> Visibility.folded
-        else -> Visibility.children
-    }
-    fun apply(section: OrgSection) {
-        val h = section.headline ?: return
-        if (h.visibility == Visibility.unchanged) h.visibility = defaultState
-        section.childrenSections.forEach(::apply)
-    }
-    doc.sections.forEach(::apply)
-}
-
 fun viewModelFactory(init: () -> ViewModel): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T = init() as T

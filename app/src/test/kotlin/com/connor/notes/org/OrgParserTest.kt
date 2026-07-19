@@ -1,5 +1,6 @@
 package com.connor.notes.org
 
+import com.connor.notes.sync.merge3
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

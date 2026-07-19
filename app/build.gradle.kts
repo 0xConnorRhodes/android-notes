@@ -14,8 +14,8 @@ android {
         applicationId = "com.connor.notes"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1"
+        versionCode = 2
+        versionName = "2"
         vectorDrawables { useSupportLibrary = true }
 
         // CouchDB sync credentials — same `notes` database as the Flutter the original app,
@@ -29,6 +29,15 @@ android {
             REDACTEDREDACTED=\""
         )
         buildConfigField("String", "COUCH_DEVICE", "\"phone-the Kotlin port\"")
+        // Content hash of the app source, passed by scripts/android-release as
+        // -Papp.sourceHash. Baked into the APK so the release script can verify
+        // the built APK matches the source it was invoked against (see
+        // read_apk_source_hash). Defaults to "dev" for normal local builds.
+        buildConfigField(
+            "String",
+            "SOURCE_HASH",
+            "\"SRCHASH:" + providers.gradleProperty("app.sourceHash").getOrElse("dev") + "\""
+        )
     }
 
     buildTypes {
