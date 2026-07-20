@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -133,11 +134,11 @@ private class ListRow(val list: OrgList, val depth: Int) : RenderRow() {
     override val key get() = list
     override fun searchText() = list.toPlainText()
 }
-private class RuleRow : RenderRow() {
-    override val key get() = "rule"
+private class RuleRow(val section: OrgSection, val bodyIndex: Int) : RenderRow() {
+    override val key get() = "rule-${System.identityHashCode(section)}-$bodyIndex"
     override fun searchText() = ""
 }
-private class FixedWidthRow(val fw: FixedWidthRowData, val depth: Int) : RenderRow() {
+private class FixedWidthRow(val fw: com.connor.notes.org.OrgFixedWidth, val depth: Int) : RenderRow() {
     override val key get() = fw
     override fun searchText() = fw.text
 }
@@ -153,7 +154,6 @@ private class CommentRow(val comment: com.connor.notes.org.OrgComment, val depth
     override val key get() = comment
     override fun searchText() = comment.text
 }
-private class FixedWidthRowData(val text: String)
 
 /** Flatten the document into display rows, applying visibility + filter.
  *
@@ -188,7 +188,9 @@ fun flattenSubtree(section: OrgSection): List<RenderRow> {
 fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): List<RenderRow> {
     val out = mutableListOf<RenderRow>()
     if (section.headline != null) out += HeadlineRow(section, 0)
-    section.body.filter { it !is OrgSection }.forEach { flattenNode(it, 1, filter, out) }
+    section.body.forEachIndexed { i, node ->
+        if (node !is OrgSection) flattenNode(node, 1, filter, out, section, i)
+    }
     section.childrenSections.forEach { flattenSection(it, 1, filter, out) }
     return out
 }
@@ -201,12 +203,10 @@ fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): 
  *  … is not supported` (see telemetry). Identity hash of the AST node is stable
  *  for the life of the parsed doc.
  *
- *  Do **not** suffix AST-backed keys with the row index: [Modifier.animateItem]
- *  needs the same key when a row slides up after a fold; an index suffix would
- *  change on every insertion/removal above and turn placement into a full
- *  fade-out/fade-in of the rest of the document. Rule / fixed-width rows are
- *  re-allocated each flatten, so they still use the index. */
-private fun rowKey(row: RenderRow, index: Int): String = when (row) {
+ *  Keys must not include the visible-list index: [Modifier.animateItem] needs the
+ *  same key when a row slides up after a fold. [OrgRule] is a singleton, so rules
+ *  are keyed by parent section + body index instead. */
+private fun rowKey(row: RenderRow): String = when (row) {
     is HeadlineRow -> "h-${System.identityHashCode(row.section)}"
     is ParagraphRow -> "p-${System.identityHashCode(row.para)}"
     is BlockRow -> "b-${System.identityHashCode(row.block)}"
@@ -215,8 +215,8 @@ private fun rowKey(row: RenderRow, index: Int): String = when (row) {
     is FootnoteRow -> "f-${System.identityHashCode(row.fn)}"
     is KeywordRow -> "k-${System.identityHashCode(row.kw)}"
     is CommentRow -> "c-${System.identityHashCode(row.comment)}"
-    is FixedWidthRow -> "w-$index"
-    is RuleRow -> "r-$index"
+    is FixedWidthRow -> "w-${System.identityHashCode(row.fw)}"
+    is RuleRow -> "r-${System.identityHashCode(row.section)}-${row.bodyIndex}"
 }
 
 /** Match the upstream Flutter package's section [AnimatedSwitcher] (~100ms SizeTransition) as
@@ -250,7 +250,9 @@ private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, 
         h.visibility == Visibility.subtree || h.visibility == Visibility.unchanged
     val showChildren = h == null || h.visibility != Visibility.folded && h.visibility != Visibility.hidden
     if (showBody) {
-        section.body.filter { it !is OrgSection }.forEach { flattenNode(it, depth + 1, filter, out) }
+        section.body.forEachIndexed { i, node ->
+            if (node !is OrgSection) flattenNode(node, depth + 1, filter, out, section, i)
+        }
     }
     if (showChildren) {
         section.childrenSections.forEach { flattenSection(it, depth + 1, filter, out) }
@@ -260,19 +262,28 @@ private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, 
 /** Fully-expanded flatten (narrow view): ignore per-section visibility. */
 private fun flattenSectionExpanded(section: OrgSection, depth: Int, out: MutableList<RenderRow>) {
     if (section.headline != null) out += HeadlineRow(section, depth)
-    section.body.filter { it !is OrgSection }.forEach { flattenNodeExpanded(it, depth + 1, out) }
+    section.body.forEachIndexed { i, node ->
+        if (node !is OrgSection) flattenNodeExpanded(node, depth + 1, out, section, i)
+    }
     section.childrenSections.forEach { flattenSectionExpanded(it, depth + 1, out) }
 }
 
-private fun flattenNode(node: OrgNode, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
+private fun flattenNode(
+    node: OrgNode,
+    depth: Int,
+    filter: FilterData,
+    out: MutableList<RenderRow>,
+    parent: OrgSection? = null,
+    bodyIndex: Int = -1,
+) {
     when (node) {
         is OrgSection -> flattenSection(node, depth, filter, out)
         is OrgParagraph -> out += ParagraphRow(node, depth)
         is OrgList -> out += ListRow(node, depth)
         is OrgBlock -> out += BlockRow(node, depth)
         is OrgTable -> out += TableRow(node, depth)
-        is OrgRule -> out += RuleRow()
-        is com.connor.notes.org.OrgFixedWidth -> out += FixedWidthRow(FixedWidthRowData(node.text), depth)
+        is OrgRule -> out += RuleRow(parent ?: return, bodyIndex)
+        is com.connor.notes.org.OrgFixedWidth -> out += FixedWidthRow(node, depth)
         is com.connor.notes.org.OrgKeyword -> out += KeywordRow(node, depth)
         is com.connor.notes.org.OrgComment -> out += CommentRow(node, depth)
         is OrgFootnote -> out += FootnoteRow(node, depth)
@@ -280,10 +291,16 @@ private fun flattenNode(node: OrgNode, depth: Int, filter: FilterData, out: Muta
     }
 }
 
-private fun flattenNodeExpanded(node: OrgNode, depth: Int, out: MutableList<RenderRow>) {
+private fun flattenNodeExpanded(
+    node: OrgNode,
+    depth: Int,
+    out: MutableList<RenderRow>,
+    parent: OrgSection? = null,
+    bodyIndex: Int = -1,
+) {
     when (node) {
         is OrgSection -> flattenSectionExpanded(node, depth, out)
-        else -> flattenNode(node, depth, FilterData(), out)
+        else -> flattenNode(node, depth, FilterData(), out, parent, bodyIndex)
     }
 }
 
@@ -350,9 +367,12 @@ fun OrgDocumentView(
         state = listState,
         modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
     ) {
-        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
+        // items(list), not items(count): animateItem keeps exiting rows composed
+        // after the list shrinks; index lookup would OOB / show the wrong row and
+        // abort the fold recomposition (appearing as a no-op tap).
+        items(rows, key = { rowKey(it) }) { row ->
             AnimatedFoldItem {
-                RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+                RenderRowView(row, doc, settings, searchQuery, ix, colors)
             }
         }
         item { Spacer(Modifier.size(72.dp)) }
@@ -383,9 +403,9 @@ fun OrgSubtreeView(
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
+        items(rows, key = { rowKey(it) }) { row ->
             AnimatedFoldItem {
-                RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+                RenderRowView(row, doc, settings, searchQuery, ix, colors)
             }
         }
         item { Spacer(Modifier.size(72.dp)) }
