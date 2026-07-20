@@ -1,5 +1,7 @@
 package com.connor.notes.ui.document
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -8,6 +10,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,9 +28,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -454,25 +457,36 @@ private fun HeadlineComposable(
         lineHeight = lineHeightSp(settings, 1.8),
     )
     // Press feedback: light mode keeps Material's gray ripple.
-    // Dark mode: Material defaults look like the headline color — keep that,
-    // but drive an explicit soft level-colored ripple (lower alpha) so quick
-    // taps still animate. A pressed-background wash was invisible on taps
-    // because collectIsPressedAsState drops as soon as the finger lifts.
+    // Dark mode cannot be brightened via ripple(color=…alpha) — Material still
+    // multiplies by ~10% theme pressedAlpha, so 35%/90% look identical. Drive a
+    // header-colored background flash ourselves (snap to 90%, fade out) instead.
     val interactionSource = remember { MutableInteractionSource() }
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val pressIndication =
-        if (isDark) ripple(color = levelColor.copy(alpha = 0.90f))
-        else LocalIndication.current
+    val flashAlpha = remember { Animatable(0f) }
+    LaunchedEffect(interactionSource, isDark) {
+        if (!isDark) return@LaunchedEffect
+        interactionSource.interactions.collect { interaction ->
+            when (interaction) {
+                is PressInteraction.Press -> flashAlpha.snapTo(0.90f)
+                is PressInteraction.Release,
+                is PressInteraction.Cancel -> flashAlpha.animateTo(0f, tween(220))
+            }
+        }
+    }
     Row(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
+            .then(
+                if (isDark) Modifier.background(levelColor.copy(alpha = flashAlpha.value))
+                else Modifier,
+            )
             // Tap = cycle visibility (fold/unfold); long-press = narrow
             // (the original's onSectionLongPress → doNarrow).
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = pressIndication,
+                indication = if (isDark) null else LocalIndication.current,
                 onClick = { ix.onToggleSection(section) },
                 onLongClick = { ix.onLongPressSection(section) },
             )
