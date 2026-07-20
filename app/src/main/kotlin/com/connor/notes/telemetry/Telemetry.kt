@@ -22,7 +22,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Best-effort telemetry + crash reporting into a dedicated CouchDB database
- * (`the original app_kotlin_telemetry`), separate from the `notes` data DB.
+ * (`the_diagnostics_record`), separate from the `notes` data DB.
  *
  * Why this exists: the synced-notes viewer crashed on tap with no visible
  * stack trace, and the sync engine's transient failures were invisible. This
@@ -39,7 +39,7 @@ import java.util.concurrent.TimeUnit
  */
 object Telemetry {
     private const val TAG = "Telemetry"
-    private const val DB_NAME = "the original app_kotlin_telemetry"
+    private const val DB_NAME = "the_diagnostics_record"
     private const val CRASH_FILE = "last_crash.json"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

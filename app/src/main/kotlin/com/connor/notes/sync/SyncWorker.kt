@@ -30,8 +30,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
  *  [com.connor.notes.NotesApp.onCreate]. Uses KEEP so re-calling is
  *  idempotent. */
 object BackgroundScheduler {
-    private const val SYNC_WORK = "the Kotlin port-sync"
-    private const val AGENDA_WORK = "the Kotlin port-agenda"
+    private const val SYNC_WORK = "notes-android-sync"
+    private const val AGENDA_WORK = "notes-android-agenda"
 
     fun init(context: Context) {
         val wm = WorkManager.getInstance(context)

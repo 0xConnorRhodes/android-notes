@@ -20,7 +20,7 @@ object AboutDialog {
             .setTitle("Notes")
             .setMessage(
                 buildString {
-                    append("Notes (Kotlin port)\n")
+                    append("Notes (Android, Kotlin port)\n")
                     append("Version ${BuildConfig.VERSION_NAME}\n\n")
                     append("A native Org Mode file viewer with CouchDB sync.")
                 }

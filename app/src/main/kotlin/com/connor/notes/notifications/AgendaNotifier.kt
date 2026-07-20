@@ -18,7 +18,7 @@ import java.util.Calendar
  *  [AgendaWorker]. Requires POST_NOTIFICATIONS (API 33+) at runtime; the
  *  worker no-ops silently if permission isn't granted. */
 object AgendaNotifier {
-    const val CHANNEL_ID = "the Kotlin port-agenda"
+    const val CHANNEL_ID = "notes-android-agenda"
     private const val MAX = 8
 
     fun ensureChannel(context: Context) {

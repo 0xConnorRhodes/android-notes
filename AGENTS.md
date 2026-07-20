@@ -1,9 +1,10 @@
-# the Kotlin port
+# notes (Android, Kotlin)
 
 Native Kotlin / Jetpack Compose port of the Flutter **the original app** app
 A private Org Mode notes app with CouchDB sync to
-the same `notes` database as the Flutter the original app, the Kotlin `notes` app, and
-the `apps/the desktop sync daemon` daemon.
+the same `notes` database as the Flutter the original app and the `apps/the desktop sync daemon`
+daemon. This supersedes the old Room-based `notes` app (removed); it is now
+the canonical Android `notes` client (`applicationId com.connor.notes`).
 
 Unlike the Flutter the original app (which depends on the Dart `the upstream Flutter package` package for
 parsing + rendering), this app implements its own Org Mode parser and Compose
@@ -36,7 +37,7 @@ app/src/main/kotlin/com/connor/notes/
     editor/            # plain-text editor (save → push)
     settings/          # theme + policy toggles
   NotesApp.kt          # app container (Preferences + CouchSync + notesDir + crash handler)
-  telemetry/Telemetry.kt  # best-effort event + crash reporting → the original app_kotlin_telemetry CouchDB DB
+  telemetry/Telemetry.kt  # best-effort event + crash reporting → the_diagnostics_record CouchDB DB
   MainActivity.kt
 app/src/test/kotlin/   # JVM unit tests (parser, merge, note listing, engine robustness): ./gradlew :app:test
 ```
@@ -45,15 +46,28 @@ app/src/test/kotlin/   # JVM unit tests (parser, merge, note listing, engine rob
 
 Same as the other clients — baked into `BuildConfig` via
 `app/build.gradle.kts` (`COUCH_URL`, `COUCH_DB`, `COUCH_USER`,
-`COUCH_PASSWORD`, `COUCH_DEVICE`). Rotate in lockstep with
-`apps/android/notes/app/build.gradle.kts`, the Flutter original's
-`lib/src/couchdb_sync/config.dart`, `apps/the desktop sync daemon`, and `secrets.yaml`.
+`COUCH_PASSWORD`, `COUCH_DEVICE`). `app/build.gradle.kts` is gitignored
+(secrets); rotate the password in lockstep with the Flutter original's
+`lib/src/couchdb_sync/config.dart`, `apps/the desktop sync daemon`, and `secrets.yaml`
+(`couchdb/adminPassword`). The device id is `phone-1`.
 
-## NEVER BUILD
+## Building
 
-Same rule as the rest of `apps/android/`: APKs are built on a separate
-machine. Do not run `./gradlew` here — make source changes, commit, and hand
-off. (Unit tests via `./gradlew :app:test` are fine on the build machine.)
+APKs are built on **the build host** (the toolchain is `modules/android-dev.nix`:
+JDK 17 Temurin, Gradle, Android SDK build-tools 35.0.0 + platform 35). From
+`apps/android/notes/`:
+
+```
+./gradlew :app:assembleRelease
+# → app/build/outputs/apk/release/app-release-unsigned.apk
+```
+
+Unit tests run on any JVM: `./gradlew :app:test`.
+
+The toolchain was previously disabled on the build host over OOM concerns; the
+gradle daemon is RAM-heavy on this 8 GB box, so watch memory (see
+`$home_repo/apps/android/learnings/oom-kill-on-release-build.md` in the audiobook_player for the
+related failure). Close other large processes before building.
 
 ## Status / scope
 
