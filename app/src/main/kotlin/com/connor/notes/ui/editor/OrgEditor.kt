@@ -3,6 +3,7 @@ package com.connor.notes.ui.editor
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +45,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -366,6 +368,7 @@ private fun ToolbarBtn(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableSafe(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
     this.combinedClickable(
         enabled = enabled,

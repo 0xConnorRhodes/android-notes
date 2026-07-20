@@ -1,5 +1,6 @@
 package com.connor.notes.ui.document
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -417,6 +418,7 @@ private fun baseTextStyle(settings: OrgRenderSettings) = androidx.compose.ui.tex
  *  TODO/DONE keyword in red/green, `[#priority]` in the priority color, tags
  *  appended inline, and a trailing `...` ellipsis when the section is folded
  *  (NO arrow icon — that's the "dots, not arrows" the Flutter app shows). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HeadlineComposable(
     section: OrgSection,
