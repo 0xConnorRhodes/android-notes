@@ -181,8 +181,7 @@ class DocumentViewModel(
         bump()
     }
 
-    /** Headline tap: cycle this section's subtree visibility, mirroring
-     *  the upstream Flutter package's `OrgController.cycleVisibilityOf()`. */
+    /** Headline tap: content-aware fold/unfold of this section's subtree. */
     fun toggleSection(section: OrgSection) {
         val doc = _state.value.doc ?: return
         doc.cycleVisibilityOf(section)

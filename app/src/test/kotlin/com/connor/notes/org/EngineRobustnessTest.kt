@@ -60,7 +60,7 @@ class EngineRobustnessTest {
             "[[file:img.png]] image link",
             "<2024-01-02 Tue 09:00>--<2024-01-02 Tue 10:00>",
             "[2024-01-02 Tue] inactive with +1w repeater",
-            "inline latex $x^2$ and display $$\\int x$$",
+            "inline latex \$x^2\$ and display \$\$\\int x\$\$",
             // Citation-style links (renderer special-cases these).
             "[[cite:@smith2020]] and [cite:see;@jones]",
             // Footnote + fixed-width + comment.
@@ -87,7 +87,7 @@ class EngineRobustnessTest {
         val fragments = listOf(
             "", "plain", "*a*", "*a", "[[", "[[x]", "[[x][y]]",
             "https://x.org", "id:abc", "file:./a.org",
-            "$", "$$", "$x$", "<2024-01-01>", "[2024-01-01]",
+            "\$", "\$\$", "\$x\$", "<2024-01-01>", "[2024-01-01]",
             "[cite:@k]", "a=b", "*_*_*_*", "   ",
         )
         fragments.forEach { f ->

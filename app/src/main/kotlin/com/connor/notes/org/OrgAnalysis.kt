@@ -256,9 +256,10 @@ fun expandAll(doc: OrgDocument) {
 }
 
 // ---------------------------------------------------------------------------
-// Visibility cycling — a faithful port of the upstream Flutter package's `folding.dart`
-// (`OrgVisibilityStateCycling`) + the controller logic in `controller.dart`
-// (`_cycleVisibility` / `_cycleVisibilityOf`).
+// Visibility cycling. Global toolbar cycle still mirrors the upstream Flutter package's
+// `folding.dart` / `_cycleVisibility`. Per-headline taps (`cycleVisibilityOf`)
+// are content-aware (see $home_repo/apps/android/learnings/context-aware-headline-fold-taps.md) rather
+// than a fixed folded→children→subtree cycle.
 // ---------------------------------------------------------------------------
 
 /** A section is "empty" (for cycling purposes) if it has neither body content
@@ -276,23 +277,34 @@ fun Visibility.cycleGlobal(): Visibility = when (this) {
     Visibility.unchanged -> Visibility.contents
 }
 
-/** Per-headline subtree cycle: folded -> children -> subtree -> folded.
- *  Mirrors `OrgVisibilityState.cycleSubtree(empty)`. */
-fun Visibility.cycleSubtree(empty: Boolean): Visibility = when (this) {
-    Visibility.folded -> Visibility.children
-    Visibility.contents -> if (empty) Visibility.subtree else Visibility.folded
-    Visibility.children -> if (empty) Visibility.folded else Visibility.subtree
-    Visibility.subtree -> Visibility.folded
-    Visibility.hidden -> Visibility.hidden
-    Visibility.unchanged -> Visibility.children
-}
-
 /** State to apply to a section's descendants when the section itself cycles.
  *  Mirrors `OrgVisibilityState.subtreeState`. */
 fun Visibility.subtreeState(): Visibility = when (this) {
     Visibility.folded, Visibility.contents, Visibility.children -> Visibility.folded
     Visibility.subtree -> Visibility.subtree
     Visibility.hidden, Visibility.unchanged -> this
+}
+
+/**
+ * True when every body and nested headline under this section is already
+ * visible — i.e. expanding further to [Visibility.subtree] would reveal
+ * nothing new. Empty folded leaves count as unfolded (they have nothing to
+ * show). Used so headline taps are content-aware instead of blindly cycling
+ * folded → children → subtree.
+ */
+fun OrgSection.isFullyUnfolded(): Boolean {
+    val h = headline
+    if (h != null) {
+        when (h.visibility) {
+            Visibility.folded, Visibility.hidden -> return isEmpty
+            Visibility.contents -> {
+                // `contents` shows descendant headlines but hides all bodies.
+                if (body.any { it !is OrgSection }) return false
+            }
+            Visibility.children, Visibility.subtree, Visibility.unchanged -> { /* body visible */ }
+        }
+    }
+    return childrenSections.all { it.isFullyUnfolded() }
 }
 
 private fun OrgHeadline.isArchiveTag(): Boolean =
@@ -315,14 +327,26 @@ fun OrgDocument.cycleVisibilityGlobal(to: Visibility? = null) {
     }
 }
 
-/** Cycle the visibility of a single section's subtree (a headline tap).
- *  Mirrors the upstream Flutter package `OrgController.cycleVisibilityOf()`: the section itself
- *  advances through folded -> children -> subtree -> folded, and every
- *  descendant is set to the cycled [subtreeState]. */
+/**
+ * Headline-tap visibility: content-aware, not a fixed 3-step cycle.
+ *
+ * - Fully folded → unfold one level ([Visibility.children]; empty sections
+ *   go straight to [Visibility.subtree] since children would be a no-op).
+ * - Not yet fully unfolded (partial / deeper content still hidden) → expand
+ *   the whole subtree.
+ * - Already fully unfolded (nothing left to reveal) → fold.
+ *
+ * Descendants are set to the matching [subtreeState] as before.
+ */
 fun OrgDocument.cycleVisibilityOf(section: OrgSection) {
     val h = section.headline ?: return
-    val empty = section.isEmpty
-    val newVis = h.visibility.cycleSubtree(empty)
+    if (h.visibility == Visibility.hidden) return
+    val newVis = when {
+        h.visibility == Visibility.folded || h.visibility == Visibility.unchanged ->
+            if (section.isEmpty) Visibility.subtree else Visibility.children
+        section.isFullyUnfolded() -> Visibility.folded
+        else -> Visibility.subtree
+    }
     val descendantState = newVis.subtreeState()
     section.childrenSections.forEach { sub -> setSubtreeVisibility(sub, descendantState) }
     h.visibility = newVis
