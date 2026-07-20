@@ -140,7 +140,11 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 vm = vm,
                 prefs = prefs,
                 onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
-                onBack = { nav.popBackStack() },
+                // Pop the entire narrow stack back to the document view.
+                onBack = {
+                    val documentRoute = Routes.document(vm.sourceType, vm.sourceArg)
+                    if (!nav.popBackStack(documentRoute, inclusive = false)) nav.popBackStack()
+                },
             )
         }
         composable(Routes.settings) { SettingsScreen(app = app, onBack = { nav.popBackStack() }) }

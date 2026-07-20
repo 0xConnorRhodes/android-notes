@@ -2,9 +2,11 @@ package com.connor.notes.ui.document
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -441,46 +443,25 @@ private fun HeadlineComposable(
         fontWeight = FontWeight.Bold,
         lineHeight = lineHeightSp(settings, 1.8),
     )
-    // Text layout captured so a tap can be mapped to an offset for inline
-    // link/timestamp/citation dispatch. Gestures live on the PARENT (not on a
-    // child SelectableAnnotatedText) so the headline's tap/long-press/drag all
-    // cooperate — a child pointerInput would consume the initial down and starve
-    // the parent detectors (which is why long-press-to-narrow got swallowed).
-    var layoutResult by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
-    // Press feedback: while the finger is down (holding to narrow, or about to
-    // tap), tint the row so the user sees the touch register — mirrors the original's
-    // Ink ripple on a tappable headline.
-    var pressed by remember { mutableStateOf(false) }
+    // Native Android ripple (expands from the touch point) for both tap and
+    // long-press — mirrors the original's Ink feedback on a tappable headline.
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
             .fillMaxWidth()
-            .background(
-                if (pressed) levelColor.copy(alpha = 0.14f) else Color.Transparent,
-                RoundedCornerShape(6.dp),
+            .clip(RoundedCornerShape(6.dp))
+            // Tap = cycle visibility (fold/unfold); long-press = narrow
+            // (the original's onSectionLongPress → doNarrow). combinedClickable drives
+            // the ripple via the interaction source, anchored at the touch point.
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = { ix.onToggleSection(section) },
+                onLongClick = { ix.onLongPressSection(section) },
             )
-            // Tap = follow inline link/timestamp/citation else cycle visibility;
-            // long-press = narrow (the original's onSectionLongPress → doNarrow).
-            .pointerInput(section, annotated) {
-                detectTapGestures(
-                    onPress = {
-                        pressed = true
-                        tryAwaitRelease()
-                        pressed = false
-                    },
-                    onTap = { offset ->
-                        val pos = layoutResult?.getOffsetForPosition(offset)
-                        if (pos != null) {
-                            dispatchInlineClick(annotated, pos, ix) { ix.onToggleSection(section) }
-                        } else {
-                            ix.onToggleSection(section)
-                        }
-                    },
-                    onLongPress = { ix.onLongPressSection(section) },
-                )
-            }
             // Swipe-to-cycle-TODO (the original's section slide action). Lives in its
-            // own pointerInput; a horizontal drag cancels the tap detector above.
+            // own pointerInput; a horizontal drag cancels the click above.
             .pointerInput(section) {
                 var acc = 0f
                 var fired = false
@@ -499,7 +480,7 @@ private fun HeadlineComposable(
             // would turn a long-press into a text-selection gesture and swallow
             // the narrow long-press above. Headline text isn't selectable as a
             // result — an acceptable trade so narrow stays reliable.
-            Text(text = annotated, style = base, onTextLayout = { layoutResult = it })
+            Text(text = annotated, style = base)
             headline.planning?.let { PlanningLine(it, settings, colors) }
         }
     }

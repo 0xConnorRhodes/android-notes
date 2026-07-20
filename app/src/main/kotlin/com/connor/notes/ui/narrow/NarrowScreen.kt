@@ -4,39 +4,29 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.connor.notes.data.Policy
 import com.connor.notes.data.PreferencesData
 import com.connor.notes.org.OrgSection
@@ -44,14 +34,17 @@ import com.connor.notes.org.rawTitle
 import com.connor.notes.org.targetString
 import com.connor.notes.ui.document.OrgRenderSettings
 import com.connor.notes.ui.document.OrgSubtreeView
+import com.connor.notes.ui.editor.OrgEditor
 import kotlinx.coroutines.launch
 
 /** Narrow view: render a single section (and its subtree) as the document
- *  root. Edit-back splices the edited section into the parent doc. Mirrors
- *  the original's `narrow.dart`.
+ *  root, mirroring the original's `narrow.dart`.
  *
- *  Like the original app, narrowing is recursive: long-pressing a sub-headline inside a
- *  narrow pushes another narrow route over this one. */
+ *  - Back (toolbar or system) pops **all the way** to the document view, not
+ *    just one narrow step.
+ *  - Long-pressing a sub-headline narrows further (recursive).
+ *  - Edit opens the **full editor** (not a popup) seeded with just this
+ *    section's markup; on save it splices back and the view refreshes. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NarrowScreen(
@@ -65,6 +58,25 @@ fun NarrowScreen(
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+
+    // While the full editor is open it owns back; otherwise back exits the
+    // whole narrow stack to the document.
+    BackHandler(enabled = !editing) { onBack() }
+
+    if (editing) {
+        OrgEditor(
+            initialText = draft,
+            title = state.title.ifBlank { "Edit section" },
+            onSave = { edited ->
+                editing = false
+                vm.applySectionEdit(edited) { ok, msg ->
+                    Toast.makeText(context, msg ?: if (ok) "Saved" else "Failed", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onClose = { editing = false },
+        )
+        return
+    }
 
     val settings = remember(prefs) {
         OrgRenderSettings(
@@ -112,21 +124,6 @@ fun NarrowScreen(
             }
         }
     }
-
-    if (editing) {
-        SectionEditorDialog(
-            text = draft,
-            onTextChange = { draft = it },
-            onDismiss = { editing = false },
-            onSave = {
-                editing = false
-                vm.applySectionEdit(draft) { ok, msg ->
-                    Toast.makeText(context, msg ?: if (ok) "Saved" else "Failed", Toast.LENGTH_SHORT).show()
-                    if (ok) onBack()
-                }
-            },
-        )
-    }
 }
 
 private fun sectionTarget(section: OrgSection): String =
@@ -146,33 +143,4 @@ private suspend fun openNarrowLink(
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
     }
-}
-
-@Composable
-private fun SectionEditorDialog(
-    text: String,
-    onTextChange: (String) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: () -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Edit section") },
-        text = {
-            BasicTextField(
-                value = text,
-                onValueChange = onTextChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                textStyle = TextStyle(
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-            )
-        },
-        confirmButton = { TextButton(onClick = onSave) { Text("Save") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
 }

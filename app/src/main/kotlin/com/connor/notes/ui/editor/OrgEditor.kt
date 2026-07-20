@@ -1,0 +1,561 @@
+package com.connor.notes.ui.editor
+
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.FormatBold
+import androidx.compose.material.icons.filled.FormatItalic
+import androidx.compose.material.icons.filled.FormatListNumbered
+import androidx.compose.material.icons.filled.FormatStrikethrough
+import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Subscript
+import androidx.compose.material.icons.filled.Superscript
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.connor.notes.ui.document.OrgColors
+import com.connor.notes.ui.document.orgColors
+import java.util.Calendar
+
+/** A reusable, full-screen org plain-text editor with a Flutter-parity
+ *  formatting toolbar and live org syntax highlighting (colored overlay behind
+ *  a transparent [BasicTextField] — the field owns the caret/selection, the
+ *  overlay owns the color). Used by both the document editor and the
+ *  narrow-section editor. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OrgEditor(
+    initialText: String,
+    title: String,
+    onSave: (String) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = orgColors()
+    var fieldValue by remember { mutableStateOf(TextFieldValue(initialText)) }
+    val original = remember { initialText }
+    val dirty = fieldValue.text != original
+
+    // Undo / redo with simple time-based coalescing of contiguous typing.
+    val undoStack = remember { mutableListOf<TextFieldValue>() }
+    val redoStack = remember { mutableListOf<TextFieldValue>() }
+    var lastPushMs by remember { mutableStateOf(0L) }
+    val canUndo = undoStack.isNotEmpty()
+    val canRedo = redoStack.isNotEmpty()
+
+    fun pushHistory() {
+        undoStack.add(fieldValue)
+        if (undoStack.size > 300) undoStack.removeAt(0)
+        redoStack.clear()
+    }
+
+    fun onType(tv: TextFieldValue) {
+        if (tv.text != fieldValue.text) {
+            val now = System.currentTimeMillis()
+            if (now - lastPushMs > 400) pushHistory()
+            lastPushMs = now
+        }
+        fieldValue = tv
+    }
+
+    /** Apply a discrete (toolbar) transform: always a fresh undo entry. */
+    fun transform(fn: (TextFieldValue) -> TextFieldValue) {
+        pushHistory()
+        fieldValue = fn(fieldValue)
+        lastPushMs = 0L
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        redoStack.add(fieldValue)
+        fieldValue = undoStack.removeAt(undoStack.lastIndex)
+        lastPushMs = 0L
+    }
+    fun redo() {
+        if (redoStack.isEmpty()) return
+        undoStack.add(fieldValue)
+        fieldValue = redoStack.removeAt(redoStack.lastIndex)
+        lastPushMs = 0L
+    }
+
+    // --- Date insertion (date + optional time pickers) -------------------
+    val context = LocalContext.current
+    // active=null → idle; true → insert active `<…>`; false → inactive `[…]`
+    var dateActive by remember { mutableStateOf<Boolean?>(null) }
+    var pickedCal by remember { mutableStateOf<Calendar?>(null) }
+    var askTime by remember { mutableStateOf(false) }
+
+    fun finalizeDate(cal: Calendar, hour: Int?, minute: Int?) {
+        val active = dateActive ?: false
+        transform { tv -> insertTimestamp(tv, active, cal, hour, minute) }
+        dateActive = null
+        pickedCal = null
+        askTime = false
+    }
+    LaunchedEffectForDate(
+        dateActive = dateActive,
+        pickedCal = pickedCal,
+        askTime = askTime,
+        context = context,
+        onPickDate = { y, m, d ->
+            pickedCal = Calendar.getInstance().apply { set(y, m, d) }
+            askTime = true
+        },
+        onCancelDate = { dateActive = null },
+        onPickTime = { h, mi -> pickedCal?.let { finalizeDate(it, h, mi) } },
+        onCancelTime = { pickedCal?.let { finalizeDate(it, null, null) } },
+    )
+
+    var showDiscard by remember { mutableStateOf(false) }
+    BackHandler { if (dirty) showDiscard = true else onClose() }
+    fun save() { onSave(fieldValue.text.withTrailingLineBreak()) }
+
+    val baseStyle = TextStyle(
+        fontFamily = FontFamily.Monospace,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    val highlighted = remember(fieldValue.text, colors) { highlightOrg(fieldValue.text, colors) }
+    val scrollState = rememberScrollState()
+
+    Scaffold(
+        modifier = modifier.onPreviewKeyEvent { e ->
+            if (e.type == KeyEventType.KeyUp && e.isCtrlPressed) {
+                when (e.key) {
+                    Key.S -> { save(); true }
+                    Key.W -> { onClose(); true }
+                    Key.Z -> { undo(); true }
+                    Key.Y -> { redo(); true }
+                    else -> false
+                }
+            } else false
+        },
+        topBar = {
+            TopAppBar(
+                title = { Text(title, maxLines = 1) },
+                navigationIcon = {
+                    IconButton(onClick = { if (dirty) showDiscard = true else onClose() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close")
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { save() }) {
+                        Icon(Icons.Filled.Save, "Save")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        // imePadding lifts the toolbar above the keyboard; weight(1f) keeps the
+        // text area and toolbar from ever overlapping.
+        Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(bottom = 72.dp),
+            ) {
+                // Colored overlay (below): owns the syntax colors.
+                Text(text = highlighted, style = baseStyle, modifier = Modifier.fillMaxWidth())
+                // Transparent editor (on top): owns caret + selection; its text is
+                // invisible so only the overlay's colors show. Identical textStyle
+                // guarantees the caret lines up with the colored glyphs.
+                BasicTextField(
+                    value = fieldValue,
+                    onValueChange = ::onType,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = baseStyle.copy(color = Color.Transparent),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    decorationBox = { it() },
+                )
+            }
+            EditorToolbar(
+                canUndo = canUndo,
+                canRedo = canRedo,
+                onUndo = ::undo,
+                onRedo = ::redo,
+                onTransform = ::transform,
+                onInsertDate = { active -> dateActive = active },
+            )
+        }
+    }
+
+    if (showDiscard) {
+        AlertDialog(
+            onDismissRequest = { showDiscard = false },
+            title = { Text("Discard changes?") },
+            text = { Text("You have unsaved edits.") },
+            confirmButton = { TextButton(onClick = { showDiscard = false; onClose() }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { showDiscard = false }) { Text("Keep editing") } },
+        )
+    }
+}
+
+/** Drives the two-stage date/time Android pickers from the [OrgEditor]'s
+ *  request state. Kept separate so the editor composable reads cleanly. */
+@Composable
+private fun LaunchedEffectForDate(
+    dateActive: Boolean?,
+    pickedCal: Calendar?,
+    askTime: Boolean,
+    context: android.content.Context,
+    onPickDate: (Int, Int, Int) -> Unit,
+    onCancelDate: () -> Unit,
+    onPickTime: (Int, Int) -> Unit,
+    onCancelTime: () -> Unit,
+) {
+    androidx.compose.runtime.LaunchedEffect(dateActive) {
+        if (dateActive != null && pickedCal == null && !askTime) {
+            val now = Calendar.getInstance()
+            DatePickerDialog(
+                context,
+                { _, y, m, d -> onPickDate(y, m, d) },
+                now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH),
+            ).apply {
+                setOnCancelListener { onCancelDate() }
+                show()
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(askTime, pickedCal) {
+        if (askTime && pickedCal != null) {
+            val now = Calendar.getInstance()
+            TimePickerDialog(
+                context,
+                { _, h, mi -> onPickTime(h, mi) },
+                now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true,
+            ).apply {
+                setOnCancelListener { onCancelTime() }
+                show()
+            }
+        }
+    }
+}
+
+/** the Flutter original's editor toolbar — same buttons, same order, same functions.
+ *  Undo/Redo, insert headline, lists, indent/outdent, bold/italic/underline/
+ *  strikethrough/code(`~`), link, date (long-press → active timestamp),
+ *  subscript/superscript, encrypt section (`:crypt:`). */
+@Composable
+private fun EditorToolbar(
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onTransform: ((TextFieldValue) -> TextFieldValue) -> Unit,
+    onInsertDate: (Boolean) -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ToolbarBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
+            ToolbarBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
+            ToolbarBtn(Icons.Filled.Add, "Insert headline") { onTransform { insertHeadline(it) } }
+            ToolbarBtn(Icons.AutoMirrored.Filled.FormatListBulleted, "Unordered list") { onTransform { toggleLinePrefix(it, "- ") } }
+            ToolbarBtn(Icons.Filled.FormatListNumbered, "Ordered list") { onTransform { toggleLinePrefix(it, "1. ") } }
+            // Outdent = decrease indent; Indent = increase indent (was reversed).
+            ToolbarBtn(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") { onTransform { changeIndent(it, increase = false) } }
+            ToolbarBtn(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") { onTransform { changeIndent(it, increase = true) } }
+            ToolbarBtn(Icons.Filled.FormatBold, "Bold") { onTransform { wrapSelection(it, "*", "*") } }
+            ToolbarBtn(Icons.Filled.FormatItalic, "Italic") { onTransform { wrapSelection(it, "/", "/") } }
+            ToolbarBtn(Icons.Filled.FormatUnderlined, "Underline") { onTransform { wrapSelection(it, "_", "_") } }
+            ToolbarBtn(Icons.Filled.FormatStrikethrough, "Strikethrough") { onTransform { wrapSelection(it, "+", "+") } }
+            ToolbarBtn(Icons.Filled.Code, "Code") { onTransform { wrapSelection(it, "~", "~") } }
+            ToolbarBtn(Icons.Filled.Link, "Link") { onTransform { insertLink(it) } }
+            ToolbarBtn(Icons.Filled.CalendarToday, "Insert date", onLongClick = { onInsertDate(true) }) { onInsertDate(false) }
+            ToolbarBtn(Icons.Filled.Subscript, "Subscript") { onTransform { wrapSelection(it, "_{", "}") } }
+            ToolbarBtn(Icons.Filled.Superscript, "Superscript") { onTransform { wrapSelection(it, "^{", "}") } }
+            ToolbarBtn(Icons.Filled.Lock, "Encrypt section") { onTransform { encryptSection(it) } }
+        }
+    }
+}
+
+@Composable
+private fun ToolbarBtn(
+    icon: ImageVector,
+    desc: String,
+    enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    if (onLongClick != null) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(48.dp)
+                .combinedClickableSafe(enabled, onClick, onLongClick),
+        ) { Icon(icon, desc, tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) }
+    } else {
+        IconButton(onClick = onClick, enabled = enabled) { Icon(icon, desc) }
+    }
+}
+
+private fun Modifier.combinedClickableSafe(enabled: Boolean, onClick: () -> Unit, onLongClick: () -> Unit): Modifier =
+    this.combinedClickable(
+        enabled = enabled,
+        onClick = onClick,
+        onLongClick = onLongClick,
+    )
+
+// --- Selection-aware text transforms (faithful to the original's edits.dart) ----
+
+/** Wrap the selection (or caret) in [prefix]/[suffix], caret before [suffix].
+ *  Mirrors the original's `_wrapSelection` exactly (including markers `~` for code,
+ *  `_{…}`/`^{…}` for sub/superscript). */
+private fun wrapSelection(tv: TextFieldValue, prefix: String, suffix: String): TextFieldValue {
+    val sel = tv.selection
+    val selected = tv.text.substring(minOf(sel.start, sel.end), maxOf(sel.start, sel.end))
+    val (s, e) = minOf(sel.start, sel.end) to maxOf(sel.start, sel.end)
+    val replacement = "$prefix$selected$suffix"
+    val newText = tv.text.substring(0, s) + replacement + tv.text.substring(e)
+    val caret = s + replacement.length - suffix.length
+    return TextFieldValue(newText, TextRange(caret, caret))
+}
+
+/** the original's `insertLink`: if the selection is a URL, use it as the target;
+ *  otherwise the selection becomes the description. */
+private fun insertLink(tv: TextFieldValue): TextFieldValue {
+    val sel = tv.selection
+    val (s, e) = minOf(sel.start, sel.end) to maxOf(sel.start, sel.end)
+    val selected = tv.text.substring(s, e)
+    val (url, desc) = if (looksLikeUrl(selected)) selected to "description" else "URL" to if (selected.isEmpty()) "description" else selected
+    val replacement = "[[${url}][${desc}]]"
+    val newText = tv.text.substring(0, s) + replacement + tv.text.substring(e)
+    val caret = s + replacement.length - 2
+    return TextFieldValue(newText, TextRange(caret, caret))
+}
+
+private fun looksLikeUrl(s: String): Boolean {
+    val i = s.indexOf(':')
+    return i in 1..s.length - 3 && s.substring(0, i).all { it.isLetterOrDigit() || it == '-' || it == '+' || it == '.' }
+}
+
+/** Insert an org timestamp from a chosen [cal] (+optional [hour]/[minute]). */
+private fun insertTimestamp(tv: TextFieldValue, active: Boolean, cal: Calendar, hour: Int?, minute: Int?): TextFieldValue {
+    val open = if (active) "<" else "["
+    val close = if (active) ">" else "]"
+    val dayName = arrayOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat")[cal.get(Calendar.DAY_OF_WEEK) - 1]
+    val date = "%04d-%02d-%02d %s".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH), dayName)
+    val time = if (hour != null && minute != null) " %02d:%02d".format(hour, minute) else ""
+    val stamp = "$open$date$time$close"
+    val s = tv.selection.start
+    val newText = tv.text.substring(0, s) + stamp + tv.text.substring(s)
+    return TextFieldValue(newText, TextRange(s + stamp.length, s + stamp.length))
+}
+
+/** Insert a headline: on a `*`-line add a star (demote), else insert `* ` at
+ *  the start of the current line. (the original's is AST-aware; this is a robust
+ *  line-based equivalent.) */
+private fun insertHeadline(tv: TextFieldValue): TextFieldValue {
+    val text = tv.text
+    val (s, _) = lineRangeFor(text, tv.selection.start, tv.selection.end)
+    val line = text.substring(s, text.indexOf('\n', s).let { if (it < 0) text.length else it })
+    return if (line.startsWith("*")) {
+        val newText = text.substring(0, s) + "*" + text.substring(s)
+        TextFieldValue(newText, TextRange(tv.selection.start + 1, tv.selection.start + 1))
+    } else {
+        val newText = text.substring(0, s) + "* " + text.substring(s)
+        TextFieldValue(newText, TextRange(s + 2, s + 2))
+    }
+}
+
+/** Toggle a per-line [prefix] on every selected line (the original's list toggle). */
+private fun toggleLinePrefix(tv: TextFieldValue, prefix: String): TextFieldValue {
+    val text = tv.text
+    val (s, e) = lineRangeFor(text, tv.selection.start, tv.selection.end)
+    val block = text.substring(s, e)
+    val lines = block.split("\n")
+    val allHave = lines.isNotEmpty() && lines.all { it.startsWith(prefix) }
+    val newBlock = lines.joinToString("\n") { if (allHave) it.removePrefix(prefix) else prefix + it }
+    val newText = text.substring(0, s) + newBlock + text.substring(e)
+    return TextFieldValue(newText, TextRange(s, s + newBlock.length))
+}
+
+/** Indent (add a 2-space step) or outdent (remove it) on every selected line.
+ *  Direction now matches the icons: Increase=indent(+), Decrease=outdent(−).
+ *  Safe on blank/empty lines. */
+private fun changeIndent(tv: TextFieldValue, increase: Boolean): TextFieldValue {
+    val text = tv.text
+    val (s, e) = lineRangeFor(text, tv.selection.start, tv.selection.end)
+    val block = text.substring(s, e)
+    val step = "  "
+    val newBlock = block.split("\n").joinToString("\n") { line ->
+        if (increase) "$step$line"
+        else if (line.startsWith(step)) line.removePrefix(step)
+        else line.trimStart().ifEmpty { line } // can't outdent further; leave as-is
+    }
+    val newText = text.substring(0, s) + newBlock + text.substring(e)
+    // Keep the caret's relative position: shift by the added/removed leading
+    // spaces on the caret's line.
+    val delta = if (increase) step.length else (if (block.substring(0, minOf(step.length, block.length)) == step) -step.length else 0)
+    val newCaret = (tv.selection.start + delta).coerceIn(0, newText.length)
+    return TextFieldValue(newText, TextRange(newCaret, newCaret))
+}
+
+/** Add the `:crypt:` tag to the nearest enclosing headline (org-crypt). */
+private fun encryptSection(tv: TextFieldValue): TextFieldValue {
+    val text = tv.text
+    var pos = tv.selection.start.coerceIn(0, text.length)
+    var headlineStart = -1
+    while (true) {
+        val lineStart = if (pos <= 0) 0 else (text.lastIndexOf('\n', pos - 1) + 1)
+        if (lineStart < text.length && text.startsWith("*", lineStart)) {
+            headlineStart = lineStart
+            break
+        }
+        if (lineStart == 0) break
+        pos = lineStart - 1
+    }
+    if (headlineStart < 0) return tv
+    val lineEnd = text.indexOf('\n', headlineStart).let { if (it < 0) text.length else it }
+    if (text.substring(headlineStart, lineEnd).contains(":crypt:")) return tv
+    val insertion = " :crypt:"
+    val newText = text.substring(0, lineEnd) + insertion + text.substring(lineEnd)
+    return TextFieldValue(newText, TextRange(tv.selection.start + insertion.length, tv.selection.start + insertion.length))
+}
+
+private fun lineRangeFor(text: String, a: Int, b: Int): Pair<Int, Int> {
+    val start = minOf(a, b).coerceIn(0, text.length)
+    val end = maxOf(a, b).coerceIn(0, text.length)
+    val lineStart = text.lastIndexOf('\n', start).let { if (it < 0) 0 else it + 1 }
+    val lineEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
+    return lineStart to lineEnd
+}
+
+private fun String.withTrailingLineBreak(): String =
+    if (isEmpty() || endsWith('\n')) this else this + '\n'
+
+// --- Syntax highlighting ----------------------------------------------------
+
+/** Color raw org markup to mirror the view mode. Colors only (no font-weight
+ *  / style changes) so the transparent [BasicTextField] overlay stays
+ *  metrically identical and the caret lines up exactly. */
+private fun highlightOrg(text: String, colors: OrgColors): AnnotatedString = buildAnnotatedString {
+    val lines = text.split("\n")
+    for ((idx, line) in lines.withIndex()) {
+        val start = length
+        append(line)
+        when {
+            line.startsWith("*") -> {
+                val starsLen = (Regex("^\\*+").find(line)?.value?.length ?: 1)
+                val level = starsLen
+                val lc = colors.levelColor(level)
+                addStyle(SpanStyle(color = lc), start, start + line.length)
+                // TODO/DONE keyword coloring.
+                val after = line.substring(starsLen).trimStart()
+                if (after.isNotEmpty()) {
+                    val kw = after.substringBefore(' ')
+                    if (kw.isNotEmpty() && kw.all { it.isUpperCase() || it == '-' }) {
+                        val kwOffsetInLine = line.indexOf(kw, starsLen)
+                        if (kwOffsetInLine >= 0) {
+                            val kc = if (isDoneKeyword(kw)) colors.doneColor else colors.todoColor
+                            addStyle(SpanStyle(color = kc), start + kwOffsetInLine, start + kwOffsetInLine + kw.length)
+                        }
+                    }
+                }
+            }
+            line.startsWith("#+") -> addStyle(SpanStyle(color = colors.metaColor), start, start + line.length)
+            line.startsWith("# ") || line == "#" -> addStyle(SpanStyle(color = colors.metaColor), start, start + line.length)
+            line.startsWith(": ") || line == ":" -> addStyle(SpanStyle(color = colors.codeColor), start, start + line.length)
+            else -> highlightInline(line, start, colors)
+        }
+        if (idx < lines.size - 1) append('\n')
+    }
+}
+
+private fun AnnotatedString.Builder.highlightInline(line: String, start: Int, colors: OrgColors) {
+    for (m in Regex("\\[\\[[^\\]]*\\]\\]").findAll(line)) {
+        addStyle(SpanStyle(color = colors.linkColor), start + m.range.first, start + m.range.last + 1)
+    }
+    for (m in Regex("[<\\[]\\d{4}-\\d{2}-\\d{2}[^>\\]]*[>\\]]").findAll(line)) {
+        addStyle(SpanStyle(color = colors.dateColor), start + m.range.first, start + m.range.last + 1)
+    }
+    // verbatim =…= and code ~…~
+    for (m in Regex("=[^=\\s][^=]*[^=\\s]=").findAll(line)) {
+        addStyle(SpanStyle(color = colors.codeColor), start + m.range.first, start + m.range.last + 1)
+    }
+    for (m in Regex("~[^~\\s][^~]*[^~\\s]~").findAll(line)) {
+        addStyle(SpanStyle(color = colors.codeColor), start + m.range.first, start + m.range.last + 1)
+    }
+}
+
+private fun isDoneKeyword(kw: String): Boolean =
+    kw.equals("DONE", true) || kw.contains("DONE", true) ||
+        kw.contains("COMPLETE", true) || kw.contains("CANCEL", true) ||
+        kw.contains("ARCHIVE", true)
