@@ -1,5 +1,6 @@
 package com.connor.notes.ui.document
 
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -192,23 +196,47 @@ fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): 
 /** A LazyColumn item key that is (a) Bundle-saveable — Compose stores per-item
  *  saveable state (e.g. a block's horizontal scroll) keyed by this, and Bundle
  *  only holds primitives/Parcelable/Serializable, NOT arbitrary AST objects —
- *  and (b) unique + stable. Using the AST node itself as the key crashed every
- *  document open with `IllegalArgumentException: Type of the key … is not
- *  supported. On Android you can only use types which can be stored inside the
- *  Bundle.` (see telemetry). The node's identity hash is stable for the life of
- *  the parsed doc; appending the index guarantees uniqueness even if two nodes
- *  happen to share a hash code. */
+ *  and (b) unique + stable across folds. Using the AST node itself as the key
+ *  crashed every document open with `IllegalArgumentException: Type of the key
+ *  … is not supported` (see telemetry). Identity hash of the AST node is stable
+ *  for the life of the parsed doc.
+ *
+ *  Do **not** suffix AST-backed keys with the row index: [Modifier.animateItem]
+ *  needs the same key when a row slides up after a fold; an index suffix would
+ *  change on every insertion/removal above and turn placement into a full
+ *  fade-out/fade-in of the rest of the document. Rule / fixed-width rows are
+ *  re-allocated each flatten, so they still use the index. */
 private fun rowKey(row: RenderRow, index: Int): String = when (row) {
-    is HeadlineRow -> "h-${row.section.hashCode()}-$index"
-    is ParagraphRow -> "p-${row.para.hashCode()}-$index"
-    is BlockRow -> "b-${row.block.hashCode()}-$index"
-    is TableRow -> "t-${row.table.hashCode()}-$index"
-    is ListRow -> "l-${row.list.hashCode()}-$index"
-    is FootnoteRow -> "f-${row.fn.hashCode()}-$index"
-    is KeywordRow -> "k-${row.kw.hashCode()}-$index"
-    is CommentRow -> "c-${row.comment.hashCode()}-$index"
+    is HeadlineRow -> "h-${System.identityHashCode(row.section)}"
+    is ParagraphRow -> "p-${System.identityHashCode(row.para)}"
+    is BlockRow -> "b-${System.identityHashCode(row.block)}"
+    is TableRow -> "t-${System.identityHashCode(row.table)}"
+    is ListRow -> "l-${System.identityHashCode(row.list)}"
+    is FootnoteRow -> "f-${System.identityHashCode(row.fn)}"
+    is KeywordRow -> "k-${System.identityHashCode(row.kw)}"
+    is CommentRow -> "c-${System.identityHashCode(row.comment)}"
     is FixedWidthRow -> "w-$index"
     is RuleRow -> "r-$index"
+}
+
+/** Match the upstream Flutter package's section [AnimatedSwitcher] (~100ms SizeTransition) as
+ *  closely as LazyColumn item animation allows: short fade + placement. */
+private val foldItemAnim = tween<Float>(durationMillis = 100)
+private val foldPlacementAnim = tween<IntOffset>(durationMillis = 100)
+
+@Composable
+private fun LazyItemScope.AnimatedFoldItem(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateItem(
+                fadeInSpec = foldItemAnim,
+                fadeOutSpec = foldItemAnim,
+                placementSpec = foldPlacementAnim,
+            ),
+    ) {
+        content()
+    }
 }
 
 private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
@@ -323,7 +351,9 @@ fun OrgDocumentView(
         modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
     ) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
-            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+            AnimatedFoldItem {
+                RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+            }
         }
         item { Spacer(Modifier.size(72.dp)) }
     }
@@ -354,7 +384,9 @@ fun OrgSubtreeView(
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
-            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+            AnimatedFoldItem {
+                RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+            }
         }
         item { Spacer(Modifier.size(72.dp)) }
     }
