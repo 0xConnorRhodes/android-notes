@@ -461,7 +461,7 @@ private fun HeadlineComposable(
     val interactionSource = remember { MutableInteractionSource() }
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val pressIndication =
-        if (isDark) ripple(color = levelColor.copy(alpha = 0.28f))
+        if (isDark) ripple(color = levelColor.copy(alpha = 0.35f))
         else LocalIndication.current
     Row(
         verticalAlignment = Alignment.Top,
