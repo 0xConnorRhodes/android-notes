@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +25,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -453,26 +453,26 @@ private fun HeadlineComposable(
         fontWeight = FontWeight.Bold,
         lineHeight = lineHeightSp(settings, 1.8),
     )
-    // Press feedback: light mode keeps Material's gray ripple (looks good).
-    // Dark mode's Material ripple tints with the headline level color and stays
-    // faint — mute it and paint a light-gray wash instead so the flash matches
-    // the light-theme look.
+    // Press feedback: light mode keeps Material's gray ripple.
+    // Dark mode: Material defaults look like the headline color — keep that,
+    // but drive an explicit soft level-colored ripple (lower alpha) so quick
+    // taps still animate. A pressed-background wash was invisible on taps
+    // because collectIsPressedAsState drops as soon as the finger lifts.
     val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val pressWash =
-        if (isDark && pressed) Color.White.copy(alpha = 0.22f) else Color.Transparent
+    val pressIndication =
+        if (isDark) ripple(color = levelColor.copy(alpha = 0.28f))
+        else LocalIndication.current
     Row(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(6.dp))
-            .background(pressWash)
             // Tap = cycle visibility (fold/unfold); long-press = narrow
             // (the original's onSectionLongPress → doNarrow).
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = if (isDark) null else LocalIndication.current,
+                indication = pressIndication,
                 onClick = { ix.onToggleSection(section) },
                 onLongClick = { ix.onLongPressSection(section) },
             )
