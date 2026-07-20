@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,14 +22,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RippleConfiguration
 import androidx.compose.material3.Text
-import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -429,7 +426,7 @@ private fun baseTextStyle(settings: OrgRenderSettings) = androidx.compose.ui.tex
  *  TODO/DONE keyword in red/green, `[#priority]` in the priority color, tags
  *  appended inline, and a trailing `...` ellipsis when the section is folded
  *  (NO arrow icon — that's the "dots, not arrows" the Flutter app shows). */
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HeadlineComposable(
     section: OrgSection,
@@ -456,74 +453,54 @@ private fun HeadlineComposable(
         fontWeight = FontWeight.Bold,
         lineHeight = lineHeightSp(settings, 1.8),
     )
-    // Native Android ripple (expands from the touch point) for both tap and
-    // long-press — mirrors the original's Ink feedback on a tappable headline.
-    // Dark theme defaults to ~10% white, which barely reads on the dark
-    // surface; raising pressed alpha (~light-theme contrast) makes the flash
-    // obvious. Light mode keeps the theme default (already clear).
+    // Press feedback: light mode keeps Material's gray ripple (looks good).
+    // Dark mode's Material ripple tints with the headline level color and stays
+    // faint — mute it and paint a light-gray wash instead so the flash matches
+    // the light-theme look.
     val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val row = @Composable {
-        Row(
-            verticalAlignment = Alignment.Top,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(6.dp))
-                // Tap = cycle visibility (fold/unfold); long-press = narrow
-                // (the original's onSectionLongPress → doNarrow). combinedClickable drives
-                // the ripple via the interaction source, anchored at the touch point.
-                .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = LocalIndication.current,
-                    onClick = { ix.onToggleSection(section) },
-                    onLongClick = { ix.onLongPressSection(section) },
-                )
-                // Swipe-to-cycle-TODO (the original's section slide action). Lives in its
-                // own pointerInput; a horizontal drag cancels the click above.
-                .pointerInput(section) {
-                    var acc = 0f
-                    var fired = false
-                    detectHorizontalDragGestures(
-                        onDragStart = { acc = 0f; fired = false },
-                        onDragEnd = {},
-                    ) { _, dragAmount ->
-                        acc += dragAmount
-                        if (!fired && acc > 120f) { fired = true; ix.onCycleTodo(section) }
-                    }
+    val pressWash =
+        if (isDark && pressed) Color.White.copy(alpha = 0.22f) else Color.Transparent
+    Row(
+        verticalAlignment = Alignment.Top,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(6.dp))
+            .background(pressWash)
+            // Tap = cycle visibility (fold/unfold); long-press = narrow
+            // (the original's onSectionLongPress → doNarrow).
+            .combinedClickable(
+                interactionSource = interactionSource,
+                indication = if (isDark) null else LocalIndication.current,
+                onClick = { ix.onToggleSection(section) },
+                onLongClick = { ix.onLongPressSection(section) },
+            )
+            // Swipe-to-cycle-TODO (the original's section slide action). Lives in its
+            // own pointerInput; a horizontal drag cancels the click above.
+            .pointerInput(section) {
+                var acc = 0f
+                var fired = false
+                detectHorizontalDragGestures(
+                    onDragStart = { acc = 0f; fired = false },
+                    onDragEnd = {},
+                ) { _, dragAmount ->
+                    acc += dragAmount
+                    if (!fired && acc > 120f) { fired = true; ix.onCycleTodo(section) }
                 }
-                .padding(top = 2.dp, bottom = 2.dp),
-        ) {
-            Column(modifier = Modifier.widthIn(max = 1000.dp)) {
-                // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
-                // would turn a long-press into a text-selection gesture and swallow
-                // the narrow long-press above. Headline text isn't selectable as a
-                // result — an acceptable trade so narrow stays reliable.
-                Text(text = annotated, style = base)
-                headline.planning?.let { PlanningLine(it, settings, colors) }
             }
+            .padding(top = 2.dp, bottom = 2.dp),
+    ) {
+        Column(modifier = Modifier.widthIn(max = 1000.dp)) {
+            // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
+            // would turn a long-press into a text-selection gesture and swallow
+            // the narrow long-press above. Headline text isn't selectable as a
+            // result — an acceptable trade so narrow stays reliable.
+            Text(text = annotated, style = base)
+            headline.planning?.let { PlanningLine(it, settings, colors) }
         }
-    }
-    if (isDark) {
-        CompositionLocalProvider(LocalRippleConfiguration provides DarkHeadlineRipple) {
-            row()
-        }
-    } else {
-        row()
     }
 }
-
-/** Stronger than Material dark defaults (~0.10 pressed) so headline tap flash
- *  reads like light mode. */
-@OptIn(ExperimentalMaterial3Api::class)
-private val DarkHeadlineRipple = RippleConfiguration(
-    color = Color.White,
-    rippleAlpha = RippleAlpha(
-        draggedAlpha = 0.20f,
-        focusedAlpha = 0.24f,
-        hoveredAlpha = 0.12f,
-        pressedAlpha = 0.32f,
-    ),
-)
 
 /** Whether the headline should show the org-mode `...` "folded" ellipsis.
  *  Mirrors the upstream Flutter package `OrgSectionWidget._openEnough`. */
