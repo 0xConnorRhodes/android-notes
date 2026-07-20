@@ -19,6 +19,7 @@ import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.Visibility
 import com.connor.notes.org.applyDefaultVisibility
+import com.connor.notes.org.expandAll
 import com.connor.notes.org.analyze
 import com.connor.notes.org.bibliographies
 import com.connor.notes.org.cycleVisibilityGlobal
@@ -110,7 +111,7 @@ class DocumentViewModel(
             try {
                 val text = src.content()
                 val doc = withContext(Dispatchers.Default) {
-                    OrgParser.parse(text).also { applyDefaultVisibility(it) }
+                    OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
                 }
                 // Resolve #+INCLUDE transclusions (file links spliced inline).
                 val resolved = runCatching {
@@ -158,7 +159,7 @@ class DocumentViewModel(
         viewModelScope.launch {
             try {
                 val doc = withContext(Dispatchers.Default) {
-                    OrgParser.parse(src.content()).also { applyDefaultVisibility(it) }
+                    OrgParser.parse(src.content()).also { applyDefaultVisibility(it); expandAll(it) }
                 }
                 _state.value = _state.value.copy(doc = doc, remoteChanged = false)
             } catch (_: Exception) {
@@ -262,7 +263,7 @@ class DocumentViewModel(
     fun applyEditText(newText: String) {
         viewModelScope.launch {
             val newDoc = withContext(Dispatchers.Default) {
-                OrgParser.parse(newText).also { applyDefaultVisibility(it) }
+                OrgParser.parse(newText).also { applyDefaultVisibility(it); expandAll(it) }
             }
             commitEdit(newDoc, serialize = false)
             scheduleSave(newText)

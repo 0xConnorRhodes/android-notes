@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -73,12 +74,19 @@ data class OrgRenderSettings(
     val readerMode: Boolean = false,
     val remoteImages: Boolean = true,
     val fontFamily: String = "monospace",
+    /** Multiplier applied to every line-height (1.0 = the original's default spacing).
+     *  Exposed in Settings as "Line spacing". */
+    val lineSpacing: Float = 1.0f,
 )
 
 /** Base body font size (sp). the original app uses 18sp (Fira Code); we use 16sp as a
  *  comfortable mobile default. Headlines inherit this size — the upstream Flutter package
  *  renders headlines at the same size as body text, just bold + level-colored. */
 private const val BASE_FONT_SP = 16
+
+/** Line-height (sp) for a given [factor], scaled by text scale + line spacing. */
+private fun lineHeightSp(settings: OrgRenderSettings, factor: Double) =
+    ((BASE_FONT_SP * factor * settings.lineSpacing) * settings.textScale).sp
 
 private fun fontFamilyFor(name: String): FontFamily = when (name) {
     "serif" -> FontFamily.Serif
@@ -162,6 +170,19 @@ fun flattenDocument(
 fun flattenSubtree(section: OrgSection): List<RenderRow> {
     val out = mutableListOf<RenderRow>()
     flattenSectionExpanded(section, 0, out)
+    return out
+}
+
+/** Flatten a single section as a root for the narrow view, but unlike
+ *  [flattenSubtree] respect each *descendant* section's own visibility so a
+ *  headline tap can fold/unfold sub-sections inside a narrowed view (the root
+ *  is always shown expanded — we're narrowed to it). Mirrors the original app, where a
+ *  narrow is just a normal document page over the subtree. */
+fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): List<RenderRow> {
+    val out = mutableListOf<RenderRow>()
+    if (section.headline != null) out += HeadlineRow(section, 0)
+    section.body.filter { it !is OrgSection }.forEach { flattenNode(it, 1, filter, out) }
+    section.childrenSections.forEach { flattenSection(it, 1, filter, out) }
     return out
 }
 
@@ -323,7 +344,7 @@ fun OrgSubtreeView(
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
-    val rows = flattenSubtree(section)
+    val rows = flattenSubtreeLive(section)
     val colors = orgColors()
     val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo) {
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo)
@@ -383,6 +404,7 @@ private fun RenderRowView(
 private fun baseTextStyle(settings: OrgRenderSettings) = androidx.compose.ui.text.TextStyle(
     fontFamily = fontFamilyFor(settings.fontFamily),
     fontSize = (BASE_FONT_SP * settings.textScale).sp,
+    lineHeight = lineHeightSp(settings, 1.4),
     color = MaterialTheme.colorScheme.onSurface,
 )
 
@@ -417,7 +439,7 @@ private fun HeadlineComposable(
         fontSize = (BASE_FONT_SP * settings.textScale).sp,
         color = levelColor,
         fontWeight = FontWeight.Bold,
-        lineHeight = ((BASE_FONT_SP * 1.8) * settings.textScale).sp,
+        lineHeight = lineHeightSp(settings, 1.8),
     )
     // Text layout captured so a tap can be mapped to an offset for inline
     // link/timestamp/citation dispatch. Gestures live on the PARENT (not on a
@@ -425,14 +447,27 @@ private fun HeadlineComposable(
     // cooperate — a child pointerInput would consume the initial down and starve
     // the parent detectors (which is why long-press-to-narrow got swallowed).
     var layoutResult by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    // Press feedback: while the finger is down (holding to narrow, or about to
+    // tap), tint the row so the user sees the touch register — mirrors the original's
+    // Ink ripple on a tappable headline.
+    var pressed by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
             .fillMaxWidth()
+            .background(
+                if (pressed) levelColor.copy(alpha = 0.14f) else Color.Transparent,
+                RoundedCornerShape(6.dp),
+            )
             // Tap = follow inline link/timestamp/citation else cycle visibility;
             // long-press = narrow (the original's onSectionLongPress → doNarrow).
             .pointerInput(section, annotated) {
                 detectTapGestures(
+                    onPress = {
+                        pressed = true
+                        tryAwaitRelease()
+                        pressed = false
+                    },
                     onTap = { offset ->
                         val pos = layoutResult?.getOffsetForPosition(offset)
                         if (pos != null) {
@@ -573,7 +608,7 @@ private fun PlanningLine(planning: OrgPlanning, settings: OrgRenderSettings, col
     Text(
         annotated,
         fontSize = (BASE_FONT_SP * settings.textScale).sp,
-        lineHeight = ((BASE_FONT_SP * 1.4) * settings.textScale).sp,
+        lineHeight = lineHeightSp(settings, 1.4),
         modifier = Modifier.padding(start = 0.dp, top = 2.dp, bottom = 2.dp),
     )
 }
@@ -606,7 +641,7 @@ private fun ParagraphComposable(
     val annotated = renderInline(para.content, settings, searchQuery, colors, settings.readerMode)
     SelectableAnnotatedText(
         text = annotated,
-        style = baseTextStyle(settings).copy(lineHeight = (BASE_FONT_SP * 1.4 * settings.textScale).sp),
+        style = baseTextStyle(settings).copy(lineHeight = lineHeightSp(settings, 1.4)),
         onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
         modifier = Modifier.fillMaxWidth().padding(start = (depth * 4).dp, top = 2.dp, bottom = 2.dp),
     )
@@ -658,7 +693,7 @@ private fun ListComposable(
                 val annotated = renderInline(item.content, settings, searchQuery, colors, settings.readerMode)
                 SelectableAnnotatedText(
                     text = annotated,
-                    style = baseTextStyle(settings).copy(lineHeight = (BASE_FONT_SP * 1.4 * settings.textScale).sp),
+                    style = baseTextStyle(settings).copy(lineHeight = lineHeightSp(settings, 1.4)),
                     onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
                     modifier = Modifier.widthIn(max = 700.dp),
                 )

@@ -5,6 +5,7 @@ import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyListState
@@ -28,8 +30,8 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
@@ -62,6 +64,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.connor.notes.data.Policy
@@ -102,10 +105,11 @@ fun DocumentScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var renderError by remember { mutableStateOf<String?>(null) }
 
-    // Reader-mode / text-scale / font: bound to persisted prefs (defaults).
+    // Reader-mode / text-scale / font / line-spacing: bound to persisted prefs (defaults).
     val readerMode = prefs.readerMode
     val textScale = prefs.textScale.toFloat()
     val fontFamily = prefs.fontFamily
+    val lineSpacing = prefs.lineSpacing.toFloat()
     // Remote images: resolved from the policy + a session toggle for the "ask" path.
     var remoteImages by remember { mutableStateOf(prefs.remoteImagesPolicy != Policy.Deny) }
     var remoteAsked by remember { mutableStateOf(false) }
@@ -182,8 +186,21 @@ fun DocumentScreen(
                 },
                 actions = {
                     if (!state.searchMode) {
-                        IconButton(onClick = { vm.cycleVisibility() }) {
-                            Icon(Icons.Filled.UnfoldMore, "Cycle visibility")
+                        // the Flutter original's top-bar cycle-visibility button uses
+                        // `Icons.repeat`: tap cycles overview→contents→subtree,
+                        // long-press jumps straight to fully-expanded (subtree).
+                        Box(
+                            contentAlignment = androidx.compose.ui.Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .pointerInput(Unit) {
+                                    detectTapGestures(
+                                        onTap = { vm.cycleVisibility() },
+                                        onLongPress = { vm.cycleVisibility(toSubtree = true) },
+                                    )
+                                },
+                        ) {
+                            Icon(Icons.Filled.Repeat, "Cycle visibility")
                         }
                         IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "Edit") }
                         IconButton(onClick = { vm.setSearchMode(true) }) {
@@ -266,7 +283,7 @@ fun DocumentScreen(
                     }
                     OrgDocumentView(
                         doc = state.doc!!,
-                        settings = OrgRenderSettings(textScale, readerMode, remoteImages, fontFamily),
+                        settings = OrgRenderSettings(textScale, readerMode, remoteImages, fontFamily, lineSpacing),
                         searchQuery = state.searchQuery,
                         filter = state.filter,
                         onToggleSection = { vm.toggleSection(it) },

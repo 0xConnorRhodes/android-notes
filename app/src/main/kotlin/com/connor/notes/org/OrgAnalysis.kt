@@ -247,6 +247,14 @@ fun applyDefaultVisibility(doc: OrgDocument) {
     doc.sections.forEach(::apply)
 }
 
+/** Force every headline in the document fully expanded (subtree), regardless of
+ *  `#+STARTUP` or archive state. Used so each note opens fully unfolded.
+ *  (Org-mode faithful behaviour is preserved by [applyDefaultVisibility]; this
+ *  layers an explicit "always expand" override on top of it.) */
+fun expandAll(doc: OrgDocument) {
+    doc.allSections().forEach { s -> s.headline?.let { it.visibility = Visibility.subtree } }
+}
+
 // ---------------------------------------------------------------------------
 // Visibility cycling — a faithful port of the upstream Flutter package's `folding.dart`
 // (`OrgVisibilityStateCycling`) + the controller logic in `controller.dart`

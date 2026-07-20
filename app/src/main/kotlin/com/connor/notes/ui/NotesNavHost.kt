@@ -136,7 +136,12 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                     target = entry.arguments?.getString("target") ?: "",
                 )
             )
-            NarrowScreen(vm = vm, onBack = { nav.popBackStack() })
+            NarrowScreen(
+                vm = vm,
+                prefs = prefs,
+                onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
+                onBack = { nav.popBackStack() },
+            )
         }
         composable(Routes.settings) { SettingsScreen(app = app, onBack = { nav.popBackStack() }) }
         composable(Routes.agenda) {

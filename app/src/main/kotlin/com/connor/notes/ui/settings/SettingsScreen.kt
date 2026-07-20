@@ -95,6 +95,9 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
             item {
                 TextScaleRow(current = p.textScale) { scope.launch { app.preferences.setTextScale(it.toDouble()) } }
             }
+            item {
+                LineSpacingRow(current = p.lineSpacing) { scope.launch { app.preferences.setLineSpacing(it.toDouble()) } }
+            }
             item { HorizontalDivider() }
             item { ListHeader("Capture") }
             item {
@@ -269,6 +272,19 @@ private fun TextScaleRow(current: Double, onSet: (Float) -> Unit) {
             onValueChange = { onSet(it) },
             valueRange = 0.8f..2.0f,
             steps = 11,
+        )
+    }
+}
+
+@Composable
+private fun LineSpacingRow(current: Double, onSet: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("Line spacing (${"%.1f".format(current)}×)")
+        Slider(
+            value = current.toFloat(),
+            onValueChange = { onSet(it) },
+            valueRange = 0.8f..2.5f,
+            steps = 16,
         )
     }
 }

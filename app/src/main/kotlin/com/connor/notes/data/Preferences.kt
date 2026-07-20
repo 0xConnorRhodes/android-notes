@@ -22,6 +22,8 @@ data class PreferencesData(
     val initialized: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.System,
     val textScale: Double = 1.0,
+    /** Line-height multiplier for the view mode (1.0 = default spacing). */
+    val lineSpacing: Double = 1.0,
     val fontFamily: String = "monospace",
     val readerMode: Boolean = false,
     val fullWidth: Boolean = false,
@@ -60,6 +62,7 @@ class Preferences(private val context: Context) {
 
     suspend fun setThemeMode(value: ThemeMode) = update { it[Keys.themeMode] = value.name }
     suspend fun setTextScale(value: Double) = update { it[Keys.textScale] = value }
+    suspend fun setLineSpacing(value: Double) = update { it[Keys.lineSpacing] = value }
     suspend fun setFontFamily(value: String) = update { it[Keys.fontFamily] = value }
     suspend fun setReaderMode(value: Boolean) = update { it[Keys.readerMode] = value }
     suspend fun setFullWidth(value: Boolean) = update { it[Keys.fullWidth] = value }
@@ -135,6 +138,7 @@ class Preferences(private val context: Context) {
         val initialized = booleanPreferencesKey("initialized")
         val themeMode = stringPreferencesKey("theme_mode")
         val textScale = doublePreferencesKey("text_scale")
+        val lineSpacing = doublePreferencesKey("line_spacing")
         val fontFamily = stringPreferencesKey("font_family")
         val readerMode = booleanPreferencesKey("reader_mode")
         val fullWidth = booleanPreferencesKey("full_width")
@@ -156,6 +160,7 @@ class Preferences(private val context: Context) {
             initialized = this[Keys.initialized] == true,
             themeMode = this[Keys.themeMode]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.System,
             textScale = this[Keys.textScale] ?: 1.0,
+            lineSpacing = this[Keys.lineSpacing] ?: 1.0,
             fontFamily = this[Keys.fontFamily] ?: "monospace",
             readerMode = this[Keys.readerMode] == true,
             fullWidth = this[Keys.fullWidth] == true,

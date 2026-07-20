@@ -1,9 +1,9 @@
 package com.connor.notes.ui.editor
 
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,17 +11,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatBold
-import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
-import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.filled.FormatItalic
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
@@ -32,11 +32,13 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -66,9 +69,14 @@ import java.util.Date
 import java.util.Locale
 
 /** A plain-text org editor with a formatting toolbar. Mirrors the original's
- *  `editor/editor.dart`. On save it returns the new text via [onSave] (which
- *  the document route feeds back into the open document) — it does not write
- *  directly, so the rendered doc stays in sync. */
+ *  `editor/editor.dart`:
+ *  - the text area is a borderless, fill-the-screen multi-line field that
+ *    selects and scrolls natively (the original app uses a no-border `TextField` with
+ *    `maxLines: null` in a `SingleChildScrollView`);
+ *  - the formatting toolbar floats at the bottom and rises above the software
+ *    keyboard (`.imePadding()`), so it stays visible while typing;
+ *  - on save it returns the new text via [onSave] (which the document route
+ *    feeds back into the open document) — it does not write directly. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EditorScreen(
@@ -113,7 +121,7 @@ fun EditorScreen(
             } else false
         },
         topBar = {
-            androidx.compose.material3.TopAppBar(
+            TopAppBar(
                 title = { Text(source?.name ?: "Edit") },
                 navigationIcon = {
                     IconButton(onClick = { if (dirty) showDiscard = true else onClose() }) {
@@ -127,23 +135,43 @@ fun EditorScreen(
                 },
             )
         },
-        bottomBar = {
-            if (loaded) EditorToolbar(fieldValue) { fieldValue = it }
-        },
     ) { padding ->
-        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+        // imePadding on the whole column lifts the toolbar above the software
+        // keyboard; the text field takes the remaining space (weight 1f) and
+        // scrolls internally, so the toolbar never overlaps the caret.
+        Column(modifier = Modifier.fillMaxSize().padding(padding).imePadding()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (loaded) {
+                    TextField(
+                        value = fieldValue,
+                        onValueChange = { fieldValue = it },
+                        modifier = Modifier.fillMaxSize(),
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 16.sp,
+                            lineHeight = 22.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        // maxLines = MAX → multi-line; the field scrolls internally
+                        // when text overflows its viewport (matches the original's
+                        // `maxLines: null` TextField in a SingleChildScrollView).
+                        maxLines = Int.MAX_VALUE,
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent,
+                            disabledContainerColor = Color.Transparent,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    )
+                }
+            }
             if (loaded) {
-                androidx.compose.material3.OutlinedTextField(
-                    value = fieldValue,
-                    onValueChange = { fieldValue = it },
-                    modifier = Modifier.fillMaxSize().padding(8.dp),
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                )
+                EditorToolbar(fieldValue, onChange = { fieldValue = it })
             }
         }
     }
@@ -159,11 +187,21 @@ fun EditorScreen(
     }
 }
 
+/** the original's editor toolbar: a rounded, floating, horizontally-scrollable bar of
+ *  formatting actions. */
 @Composable
 private fun EditorToolbar(tv: TextFieldValue, onChange: (TextFieldValue) -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        tonalElevation = 3.dp,
+        shadowElevation = 6.dp,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
         Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
+            modifier = Modifier
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             ToolbarBtn(Icons.Filled.FormatBold, "Bold") { onChange(wrap(tv, "*")) }

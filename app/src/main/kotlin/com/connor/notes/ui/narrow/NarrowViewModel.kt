@@ -5,14 +5,21 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.connor.notes.NotesApp
 import com.connor.notes.data.WritableDataSource
+import com.connor.notes.org.CheckboxState
 import com.connor.notes.org.OrgDocument
+import com.connor.notes.org.OrgListItem
 import com.connor.notes.org.OrgParser
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.applyDefaultVisibility
+import com.connor.notes.org.cycleVisibilityOf
+import com.connor.notes.org.expandAll
+import com.connor.notes.org.recalculateHeadlineStats
+import com.connor.notes.org.recalculateListStats
 import com.connor.notes.org.replaceNode
 import com.connor.notes.org.sectionForTarget
 import com.connor.notes.org.toPlainText
+import com.connor.notes.org.withCycledTodo
 import com.connor.notes.ui.resolveSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +33,9 @@ data class NarrowUiState(
     val title: String = "",
     val doc: OrgDocument? = null,
     val section: OrgSection? = null,
+    /** Bumped on in-place visibility mutations so the StateFlow emits (see
+     *  $home_repo/apps/android/learnings/folding-narrowing-noop-stateflow-bump.md). */
+    val revision: Int = 0,
 )
 
 /** Loads the parent document and resolves the narrow [target] to a section.
@@ -51,7 +61,7 @@ class NarrowViewModel(
             try {
                 val text = src.content()
                 val doc = withContext(Dispatchers.Default) {
-                    OrgParser.parse(text).also { applyDefaultVisibility(it) }
+                    OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
                 }
                 val section = doc.sectionForTarget(target)
                 _state.value = NarrowUiState(
@@ -99,6 +109,58 @@ class NarrowViewModel(
         val h = section.headline ?: return section
         val newH = h.copy(level = level)
         return OrgSection(newH, section.body)
+    }
+
+    // --- Visibility (transient, not persisted) ---------------------------
+
+    /** Fold/unfold a sub-section inside the narrowed view. */
+    fun toggleSection(section: OrgSection) {
+        val doc = _state.value.doc ?: return
+        doc.cycleVisibilityOf(section)
+        bump()
+    }
+
+    // --- Structural edits (persisted) ------------------------------------
+
+    /** Toggle a list-item checkbox and recalc the parent cookie. */
+    fun toggleCheckbox(item: OrgListItem) {
+        val doc = _state.value.doc ?: return
+        val next = when (item.checkbox) {
+            null, CheckboxState.off, CheckboxState.started -> CheckboxState.done
+            CheckboxState.done -> CheckboxState.off
+        }
+        val replacement = OrgListItem(item.bullet, item.counter, next, item.content, item.body, item.tag)
+        val afterToggle = doc.replaceNode(item, replacement) as OrgDocument
+        commitEdit(recalculateListStats(afterToggle, replacement))
+    }
+
+    /** Cycle a section's TODO keyword forward. */
+    fun cycleTodo(section: OrgSection) {
+        val doc = _state.value.doc ?: return
+        val h = section.headline ?: return
+        val newHeadline = h.withCycledTodo(doc.todoSettings)
+        val newSection = OrgSection(newHeadline, section.body)
+        val after = doc.replaceNode(section, newSection) as OrgDocument
+        commitEdit(recalculateHeadlineStats(after, newHeadline))
+    }
+
+    /** Splice an edited doc back into the parent note, persist, and re-resolve
+     *  the narrowed section so the view stays pointed at the right subtree. */
+    private fun commitEdit(newDoc: OrgDocument) {
+        val newSection = newDoc.sectionForTarget(target) ?: return
+        val src = source as? WritableDataSource
+        viewModelScope.launch {
+            if (src != null) {
+                withContext(Dispatchers.IO) { runCatching { src.write(OrgSerializer.serialize(newDoc)) } }
+            }
+            _state.value = _state.value.copy(
+                doc = newDoc, section = newSection, revision = _state.value.revision + 1,
+            )
+        }
+    }
+
+    private fun bump() {
+        _state.value = _state.value.copy(revision = _state.value.revision + 1)
     }
 
     companion object {
