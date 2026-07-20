@@ -17,7 +17,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
@@ -26,11 +26,11 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
@@ -178,7 +178,7 @@ fun DocumentScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "Back") }
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 actions = {
                     if (!state.searchMode) {
@@ -200,12 +200,12 @@ fun DocumentScreen(
                         if (state.canUndo) DropdownMenuItem(
                             text = { Text("Undo") },
                             onClick = { vm.undo(); menuOpen = false },
-                            leadingIcon = { Icon(Icons.Filled.Undo, null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Undo, null) },
                         )
                         if (state.canRedo) DropdownMenuItem(
                             text = { Text("Redo") },
                             onClick = { vm.redo(); menuOpen = false },
-                            leadingIcon = { Icon(Icons.Filled.Redo, null) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Redo, null) },
                         )
                         if (state.remoteChanged) DropdownMenuItem(
                             text = { Text("Reload from disk") },

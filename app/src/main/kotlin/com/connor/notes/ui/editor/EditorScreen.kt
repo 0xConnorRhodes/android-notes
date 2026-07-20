@@ -14,14 +14,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.FormatBold
-import androidx.compose.material.icons.filled.FormatIndentDecrease
-import androidx.compose.material.icons.filled.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
+import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
 import androidx.compose.material.icons.filled.FormatItalic
-import androidx.compose.material.icons.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
@@ -117,7 +117,7 @@ fun EditorScreen(
                 title = { Text(source?.name ?: "Edit") },
                 navigationIcon = {
                     IconButton(onClick = { if (dirty) showDiscard = true else onClose() }) {
-                        Icon(Icons.Filled.ArrowBack, "Close")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close")
                     }
                 },
                 actions = {
@@ -173,10 +173,10 @@ private fun EditorToolbar(tv: TextFieldValue, onChange: (TextFieldValue) -> Unit
             ToolbarBtn(Icons.Filled.Code, "Code") { onChange(wrap(tv, "=")) }
             ToolbarBtn(Icons.Filled.Link, "Link") { onChange(insertLink(tv)) }
             ToolbarBtn(Icons.Filled.CalendarToday, "Insert date") { onChange(insertDate(tv)) }
-            ToolbarBtn(Icons.Filled.FormatListBulleted, "Unordered list") { onChange(toggleLinePrefix(tv, "- ")) }
+            ToolbarBtn(Icons.AutoMirrored.Filled.FormatListBulleted, "Unordered list") { onChange(toggleLinePrefix(tv, "- ")) }
             ToolbarBtn(Icons.Filled.FormatListNumbered, "Ordered list") { onChange(toggleLinePrefix(tv, "1. ")) }
-            ToolbarBtn(Icons.Filled.FormatIndentDecrease, "Outdent") { onChange(changeIndent(tv, +1)) }
-            ToolbarBtn(Icons.Filled.FormatIndentIncrease, "Indent") { onChange(changeIndent(tv, -1)) }
+            ToolbarBtn(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") { onChange(changeIndent(tv, +1)) }
+            ToolbarBtn(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") { onChange(changeIndent(tv, -1)) }
         }
     }
 }

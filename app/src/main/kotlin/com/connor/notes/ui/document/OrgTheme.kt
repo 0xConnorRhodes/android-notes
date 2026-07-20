@@ -100,7 +100,7 @@ data class OrgColors(
             citationColor = Color(0xff00ffff),
         )
 
-        fun forDark(dark: Boolean): OrgColors = if (dark) dark else light
+        fun forDark(isDark: Boolean): OrgColors = if (isDark) dark else light
     }
 }
 

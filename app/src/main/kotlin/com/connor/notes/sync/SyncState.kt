@@ -8,6 +8,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.File
 
+/** Shared, configured-once Json format — avoids rebuilding it on every load/save. */
+private val SYNC_JSON = Json { ignoreUnknownKeys = true }
+
 /**
  * On-disk sync state for [CouchSync], mirroring the original's `sync_state.dart`.
  *
@@ -50,7 +53,7 @@ class SyncState(private val file: File) {
         withContext(Dispatchers.IO) {
             if (!file.exists()) return@withContext
             try {
-                val json = Json { ignoreUnknownKeys = true }.decodeFromString(
+                val json = SYNC_JSON.decodeFromString(
                     SyncStateJson.serializer(), file.readText()
                 )
                 lastSeq = json.last_seq
@@ -66,7 +69,7 @@ class SyncState(private val file: File) {
     private suspend fun flush() = withContext(Dispatchers.IO) {
         file.parentFile?.mkdirs()
         val json = SyncStateJson(lastSeq, files.toMap())
-        file.writeText(Json.encodeToString(SyncStateJson.serializer(), json))
+        file.writeText(SYNC_JSON.encodeToString(SyncStateJson.serializer(), json))
     }
 
     suspend fun lastSeq(): String { ensureLoaded(); return lastSeq }
