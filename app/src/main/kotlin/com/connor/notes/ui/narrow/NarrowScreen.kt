@@ -121,6 +121,7 @@ fun NarrowScreen(
                     onLinkTap = { target -> scope.launch { openNarrowLink(context, target, onNarrow) } },
                     onCheckboxToggle = { vm.toggleCheckbox(it) },
                     onCycleTodo = { vm.cycleTodo(it) },
+                    revision = state.revision,
                 )
             }
         }

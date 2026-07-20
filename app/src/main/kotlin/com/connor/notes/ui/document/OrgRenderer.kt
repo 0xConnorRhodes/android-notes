@@ -1,6 +1,5 @@
 package com.connor.notes.ui.document
 
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,7 +9,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyItemScope
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,7 +43,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -134,11 +129,11 @@ private class ListRow(val list: OrgList, val depth: Int) : RenderRow() {
     override val key get() = list
     override fun searchText() = list.toPlainText()
 }
-private class RuleRow(val section: OrgSection, val bodyIndex: Int) : RenderRow() {
-    override val key get() = "rule-${System.identityHashCode(section)}-$bodyIndex"
+private class RuleRow : RenderRow() {
+    override val key get() = "rule"
     override fun searchText() = ""
 }
-private class FixedWidthRow(val fw: com.connor.notes.org.OrgFixedWidth, val depth: Int) : RenderRow() {
+private class FixedWidthRow(val fw: FixedWidthRowData, val depth: Int) : RenderRow() {
     override val key get() = fw
     override fun searchText() = fw.text
 }
@@ -154,6 +149,7 @@ private class CommentRow(val comment: com.connor.notes.org.OrgComment, val depth
     override val key get() = comment
     override fun searchText() = comment.text
 }
+private class FixedWidthRowData(val text: String)
 
 /** Flatten the document into display rows, applying visibility + filter.
  *
@@ -188,9 +184,7 @@ fun flattenSubtree(section: OrgSection): List<RenderRow> {
 fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): List<RenderRow> {
     val out = mutableListOf<RenderRow>()
     if (section.headline != null) out += HeadlineRow(section, 0)
-    section.body.forEachIndexed { i, node ->
-        if (node !is OrgSection) flattenNode(node, 1, filter, out, section, i)
-    }
+    section.body.filter { it !is OrgSection }.forEach { flattenNode(it, 1, filter, out) }
     section.childrenSections.forEach { flattenSection(it, 1, filter, out) }
     return out
 }
@@ -198,45 +192,23 @@ fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): 
 /** A LazyColumn item key that is (a) Bundle-saveable — Compose stores per-item
  *  saveable state (e.g. a block's horizontal scroll) keyed by this, and Bundle
  *  only holds primitives/Parcelable/Serializable, NOT arbitrary AST objects —
- *  and (b) unique + stable across folds. Using the AST node itself as the key
- *  crashed every document open with `IllegalArgumentException: Type of the key
- *  … is not supported` (see telemetry). Identity hash of the AST node is stable
- *  for the life of the parsed doc.
- *
- *  Keys must not include the visible-list index: [Modifier.animateItem] needs the
- *  same key when a row slides up after a fold. [OrgRule] is a singleton, so rules
- *  are keyed by parent section + body index instead. */
-private fun rowKey(row: RenderRow): String = when (row) {
-    is HeadlineRow -> "h-${System.identityHashCode(row.section)}"
-    is ParagraphRow -> "p-${System.identityHashCode(row.para)}"
-    is BlockRow -> "b-${System.identityHashCode(row.block)}"
-    is TableRow -> "t-${System.identityHashCode(row.table)}"
-    is ListRow -> "l-${System.identityHashCode(row.list)}"
-    is FootnoteRow -> "f-${System.identityHashCode(row.fn)}"
-    is KeywordRow -> "k-${System.identityHashCode(row.kw)}"
-    is CommentRow -> "c-${System.identityHashCode(row.comment)}"
-    is FixedWidthRow -> "w-${System.identityHashCode(row.fw)}"
-    is RuleRow -> "r-${System.identityHashCode(row.section)}-${row.bodyIndex}"
-}
-
-/** Match the upstream Flutter package's section [AnimatedSwitcher] (~100ms SizeTransition) as
- *  closely as LazyColumn item animation allows: short fade + placement. */
-private val foldItemAnim = tween<Float>(durationMillis = 100)
-private val foldPlacementAnim = tween<IntOffset>(durationMillis = 100)
-
-@Composable
-private fun LazyItemScope.AnimatedFoldItem(content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateItem(
-                fadeInSpec = foldItemAnim,
-                fadeOutSpec = foldItemAnim,
-                placementSpec = foldPlacementAnim,
-            ),
-    ) {
-        content()
-    }
+ *  and (b) unique + stable. Using the AST node itself as the key crashed every
+ *  document open with `IllegalArgumentException: Type of the key … is not
+ *  supported. On Android you can only use types which can be stored inside the
+ *  Bundle.` (see telemetry). The node's identity hash is stable for the life of
+ *  the parsed doc; appending the index guarantees uniqueness even if two nodes
+ *  happen to share a hash code. */
+private fun rowKey(row: RenderRow, index: Int): String = when (row) {
+    is HeadlineRow -> "h-${row.section.hashCode()}-$index"
+    is ParagraphRow -> "p-${row.para.hashCode()}-$index"
+    is BlockRow -> "b-${row.block.hashCode()}-$index"
+    is TableRow -> "t-${row.table.hashCode()}-$index"
+    is ListRow -> "l-${row.list.hashCode()}-$index"
+    is FootnoteRow -> "f-${row.fn.hashCode()}-$index"
+    is KeywordRow -> "k-${row.kw.hashCode()}-$index"
+    is CommentRow -> "c-${row.comment.hashCode()}-$index"
+    is FixedWidthRow -> "w-$index"
+    is RuleRow -> "r-$index"
 }
 
 private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
@@ -250,9 +222,7 @@ private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, 
         h.visibility == Visibility.subtree || h.visibility == Visibility.unchanged
     val showChildren = h == null || h.visibility != Visibility.folded && h.visibility != Visibility.hidden
     if (showBody) {
-        section.body.forEachIndexed { i, node ->
-            if (node !is OrgSection) flattenNode(node, depth + 1, filter, out, section, i)
-        }
+        section.body.filter { it !is OrgSection }.forEach { flattenNode(it, depth + 1, filter, out) }
     }
     if (showChildren) {
         section.childrenSections.forEach { flattenSection(it, depth + 1, filter, out) }
@@ -262,28 +232,19 @@ private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, 
 /** Fully-expanded flatten (narrow view): ignore per-section visibility. */
 private fun flattenSectionExpanded(section: OrgSection, depth: Int, out: MutableList<RenderRow>) {
     if (section.headline != null) out += HeadlineRow(section, depth)
-    section.body.forEachIndexed { i, node ->
-        if (node !is OrgSection) flattenNodeExpanded(node, depth + 1, out, section, i)
-    }
+    section.body.filter { it !is OrgSection }.forEach { flattenNodeExpanded(it, depth + 1, out) }
     section.childrenSections.forEach { flattenSectionExpanded(it, depth + 1, out) }
 }
 
-private fun flattenNode(
-    node: OrgNode,
-    depth: Int,
-    filter: FilterData,
-    out: MutableList<RenderRow>,
-    parent: OrgSection? = null,
-    bodyIndex: Int = -1,
-) {
+private fun flattenNode(node: OrgNode, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
     when (node) {
         is OrgSection -> flattenSection(node, depth, filter, out)
         is OrgParagraph -> out += ParagraphRow(node, depth)
         is OrgList -> out += ListRow(node, depth)
         is OrgBlock -> out += BlockRow(node, depth)
         is OrgTable -> out += TableRow(node, depth)
-        is OrgRule -> out += RuleRow(parent ?: return, bodyIndex)
-        is com.connor.notes.org.OrgFixedWidth -> out += FixedWidthRow(node, depth)
+        is OrgRule -> out += RuleRow()
+        is com.connor.notes.org.OrgFixedWidth -> out += FixedWidthRow(FixedWidthRowData(node.text), depth)
         is com.connor.notes.org.OrgKeyword -> out += KeywordRow(node, depth)
         is com.connor.notes.org.OrgComment -> out += CommentRow(node, depth)
         is OrgFootnote -> out += FootnoteRow(node, depth)
@@ -291,16 +252,10 @@ private fun flattenNode(
     }
 }
 
-private fun flattenNodeExpanded(
-    node: OrgNode,
-    depth: Int,
-    out: MutableList<RenderRow>,
-    parent: OrgSection? = null,
-    bodyIndex: Int = -1,
-) {
+private fun flattenNodeExpanded(node: OrgNode, depth: Int, out: MutableList<RenderRow>) {
     when (node) {
         is OrgSection -> flattenSectionExpanded(node, depth, out)
-        else -> flattenNode(node, depth, FilterData(), out, parent, bodyIndex)
+        else -> flattenNode(node, depth, FilterData(), out)
     }
 }
 
@@ -352,10 +307,14 @@ fun OrgDocumentView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
+    /** Bumped on in-place visibility mutations so this view recomposes even
+     *  though [doc] is the same instance (see folding-narrowing-noop learning). */
+    revision: Int = 0,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
-    val rows = flattenDocument(doc, filter)
+    // Key flatten on revision: visibility is mutated in place on the AST.
+    val rows = remember(doc, filter, revision) { flattenDocument(doc, filter) }
     val colors = orgColors()
     val ix = remember(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
@@ -367,13 +326,8 @@ fun OrgDocumentView(
         state = listState,
         modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
     ) {
-        // items(list), not items(count): animateItem keeps exiting rows composed
-        // after the list shrinks; index lookup would OOB / show the wrong row and
-        // abort the fold recomposition (appearing as a no-op tap).
-        items(rows, key = { rowKey(it) }) { row ->
-            AnimatedFoldItem {
-                RenderRowView(row, doc, settings, searchQuery, ix, colors)
-            }
+        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
+            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
         }
         item { Spacer(Modifier.size(72.dp)) }
     }
@@ -394,19 +348,18 @@ fun OrgSubtreeView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
+    revision: Int = 0,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
-    val rows = flattenSubtreeLive(section)
+    val rows = remember(section, revision) { flattenSubtreeLive(section) }
     val colors = orgColors()
     val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo) {
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        items(rows, key = { rowKey(it) }) { row ->
-            AnimatedFoldItem {
-                RenderRowView(row, doc, settings, searchQuery, ix, colors)
-            }
+        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
+            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
         }
         item { Spacer(Modifier.size(72.dp)) }
     }

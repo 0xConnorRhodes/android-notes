@@ -296,6 +296,7 @@ fun DocumentScreen(
                         onCitationTap = { pendingCitation = it },
                         onImageTap = { imageViewer = it },
                         onCycleTodo = { vm.cycleTodo(it) },
+                        revision = state.revision,
                         modifier = Modifier.weight(1f),
                         listState = listState,
                     )
