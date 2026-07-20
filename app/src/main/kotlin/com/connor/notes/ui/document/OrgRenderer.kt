@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalContentColor
@@ -34,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -452,7 +455,12 @@ private fun HeadlineComposable(
     )
     // Native Android ripple (expands from the touch point) for both tap and
     // long-press — mirrors the original's Ink feedback on a tappable headline.
+    // Dark theme's default ripple is a low-alpha white that barely shows on
+    // the dark surface; use a full white ripple so press feedback matches the
+    // clearer light-theme look. Light keeps LocalIndication (already good).
     val interactionSource = remember { MutableInteractionSource() }
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val pressIndication = if (isDark) ripple(color = Color.White) else LocalIndication.current
     Row(
         verticalAlignment = Alignment.Top,
         modifier = Modifier
@@ -463,7 +471,7 @@ private fun HeadlineComposable(
             // the ripple via the interaction source, anchored at the touch point.
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = LocalIndication.current,
+                indication = pressIndication,
                 onClick = { ix.onToggleSection(section) },
                 onLongClick = { ix.onLongPressSection(section) },
             )
