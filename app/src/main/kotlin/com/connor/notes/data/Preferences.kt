@@ -13,9 +13,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
 private val Context.notesDataStore by preferencesDataStore("the original app_prefs")
+
+private val lastOpenedSerializer = MapSerializer(String.serializer(), Long.serializer())
 
 /** All persisted app preferences, mirroring the original's `PreferencesData`. */
 data class PreferencesData(
@@ -40,6 +44,9 @@ data class PreferencesData(
     val captureTarget: String = "inbox.org",
     /** Agenda reminder lead time, in minutes before the scheduled time. */
     val agendaLeadMinutes: Int = 60,
+    /** Relative note path -> epoch millis it was last opened from the home
+     *  list. Drives the home list's default "most recently opened" sort. */
+    val lastOpened: Map<String, Long> = emptyMap(),
 )
 
 enum class ThemeMode { System, Light, Dark }
@@ -75,6 +82,16 @@ class Preferences(private val context: Context) {
     suspend fun setRecentFilesSortOrder(value: SortOrder) = update { it[Keys.recentFilesSortOrder] = value.name }
     suspend fun setCaptureTarget(value: String) = update { it[Keys.captureTarget] = value }
     suspend fun setAgendaLeadMinutes(value: Int) = update { it[Keys.agendaLeadMinutes] = value.coerceIn(0, 7 * 24 * 60) }
+
+    /** Record that [path] was just opened from the home list (fires the list's
+     *  most-recently-opened re-sort via the prefs flow). */
+    suspend fun recordNoteOpened(path: String) = update { mut ->
+        val current = mut[Keys.lastOpenedJson]?.let {
+            runCatching { Json.decodeFromString(lastOpenedSerializer, it) }.getOrNull()
+        } ?: emptyMap()
+        val updated = (current - path) + (path to System.currentTimeMillis())
+        mut[Keys.lastOpenedJson] = Json.encodeToString(lastOpenedSerializer, updated)
+    }
 
     suspend fun addRecentFile(file: RememberedFile) {
         update { mut ->
@@ -153,6 +170,7 @@ class Preferences(private val context: Context) {
         val customFilterQueries = stringSetPreferencesKey("custom_filter_queries")
         val captureTarget = stringPreferencesKey("capture_target")
         val agendaLeadMinutes = intPreferencesKey("agenda_lead_minutes")
+        val lastOpenedJson = stringPreferencesKey("last_opened_json")
     }
 
     private fun Preferences.toData(): PreferencesData {
@@ -177,6 +195,9 @@ class Preferences(private val context: Context) {
             customFilterQueries = this[Keys.customFilterQueries]?.toList() ?: emptyList(),
             captureTarget = this[Keys.captureTarget] ?: "inbox.org",
             agendaLeadMinutes = (this[Keys.agendaLeadMinutes]?.toInt() ?: 60),
+            lastOpened = this[Keys.lastOpenedJson]?.let {
+                runCatching { Json.decodeFromString(lastOpenedSerializer, it) }.getOrNull()
+            } ?: emptyMap(),
         )
     }
 }

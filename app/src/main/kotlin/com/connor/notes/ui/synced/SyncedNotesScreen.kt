@@ -1,6 +1,7 @@
 package com.connor.notes.ui.synced
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -37,8 +39,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pullrefresh.PullToRefreshBox
-import androidx.compose.material3.pullrefresh.rememberPullToRefreshState
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.connor.notes.NotesApp
+import com.connor.notes.data.PreferencesData
 import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.sync.listOrgFiles
@@ -79,7 +82,15 @@ import java.util.Locale
  *  the (async) sync engine to finish bootstrapping. Sync status / manual
  *  refresh are intentionally absent here (sync runs automatically in the
  *  background); the toolbar instead exposes a filename search, which is also
- *  triggered by pulling down at the top of the list. */
+ *  triggered by pulling down at the top of the list.
+ *
+ *  The list is organised into folders derived from the note paths (e.g. a
+ *  note at `s/mynote.org` lives in folder `s`). Folders are shown first,
+ *  sorted alphabetically; tapping one navigates into it. Notes default to
+ *  "most recently opened" order (falling back to file mtime for notes never
+ *  opened from here). Searching matches the full relative path (so
+ *  `s/mynote` finds `mynote.org` in the `s` folder) and is scoped to the
+ *  currently selected folder's subtree. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SyncedNotesScreen(
@@ -96,6 +107,9 @@ fun SyncedNotesScreen(
     var createTriggered by remember { mutableStateOf(false) }
     var searchOpen by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    // Relative folder path with a trailing '/' ("" == root). Lifted here so the
+    // toolbar back arrow + system back can navigate up a level.
+    var currentFolder by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
 
     // Launcher quick-action "New note" → pop the create dialog once.
@@ -108,6 +122,21 @@ fun SyncedNotesScreen(
         if (searchOpen) runCatching { searchFocus.requestFocus() }
     }
 
+    // System back: pop out of search, then up one folder, before the app exits.
+    BackHandler(enabled = searchOpen || currentFolder.isNotEmpty()) {
+        when {
+            searchOpen -> { searchOpen = false; query = "" }
+            currentFolder.isNotEmpty() -> currentFolder = parentFolder(currentFolder)
+        }
+    }
+
+    // Record every open so the list can re-sort by most-recently-opened; the
+    // prefs flow is observed in [NotesList], so the row bubbles up on return.
+    val openNote: (String) -> Unit = { path ->
+        scope.launch { app.preferences.recordNoteOpened(path) }
+        onOpenNote(path)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -115,6 +144,10 @@ fun SyncedNotesScreen(
                     if (searchOpen) {
                         IconButton(onClick = { searchOpen = false; query = "" }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close search")
+                        }
+                    } else if (currentFolder.isNotEmpty()) {
+                        IconButton(onClick = { currentFolder = parentFolder(currentFolder) }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Up one folder")
                         }
                     }
                 },
@@ -137,7 +170,9 @@ fun SyncedNotesScreen(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         )
                     } else {
-                        Text("Notes")
+                        val title = if (currentFolder.isEmpty()) "Notes"
+                                    else currentFolder.removeSuffix("/").substringAfterLast('/')
+                        Text(title)
                     }
                 },
                 actions = {
@@ -190,8 +225,10 @@ fun SyncedNotesScreen(
         NotesList(
             app = app,
             query = if (searchOpen) query else "",
+            currentFolder = currentFolder,
+            onFolderChange = { currentFolder = it },
             onPullToSearch = { if (!searchOpen) searchOpen = true },
-            onOpenNote = onOpenNote,
+            onOpenNote = openNote,
             modifier = Modifier.fillMaxSize().padding(padding),
         )
     }
@@ -216,10 +253,13 @@ fun SyncedNotesScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun NotesList(
     app: NotesApp,
     query: String,
+    currentFolder: String,
+    onFolderChange: (String) -> Unit,
     onPullToSearch: () -> Unit,
     onOpenNote: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -228,6 +268,10 @@ private fun NotesList(
     val notes = remember { mutableStateListOf<NoteEntry>() }
     var lastTopPath by remember { mutableStateOf<String?>(null) }
     val df = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
+
+    // Last-opened timestamps (path -> epoch millis) drive the default sort.
+    val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
+    val lastOpened = prefs.lastOpened
 
     // Observe sync attachment so the list recomposes once the engine is ready
     // (app.sync is a plain var — reading it alone wouldn't trigger it).
@@ -256,15 +300,25 @@ private fun NotesList(
         onPauseOrDispose {}
     }
 
-    // Filter by filename only (displayName / relative path) — never contents.
-    val filtered = remember(notes, query) {
-        val q = query.trim()
-        if (q.isEmpty()) notes.toList()
-        else notes.filter {
-            it.displayName.contains(q, ignoreCase = true) ||
-                it.path.contains(q, ignoreCase = true)
-        }
-    }
+    val q = query.trim()
+    val searching = q.isNotEmpty()
+
+    // Searching: match the full relative path (so "s/mynote" finds
+    // "s/mynote.org"), scoped to the current folder's subtree. Notes only —
+    // folders are hidden while searching.
+    val searchMatches: List<NoteEntry> = if (searching) {
+        subtreeNotes(notes, currentFolder)
+            .filter { it.path.contains(q, ignoreCase = true) }
+            .sortedByDescending { lastOpened[it.path] ?: it.modified }
+    } else emptyList()
+
+    // Browsing: folders first (alphabetical), then the notes that live directly
+    // in this folder (most-recently-opened, falling back to mtime).
+    val folders: List<String> = if (!searching) childFolders(notes, currentFolder) else emptyList()
+    val hereNotes: List<NoteEntry> = if (!searching) {
+        directNotes(notes, currentFolder)
+            .sortedByDescending { lastOpened[it.path] ?: it.modified }
+    } else emptyList()
 
     // Pulling down at the top of the list opens the search field (no spinner —
     // the field + keyboard appearing is the feedback).
@@ -276,16 +330,18 @@ private fun NotesList(
         indicator = {},
         modifier = modifier,
     ) {
-        if (filtered.isEmpty()) {
+        if ((searching && searchMatches.isEmpty()) ||
+            (!searching && folders.isEmpty() && hereNotes.isEmpty())
+        ) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                val msg = if (notes.isEmpty()) {
-                    "No synced notes yet."
-                } else {
-                    "No notes match \"${query.trim()}\"."
+                val msg = when {
+                    notes.isEmpty() -> "No synced notes yet."
+                    searching -> "No notes match \"${q}\"."
+                    else -> "This folder is empty."
                 }
                 Text(msg, color = MaterialTheme.colorScheme.outline)
                 if (notes.isEmpty()) {
@@ -299,28 +355,66 @@ private fun NotesList(
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(filtered, key = { it.path }) { entry ->
-                    ListItem(
-                        headlineContent = {
-                            Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        supportingContent = {
-                            Text(
-                                entry.path + " · " + df.format(Date(entry.modified)),
-                                style = MaterialTheme.typography.bodySmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
-                        leadingContent = { Icon(Icons.Filled.Description, null) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenNote(entry.path) },
-                    )
+                if (searching) {
+                    items(searchMatches, key = { it.path }) { entry ->
+                        NoteRow(entry, currentFolder, df, onOpenNote)
+                    }
+                } else {
+                    items(folders, key = { "dir:$it" }) { folder ->
+                        val count = notes.count { it.path.startsWith("$folder/") }
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    folder.substringAfterLast('/'),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    "$count note" + if (count == 1) "" else "s",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            },
+                            leadingContent = { Icon(Icons.Filled.Folder, null) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onFolderChange("$folder/") },
+                        )
+                    }
+                    items(hereNotes, key = { it.path }) { entry ->
+                        NoteRow(entry, currentFolder, df, onOpenNote)
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun NoteRow(
+    entry: NoteEntry,
+    currentFolder: String,
+    df: SimpleDateFormat,
+    onOpenNote: (String) -> Unit,
+) {
+    ListItem(
+        headlineContent = {
+            Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        supportingContent = {
+            Text(
+                entry.path + " · " + df.format(Date(entry.modified)),
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        leadingContent = { Icon(Icons.Filled.Description, null) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onOpenNote(entry.path) },
+    )
 }
 
 @Composable
@@ -340,4 +434,40 @@ private fun CreateNoteDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
         confirmButton = { TextButton(onClick = { if (name.isNotBlank()) onCreate(name) }) { Text("Create") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+// ---- folder/path helpers (pure) ------------------------------------------------
+
+/** Folder paths ([currentFolder] up one level), with a trailing '/'. "" = root. */
+private fun parentFolder(folder: String): String {
+    val trimmed = folder.removeSuffix("/")
+    if (trimmed.isEmpty()) return ""
+    val up = trimmed.substringBeforeLast('/', "")
+    return if (up.isEmpty()) "" else "$up/"
+}
+
+/** Direct subfolder names (no trailing slash) immediately under [currentFolder]. */
+private fun childFolders(entries: List<NoteEntry>, currentFolder: String): List<String> {
+    val prefix = currentFolder
+    val seen = LinkedHashSet<String>()
+    for (e in entries) {
+        if (!e.path.startsWith(prefix)) continue
+        val rest = e.path.removePrefix(prefix)
+        val slash = rest.indexOf('/')
+        if (slash >= 0) seen += prefix + rest.substring(0, slash)
+    }
+    return seen.sortedBy { it.substringAfterLast('/').lowercase(Locale.getDefault()) }
+}
+
+/** Notes that live directly inside [currentFolder] (no deeper '/' after it). */
+private fun directNotes(entries: List<NoteEntry>, currentFolder: String): List<NoteEntry> {
+    return entries.filter { e ->
+        e.path.startsWith(currentFolder) && !e.path.removePrefix(currentFolder).contains('/')
+    }
+}
+
+/** Every note anywhere under [currentFolder]'s subtree (root → all notes). */
+private fun subtreeNotes(entries: List<NoteEntry>, currentFolder: String): List<NoteEntry> {
+    if (currentFolder.isEmpty()) return entries
+    return entries.filter { it.path.startsWith(currentFolder) }
 }
