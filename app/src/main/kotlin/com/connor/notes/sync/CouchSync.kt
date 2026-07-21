@@ -92,6 +92,12 @@ class CouchSync private constructor(
     companion object {
         private const val TAG = "CouchSync"
 
+        /** Bump to force a one-pass reconciliation of local files against the
+         *  server on next start. 1 = purge ghost files left by soft-delete
+         *  tombstones that earlier versions wrote to disk instead of deleting
+         *  (so deleted notes surfaced in the notes list). */
+        private const val RECONCILE_VERSION = 1
+
         suspend fun create(
             notesDir: File,
             config: CouchSyncConfig,
@@ -120,6 +126,7 @@ class CouchSync private constructor(
             try {
                 bootstrapIfNeeded()
                 catchUp()
+                reconcileIfNeeded()
             } catch (e: Exception) {
                 warn("bootstrap/catch-up failed", e)
             }
@@ -174,6 +181,33 @@ class CouchSync private constructor(
         applyChanges(result)
     }
 
+    /** One-pass reconciliation gated by [SyncState.reconcileVersion]. Runs once
+     *  per bump of [RECONCILE_VERSION], then never again. Closes the gap for
+     *  phones that already ingested soft-delete tombstones with the old buggy
+     *  `applyRemote` (which wrote the empty content to disk, leaving ghost
+     *  notes): we fetch the server's current docs and purge any local file
+     *  whose doc is `deleted`. Future tombstones are handled inline by
+     *  [applyRemote], so this only mops up historical ghosts. */
+    private suspend fun reconcileIfNeeded() {
+        if (state.reconcileVersion() >= RECONCILE_VERSION) return
+        Log.i(TAG, "reconcile: scanning server docs for soft-deleted notes to purge locally")
+        val result = client.allDocs()
+        var purged = 0
+        for (entry in result.results) {
+            val doc = entry.doc ?: continue
+            if (doc.deleted && doc.path.isNotEmpty()) {
+                handleRemoteDelete(doc.path)
+                purged++
+            }
+        }
+        state.setReconcileVersion(RECONCILE_VERSION)
+        refreshNoteCount()
+        Log.i(TAG, "reconcile: purged $purged soft-deleted ghost file(s)")
+        com.connor.notes.telemetry.Telemetry.event(
+            "sync_reconcile", mapOf("purged" to purged, "version" to RECONCILE_VERSION)
+        )
+    }
+
     private suspend fun loop() {
         while (started) {
             try {
@@ -217,6 +251,15 @@ class CouchSync private constructor(
     private suspend fun applyRemote(doc: NoteDoc, deferIfDirty: Boolean) {
         val path = doc.path
         if (path.isEmpty()) return
+        // Soft-delete tombstone (the desktop sync daemon writes `deleted:true` instead of a
+        // true CouchDB _delete). Honor it as a remote delete instead of writing
+        // the empty content to disk — otherwise the note resurfaces as an empty
+        // ghost file in the notes list. Same semantics as the hard-delete path
+        // below (unpushed local edits are preserved as a .conflict snapshot).
+        if (doc.deleted) {
+            handleRemoteDelete(path)
+            return
+        }
         val shouldDefer = deferIfDirty && dirtyLock.withLock {
             path in localDirty || path in pushing
         }

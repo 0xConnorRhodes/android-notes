@@ -39,12 +39,14 @@ data class FileState(
 private data class SyncStateJson(
     val last_seq: String = "0",
     val files: Map<String, FileState> = emptyMap(),
+    val reconcile_version: Int = 0,
 )
 
 class SyncState(private val file: File) {
     private val lock = Mutex()
     private var loaded = false
     private var lastSeq: String = "0"
+    private var reconcileVersion: Int = 0
     private val files = mutableMapOf<String, FileState>()
 
     private suspend fun ensureLoaded() {
@@ -57,10 +59,12 @@ class SyncState(private val file: File) {
                     SyncStateJson.serializer(), file.readText()
                 )
                 lastSeq = json.last_seq
+                reconcileVersion = json.reconcile_version
                 files.putAll(json.files)
             } catch (e: Exception) {
                 // Corrupt state — start clean; the server is canonical.
                 lastSeq = "0"
+                reconcileVersion = 0
                 files.clear()
             }
         }
@@ -68,11 +72,12 @@ class SyncState(private val file: File) {
 
     private suspend fun flush() = withContext(Dispatchers.IO) {
         file.parentFile?.mkdirs()
-        val json = SyncStateJson(lastSeq, files.toMap())
+        val json = SyncStateJson(lastSeq, files.toMap(), reconcileVersion)
         file.writeText(SYNC_JSON.encodeToString(SyncStateJson.serializer(), json))
     }
 
     suspend fun lastSeq(): String { ensureLoaded(); return lastSeq }
+    suspend fun reconcileVersion(): Int { ensureLoaded(); return reconcileVersion }
     suspend operator fun get(path: String): FileState? { ensureLoaded(); return files[path] }
     suspend fun containsPath(path: String): Boolean { ensureLoaded(); return files.containsKey(path) }
     suspend fun paths(): List<String> { ensureLoaded(); return files.keys.toList() }
@@ -88,6 +93,10 @@ class SyncState(private val file: File) {
 
     suspend fun setLastSeq(seq: String) = lock.withLock {
         ensureLoaded(); lastSeq = seq; flush()
+    }
+
+    suspend fun setReconcileVersion(v: Int) = lock.withLock {
+        ensureLoaded(); reconcileVersion = v; flush()
     }
 
     suspend fun forget(path: String) = lock.withLock {
