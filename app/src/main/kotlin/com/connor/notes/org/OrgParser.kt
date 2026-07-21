@@ -337,6 +337,11 @@ object OrgParser {
             val items = mutableListOf<OrgListItem>()
             while (hasNext()) {
                 val line = peek()!!
+                // A headline ("* Foo") always ends the list. `*` is also a valid
+                // org list bullet, so without this guard unorderedItemRe below
+                // would swallow a level-1 headline following a list item (e.g.
+                // "- \n\n* Daily Log" eats the Daily Log heading as a bullet).
+                if (headlineRe.matches(line)) break
                 if (line.isBlank()) {
                     // Peek ahead: if next non-blank is still a list item at any
                     // indent, this blank is within the list; else end list.
@@ -345,7 +350,8 @@ object OrgParser {
                     var sawListAhead = false
                     while (hasNext() && peek()!!.isBlank()) next()
                     val ahead = peek()
-                    if (ahead != null && (orderedItemRe.matches(ahead) || unorderedItemRe.matches(ahead))) {
+                    if (ahead != null && !headlineRe.matches(ahead) &&
+                        (orderedItemRe.matches(ahead) || unorderedItemRe.matches(ahead))) {
                         sawListAhead = true
                     }
                     i = saved + 1

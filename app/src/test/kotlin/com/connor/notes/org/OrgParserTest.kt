@@ -129,6 +129,38 @@ class OrgParserTest {
         assertTrue(doc.startup.hideStars)
     }
 
+    @Test
+    fun listDoesNotSwallowFollowingHeadline() {
+        // A level-1 headline ("* Foo") uses a single star, which is also a
+        // valid org list bullet. A `-` list item followed by a blank line
+        // and a `*` headline must terminate the list and parse the headline
+        // as a sibling section — not eat it as a second bullet.
+        val src = """
+            * Thoughts
+            ** I'm grateful for
+            - 
+
+            * Today I *get* to
+            ** meetings
+            - 
+
+            * Daily Log
+            ** Today I accomplished
+            - 
+        """.trimIndent()
+        val doc = OrgParser.parse(src)
+        // Three top-level (level-1) sections: Thoughts, Today I get to, Daily Log.
+        assertEquals(3, doc.sections.size)
+        assertEquals("Daily Log", doc.sections[2].headline!!.toPlainText().trim())
+        assertEquals(1, doc.sections[2].headline!!.level)
+        // The first section's grandchild body is just the empty list item —
+        // the "* Today I *get* to" headline must NOT be a list bullet in it.
+        val thoughts = doc.sections[0]
+        val grateful = thoughts.childrenSections.single()
+        val list = grateful.body.filterIsInstance<OrgList>().single()
+        assertEquals(1, list.items.size)
+    }
+
     private fun assertNotNull(value: Any?) = org.junit.Assert.assertNotNull(value)
 }
 
