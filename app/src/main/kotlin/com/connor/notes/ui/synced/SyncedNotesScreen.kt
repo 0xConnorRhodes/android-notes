@@ -4,7 +4,6 @@ import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,13 +11,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -35,6 +37,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pullrefresh.PullToRefreshBox
+import androidx.compose.material3.pullrefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -46,14 +50,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.connor.notes.NotesApp
 import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.SyncSnapshot
-import com.connor.notes.sync.SyncStatus
 import com.connor.notes.sync.listOrgFiles
 import com.connor.notes.ui.QuickActions
 import kotlinx.coroutines.Dispatchers
@@ -64,13 +70,16 @@ import java.util.Date
 import java.util.Locale
 
 /** The app home: the list of CouchDB-synced notes (the same `notes` database
- *  the Flutter the original app, the `notes` app, and the daemon replicate). Shows live
- *  sync status, lets the user refresh, open a note, or create a new one. This
+ *  the Flutter the original app, the `notes` app, and the daemon replicate). Lets the user
+ *  open a note, create a new one, or search/filter the list by filename. This
  *  is the launch screen — the whole app is oriented around synced notes.
  *
  *  The list is read straight off disk ([NotesApp.notesDir]) so it appears
  *  instantly on launch and survives offline restarts — it does NOT wait for
- *  the (async) sync engine to finish bootstrapping. */
+ *  the (async) sync engine to finish bootstrapping. Sync status / manual
+ *  refresh are intentionally absent here (sync runs automatically in the
+ *  background); the toolbar instead exposes a filename search, which is also
+ *  triggered by pulling down at the top of the list. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SyncedNotesScreen(
@@ -85,56 +94,106 @@ fun SyncedNotesScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     var createTriggered by remember { mutableStateOf(false) }
+    var searchOpen by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
 
     // Launcher quick-action "New note" → pop the create dialog once.
     LaunchedEffect(autoCreate) {
         if (autoCreate && !createTriggered) { createTriggered = true; showCreate = true }
     }
 
+    // Focus + raise the keyboard the moment search opens (button tap or pull).
+    LaunchedEffect(searchOpen) {
+        if (searchOpen) runCatching { searchFocus.requestFocus() }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Notes") },
-                actions = {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Menu")
+                navigationIcon = {
+                    if (searchOpen) {
+                        IconButton(onClick = { searchOpen = false; query = "" }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close search")
+                        }
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("New note") },
-                            leadingIcon = { Icon(Icons.Filled.Add, null) },
-                            onClick = { menuOpen = false; showCreate = true },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Agenda") },
-                            leadingIcon = { Icon(Icons.Filled.DateRange, null) },
-                            onClick = { menuOpen = false; onOpenAgenda() },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Settings") },
-                            leadingIcon = { Icon(Icons.Filled.Settings, null) },
-                            onClick = { menuOpen = false; onOpenSettings() },
-                        )
-                        HorizontalDivider()
-                        DropdownMenuItem(
-                            text = { Text("About") },
-                            leadingIcon = { Icon(Icons.Filled.Info, null) },
-                            onClick = {
-                                menuOpen = false
-                                com.connor.notes.ui.AboutDialog.show(context)
+                },
+                title = {
+                    if (searchOpen) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            modifier = Modifier.fillMaxWidth().focusRequester(searchFocus),
+                            placeholder = { Text("Search notes") },
+                            leadingIcon = { Icon(Icons.Filled.Search, null) },
+                            trailingIcon = {
+                                if (query.isNotEmpty()) {
+                                    IconButton(onClick = { query = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear")
+                                    }
+                                }
                             },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         )
+                    } else {
+                        Text("Notes")
+                    }
+                },
+                actions = {
+                    if (!searchOpen) {
+                        IconButton(onClick = { searchOpen = true }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search")
+                        }
+                        IconButton(onClick = { menuOpen = true }) {
+                            Icon(Icons.Filled.MoreVert, contentDescription = "Menu")
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(
+                                text = { Text("New note") },
+                                leadingIcon = { Icon(Icons.Filled.Add, null) },
+                                onClick = { menuOpen = false; showCreate = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Agenda") },
+                                leadingIcon = { Icon(Icons.Filled.DateRange, null) },
+                                onClick = { menuOpen = false; onOpenAgenda() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Settings") },
+                                leadingIcon = { Icon(Icons.Filled.Settings, null) },
+                                onClick = { menuOpen = false; onOpenSettings() },
+                            )
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("About") },
+                                leadingIcon = { Icon(Icons.Filled.Info, null) },
+                                onClick = {
+                                    menuOpen = false
+                                    com.connor.notes.ui.AboutDialog.show(context)
+                                },
+                            )
+                        }
                     }
                 },
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { showCreate = true }) {
-                Icon(Icons.Filled.Add, contentDescription = "New note")
+            // Keep the New-note FAB out of the way of the search field + IME.
+            if (!searchOpen) {
+                FloatingActionButton(onClick = { showCreate = true }) {
+                    Icon(Icons.Filled.Add, contentDescription = "New note")
+                }
             }
         },
     ) { padding ->
-        NotesList(app = app, onOpenNote = onOpenNote, modifier = Modifier.fillMaxSize().padding(padding))
+        NotesList(
+            app = app,
+            query = if (searchOpen) query else "",
+            onPullToSearch = { if (!searchOpen) searchOpen = true },
+            onOpenNote = onOpenNote,
+            modifier = Modifier.fillMaxSize().padding(padding),
+        )
     }
 
     if (showCreate) {
@@ -160,6 +219,8 @@ fun SyncedNotesScreen(
 @Composable
 private fun NotesList(
     app: NotesApp,
+    query: String,
+    onPullToSearch: () -> Unit,
     onOpenNote: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -168,8 +229,8 @@ private fun NotesList(
     var lastTopPath by remember { mutableStateOf<String?>(null) }
     val df = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
-    // Observe sync attachment so the status row recomposes once the engine is
-    // ready (app.sync is a plain var — reading it alone wouldn't trigger it).
+    // Observe sync attachment so the list recomposes once the engine is ready
+    // (app.sync is a plain var — reading it alone wouldn't trigger it).
     val syncReady by app.syncReady.collectAsState()
     val sync = if (syncReady) app.sync else null
     val snapshotFlow = remember(sync) {
@@ -195,32 +256,50 @@ private fun NotesList(
         onPauseOrDispose {}
     }
 
-    Column(modifier = modifier) {
-        SyncStatusRow(
-            status = if (sync != null) snapshot.status else null,
-            noteCount = notes.size,
-            pending = snapshot.pendingPushes,
-            error = snapshot.lastError,
-            onRefresh = { scope.launch { app.sync?.pullOnce(); reload() } },
-        )
-        HorizontalDivider()
-        if (notes.isEmpty()) {
+    // Filter by filename only (displayName / relative path) — never contents.
+    val filtered = remember(notes, query) {
+        val q = query.trim()
+        if (q.isEmpty()) notes.toList()
+        else notes.filter {
+            it.displayName.contains(q, ignoreCase = true) ||
+                it.path.contains(q, ignoreCase = true)
+        }
+    }
+
+    // Pulling down at the top of the list opens the search field (no spinner —
+    // the field + keyboard appearing is the feedback).
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = false,
+        onRefresh = onPullToSearch,
+        state = pullState,
+        indicator = {},
+        modifier = modifier,
+    ) {
+        if (filtered.isEmpty()) {
             Column(
                 modifier = Modifier.fillMaxSize().padding(24.dp),
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("No synced notes yet.", color = MaterialTheme.colorScheme.outline)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Tap + to create one.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
-                )
+                val msg = if (notes.isEmpty()) {
+                    "No synced notes yet."
+                } else {
+                    "No notes match \"${query.trim()}\"."
+                }
+                Text(msg, color = MaterialTheme.colorScheme.outline)
+                if (notes.isEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Tap + to create one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                    )
+                }
             }
         } else {
             LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(notes, key = { it.path }) { entry ->
+                items(filtered, key = { it.path }) { entry ->
                     ListItem(
                         headlineContent = {
                             Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -239,49 +318,6 @@ private fun NotesList(
                             .clickable { onOpenNote(entry.path) },
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SyncStatusRow(
-    status: SyncStatus?,
-    noteCount: Int,
-    pending: Int,
-    error: String?,
-    onRefresh: () -> Unit,
-) {
-    val color = when (status) {
-        null, SyncStatus.idle -> MaterialTheme.colorScheme.outline
-        SyncStatus.syncing -> MaterialTheme.colorScheme.primary
-        SyncStatus.error, SyncStatus.offline -> MaterialTheme.colorScheme.error
-    }
-    val label = when (status) {
-        null -> "Opening notes…"
-        SyncStatus.idle -> "Up to date"
-        SyncStatus.syncing -> "Syncing…"
-        SyncStatus.error -> "Sync error"
-        SyncStatus.offline -> "Offline"
-    }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, color = color)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(horizontalAlignment = Alignment.End) {
-                Text("$noteCount notes", style = MaterialTheme.typography.bodySmall)
-                if (pending > 0) {
-                    Text("$pending pending", style = MaterialTheme.typography.bodySmall, color = color)
-                }
-                if (status == SyncStatus.error && !error.isNullOrEmpty()) {
-                    Text(error, style = MaterialTheme.typography.bodySmall, color = color, maxLines = 1)
-                }
-            }
-            IconButton(onClick = onRefresh) {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh")
             }
         }
     }
