@@ -81,12 +81,15 @@ class NarrowViewModel(
     fun sectionMarkup(): String? =
         state.value.section?.let { OrgSerializer.serializeSection(it) }
 
-    /** Splice an edited section back into the parent doc and persist. */
+    /** Splice an edited section back into the parent doc and persist.
+     *  Runs on the durable app scope (not viewModelScope) so a save can't be
+     *  dropped if this ViewModel is cleared mid-splice — same fix as the
+     *  document editor's [com.connor.notes.ui.DocumentViewModel.applyEditText]. */
     fun applySectionEdit(editedMarkup: String, onResult: (Boolean, String?) -> Unit) {
         val original = state.value.section ?: return onResult(false, "No section")
         val doc = state.value.doc ?: return onResult(false, "No document")
         val src = source as? WritableDataSource ?: return onResult(false, "Read-only source")
-        viewModelScope.launch {
+        app.appScope.launch {
             try {
                 val editedDoc = withContext(Dispatchers.Default) { OrgParser.parse(editedMarkup) }
                 val editedSection = editedDoc.sections.firstOrNull()

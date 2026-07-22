@@ -260,13 +260,20 @@ class DocumentViewModel(
     }
 
     fun applyEditText(newText: String) {
+        // Update the rendered doc on the VM scope (UI only)…
         viewModelScope.launch {
             val newDoc = withContext(Dispatchers.Default) {
                 OrgParser.parse(newText).also { applyDefaultVisibility(it); expandAll(it) }
             }
             commitEdit(newDoc, serialize = false)
-            scheduleSave(newText)
         }
+        // …but persist on the durable app scope, outside viewModelScope. The
+        // editor's Save is a discrete, user-initiated action — it must reach
+        // disk + the sync push queue at the moment of the tap, not on the 3s
+        // autosave debounce, and it must survive this ViewModel being cleared
+        // (which cancels viewModelScope and used to silently drop the pending
+        // write — the root cause of "I saved but my edits disappeared").
+        scheduleSave(newText, debounce = false)
     }
 
     private fun commitEdit(newDoc: OrgDocument, serialize: Boolean = true) {
@@ -302,16 +309,29 @@ class DocumentViewModel(
         scheduleSave(OrgSerializer.serialize(next))
     }
 
-    private fun scheduleSave(markup: String) {
+    private fun scheduleSave(markup: String, debounce: Boolean = true) {
         val src = source as? WritableDataSource ?: return
         saveJob?.cancel()
-        saveJob = viewModelScope.launch {
-            delay(3000) // debounce, matching the original's auto-save timer
+        // Run on the app-lifetime scope, NOT viewModelScope: a cleared
+        // ViewModel cancels viewModelScope, which used to silently drop a
+        // pending debounced save. The app scope keeps the write alive until it
+        // completes; src.write → CouchSync.pushLocal then enqueues the actual
+        // PUT on the sync engine's own durable scope.
+        saveJob = app.appScope.launch {
+            if (debounce) delay(3000) // coalesce a burst of in-document edits
             try {
                 withContext(Dispatchers.IO) { src.write(markup) }
                 _state.value = _state.value.copy(savedMessage = "Saved")
+                com.connor.notes.telemetry.Telemetry.event(
+                    "note_save",
+                    mapOf("path" to sourceArg, "bytes" to markup.length, "debounced" to debounce),
+                )
             } catch (e: Exception) {
                 _state.value = _state.value.copy(savedMessage = "Save failed: ${e.message}")
+                com.connor.notes.telemetry.Telemetry.event(
+                    "note_save_error",
+                    mapOf("path" to sourceArg, "error" to (e.message ?: e.toString())),
+                )
             }
         }
     }

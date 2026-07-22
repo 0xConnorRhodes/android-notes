@@ -50,8 +50,11 @@ class NotesApp : Application() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** Scope for fire-and-forget capture writes (org-protocol / share). */
-    val captureScope: CoroutineScope get() = scope
+    /** App-lifetime IO scope for fire-and-forget work that must outlive an
+     *  individual screen's ViewModel — org-protocol/share capture writes and
+     *  debounced note saves (so a save is never dropped when the editor's
+     *  ViewModel is cleared mid-debounce and viewModelScope is cancelled). */
+    val appScope: CoroutineScope get() = scope
 
     override fun onCreate() {
         super.onCreate()

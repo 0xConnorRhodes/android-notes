@@ -88,7 +88,7 @@ object CaptureHandler {
 
     /** Convenience: run capture off the main thread with a toast. */
     fun runWithToast(context: Context, app: NotesApp, uri: Uri) {
-        app.captureScope.launch {
+        app.appScope.launch {
             val target = runCatching { capture(app, uri) }.getOrNull()
             withContext(Dispatchers.Main) {
                 Toast.makeText(
