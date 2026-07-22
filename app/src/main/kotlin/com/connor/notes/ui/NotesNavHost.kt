@@ -113,11 +113,10 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 app = app,
                 sourceType = entry.arguments?.getString("sourceType") ?: "asset",
                 sourceArg = entry.arguments?.getString("sourceArg") ?: "manual.org",
-                onSave = { text ->
+                onClose = { text ->
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
                     nav.popBackStack()
                 },
-                onClose = { nav.popBackStack() },
             )
         }
         composable(

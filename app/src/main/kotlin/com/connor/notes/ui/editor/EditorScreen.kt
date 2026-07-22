@@ -9,37 +9,69 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.connor.notes.NotesApp
+import com.connor.notes.data.WritableDataSource
 import com.connor.notes.ui.resolveSource
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Local-write debounce for the editor's continuous autosave. Short on
+ *  purpose — contents must survive a navigation/crash — while the actual
+ *  CouchDB upload is coalesced separately by `CouchSync.pushLocal` (~1s). */
+private const val AUTOSAVE_DEBOUNCE_MS = 500L
+
 /** Document editor route: loads the full note text from the data source, then
- *  hands it to the shared [OrgEditor]. On save it returns the new text via
- *  [onSave] (the document route splices it back into the open doc) — it does
- *  not write directly, so the rendered doc stays in sync. */
+ *  hands it to the shared [OrgEditor] in **autosave mode**. Every change is
+ *  debounced to a durable local write on the app-lifetime scope (so contents
+ *  are never lost — not even if this screen is dismissed mid-debounce), and
+ *  each write enqueues a debounced CouchDB push via
+ *  [WritableDataSource.write] → `CouchSync.pushLocal`.
+ *
+ *  There is no Save button: leaving the editor flushes the final text and
+ *  hands it back via [onClose] so the document view re-renders. */
 @Composable
 fun EditorScreen(
     app: NotesApp,
     sourceType: String,
     sourceArg: String,
-    onSave: (String) -> Unit,
-    onClose: () -> Unit,
+    onClose: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    val src = remember(sourceType, sourceArg) { resolveSource(context, app, sourceType, sourceArg) }
     var loaded by remember { mutableStateOf<Pair<String, String>?>(null) }
-    LaunchedEffect(sourceType, sourceArg) {
-        val src = resolveSource(context, app, sourceType, sourceArg)
+    LaunchedEffect(src) {
         val name = src?.name ?: "Edit"
         val text = if (src != null) withContext(Dispatchers.IO) { runCatching { src.content() }.getOrDefault("") } else ""
         loaded = name to text
     }
     val data = loaded
     if (data != null) {
+        val writer = src as? WritableDataSource
+        var latestText by remember { mutableStateOf(data.second) }
+        var saveJob by remember { mutableStateOf<Job?>(null) }
+        fun persist(text: String, immediate: Boolean) {
+            val w = writer ?: return
+            saveJob?.cancel()
+            // appScope (not the screen's lifecycle) so a dismiss/clear can't
+            // cancel a pending write — the whole point of "never lost".
+            saveJob = app.appScope.launch {
+                if (!immediate) delay(AUTOSAVE_DEBOUNCE_MS)
+                withContext(Dispatchers.IO) { runCatching { w.write(text) } }
+            }
+        }
         OrgEditor(
             initialText = data.second,
             title = data.first,
-            onSave = onSave,
-            onClose = onClose,
+            onChange = { text ->
+                latestText = text
+                persist(text, immediate = false)
+            },
+            onClose = {
+                persist(latestText, immediate = true) // flush so nothing is lost
+                onClose(latestText)
+            },
         )
     } else {
         Text("Loading…")

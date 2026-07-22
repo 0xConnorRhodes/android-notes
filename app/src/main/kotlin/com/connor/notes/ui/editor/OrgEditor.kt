@@ -90,14 +90,21 @@ import java.util.Calendar
 fun OrgEditor(
     initialText: String,
     title: String,
-    onSave: (String) -> Unit,
     onClose: () -> Unit,
+    onSave: ((String) -> Unit)? = null,
+    /** Continuous autosave callback. When non-null the editor drops the Save
+     *  button + discard guard and streams every text change here (the parent
+     *  owns debounced persistence); closing the editor just calls [onClose].
+     *  When null, the editor is in explicit-save mode (Save button + discard
+     *  guard) — used by the narrow-section editor. */
+    onChange: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
     var fieldValue by remember { mutableStateOf(TextFieldValue(initialText)) }
     val original = remember { initialText }
     val dirty = fieldValue.text != original
+    val autosave = onChange != null
 
     // Undo / redo with simple time-based coalescing of contiguous typing.
     val undoStack = remember { mutableListOf<TextFieldValue>() }
@@ -117,6 +124,7 @@ fun OrgEditor(
             val now = System.currentTimeMillis()
             if (now - lastPushMs > 400) pushHistory()
             lastPushMs = now
+            if (autosave) onChange?.invoke(tv.text.withTrailingLineBreak())
         }
         fieldValue = tv
     }
@@ -126,6 +134,7 @@ fun OrgEditor(
         pushHistory()
         fieldValue = fn(fieldValue)
         lastPushMs = 0L
+        if (autosave) onChange?.invoke(fieldValue.text.withTrailingLineBreak())
     }
 
     fun undo() {
@@ -170,8 +179,8 @@ fun OrgEditor(
     )
 
     var showDiscard by remember { mutableStateOf(false) }
-    BackHandler { if (dirty) showDiscard = true else onClose() }
-    fun save() { onSave(fieldValue.text.withTrailingLineBreak()) }
+    BackHandler { if (!autosave && dirty) showDiscard = true else onClose() }
+    fun save() { onSave?.invoke(fieldValue.text.withTrailingLineBreak()) }
 
     val baseStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -198,13 +207,15 @@ fun OrgEditor(
             TopAppBar(
                 title = { Text(title, maxLines = 1) },
                 navigationIcon = {
-                    IconButton(onClick = { if (dirty) showDiscard = true else onClose() }) {
+                    IconButton(onClick = { if (!autosave && dirty) showDiscard = true else onClose() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { save() }) {
-                        Icon(Icons.Filled.Save, "Save")
+                    if (!autosave) {
+                        IconButton(onClick = { save() }) {
+                            Icon(Icons.Filled.Save, "Save")
+                        }
                     }
                 },
             )
