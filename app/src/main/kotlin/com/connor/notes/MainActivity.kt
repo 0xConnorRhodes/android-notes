@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private fun parseIntent(intent: Intent): NavRequest? {
         // Quick action shortcuts.
         when (intent.getStringExtra(QuickActions.EXTRA_QUICK_ACTION)) {
+            QuickActions.ACTION_DAILY -> return NavRequest.OpenDaily
             QuickActions.ACTION_NEW -> return NavRequest.NewNote
             QuickActions.ACTION_TOP -> {
                 val type = intent.getStringExtra(QuickActions.EXTRA_TARGET_TYPE) ?: return NavRequest.NewNote

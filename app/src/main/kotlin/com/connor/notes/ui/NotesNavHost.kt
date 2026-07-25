@@ -11,6 +11,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.connor.notes.NotesApp
+import com.connor.notes.daily.DailyNote
 import com.connor.notes.ui.agenda.AgendaScreen
 import com.connor.notes.ui.editor.EditorScreen
 import com.connor.notes.ui.document.DocumentScreen
@@ -41,6 +42,7 @@ sealed class NavRequest {
     object None : NavRequest()
     data class OpenDocument(val type: String, val arg: String) : NavRequest()
     object NewNote : NavRequest()
+    object OpenDaily : NavRequest()
 }
 
 @Composable
@@ -53,6 +55,15 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
         when (val r = pendingNav) {
             is NavRequest.OpenDocument -> {
                 nav.navigate(Routes.document(r.type, r.arg)) { launchSingleTop = true }
+                onNavConsumed()
+            }
+            // Open today's daily note, seeding a templated placeholder if it
+            // has not synced yet (see DailyNote). The file must exist before
+            // the DocumentViewModel reads it, so resolve+create here on the
+            // coroutine before navigating.
+            NavRequest.OpenDaily -> {
+                val path = DailyNote.ensureToday(app)
+                nav.navigate(Routes.document("couch", path)) { launchSingleTop = true }
                 onNavConsumed()
             }
             // SyncedNotesScreen consumes this via its `autoCreate` flag
