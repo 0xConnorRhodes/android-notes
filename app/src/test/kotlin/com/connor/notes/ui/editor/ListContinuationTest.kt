@@ -1,12 +1,14 @@
 package com.connor.notes.ui.editor
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Pure-logic tests for list-continuation on Enter in the editor. The Compose
- *  `TextFieldValue` wiring ([continueList]) is private; this covers the
- *  matching / marker logic it delegates to. */
+/** Pure-logic tests for list-continuation on Enter in the editor: the
+ *  matcher/marker logic ([listContinuationFor]) AND the Compose
+ *  [TextFieldValue] wiring ([continueList]) that decides *when* to apply it. */
 class ListContinuationTest {
     @Test fun continuesUnorderedDash() {
         val c = listContinuationFor("- item 1") as ListContinuation.Continue
@@ -62,5 +64,75 @@ class ListContinuationTest {
     @Test fun loneMarkerWithoutSpaceIsNotAList() {
         assertNull(listContinuationFor("-"))
         assertNull(listContinuationFor("-foo"))
+    }
+
+    // ---- continueList: the TextFieldValue wiring (Enter on a bullet) ----
+
+    private fun tf(text: String, caret: Int) = TextFieldValue(text, TextRange(caret, caret))
+
+    /** Simulate pressing Enter (IME inserts one '\n' at the caret). */
+    private fun enter(prev: TextFieldValue): TextFieldValue {
+        val c = prev.selection.end
+        val next = prev.text.substring(0, c) + "\n" + prev.text.substring(c)
+        return TextFieldValue(next, TextRange(c + 1, c + 1))
+    }
+
+    @Test fun continueListCarriesBulletOnFreshEnter() {
+        val prev = tf("- item", 6)
+        val out = continueList(prev, enter(prev))
+        assertEquals("- item\n- ", out?.text)
+        assertEquals(9, out?.selection?.start)
+    }
+
+    @Test fun continueListIncrementsOrdered() {
+        val prev = tf("1. first", 8)
+        val out = continueList(prev, enter(prev))
+        assertEquals("1. first\n2. ", out?.text)
+    }
+
+    @Test fun continueListKeepsIndent() {
+        val prev = tf("  - nested", 10)
+        val out = continueList(prev, enter(prev))
+        assertEquals("  - nested\n  - ", out?.text)
+    }
+
+    @Test fun continueListExitsEmptyBullet() {
+        val prev = tf("- ", 2)
+        val out = continueList(prev, enter(prev))
+        // Removes the marker and the newline; lands at start of the line.
+        assertEquals("", out?.text)
+        assertEquals(0, out?.selection?.start)
+    }
+
+    @Test fun continueListNoOpOnPlainLine() {
+        val prev = tf("just text", 9)
+        assertNull(continueList(prev, enter(prev)))
+    }
+
+    /** Regression: a note saved with a trailing newline (every org note is)
+     *  means an inserted '\n' lands right before an existing '\n'. The old
+     *  first-diff detection picked the wrong '\n' and rejected the
+     *  continuation, so pressing Enter at the end of a bullet produced a bare
+     *  blank line instead of the next bullet. */
+    @Test fun continueListBeforeTrailingNewline() {
+        val prev = tf("- item\n", 6) // caret at end of bullet, before the trailing \n
+        val out = continueList(prev, enter(prev))
+        assertEquals("- item\n- \n", out?.text)
+        assertEquals(9, out?.selection?.start)
+    }
+
+    /** Inserting an item mid-list (caret at end of an item that is NOT the
+     *  last line) must also continue. */
+    @Test fun continueListMidDocument() {
+        val prev = tf("- first\n- second\n", 7) // caret at end of "- first"
+        val out = continueList(prev, enter(prev))
+        assertEquals("- first\n- \n- second\n", out?.text)
+    }
+
+    /** Pressing Enter on the blank trailing line of a saved note does NOT
+     *  invent a bullet (there's no list item to continue). */
+    @Test fun continueListNoOpOnBlankTrailingLine() {
+        val prev = tf("- item\n", 7) // caret after the trailing \n
+        assertNull(continueList(prev, enter(prev)))
     }
 }

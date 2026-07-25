@@ -582,41 +582,42 @@ internal fun nextMarker(marker: String): String {
 
 /** When the user inserts a single newline, if the just-completed line was a
  *  list item, carry its indentation + marker onto the new line (so nested
- *  lists keep their indentation). An empty bullet is unwound instead. */
-private fun continueList(prev: TextFieldValue, next: TextFieldValue): TextFieldValue? {
-    // Must be exactly one '\n' inserted at a collapsed caret.
+ *  lists keep their indentation). An empty bullet is unwound instead.
+ *
+ *  The insertion point is taken from [TextFieldValue.selection] of [prev]
+ *  (the caret *before* Enter) rather than by diffing the two strings: a note
+ *  saved with a trailing newline means an inserted '\n' can land right before
+ *  an existing '\n', and a naive first-diff can't tell them apart, so it
+ *  would wrongly reject the continuation (no bullet on the new line). */
+internal fun continueList(prev: TextFieldValue, next: TextFieldValue): TextFieldValue? {
+    // Enter is exactly one '\n' inserted at the (collapsed) caret.
+    if (!prev.selection.collapsed) return null
+    val p = prev.selection.end
     if (next.text.length != prev.text.length + 1) return null
-    val i = firstDiff(prev.text, next.text)
-    if (i < 0 || next.text[i] != '\n') return null
-    // pure single-char insertion (reject e.g. a replace that happened to net +1)
-    if (next.text.substring(i + 1) != prev.text.substring(i)) return null
+    if (next.text[p] != '\n') return null
+    // pure single-char insertion at p (reject e.g. a replace that happened to net +1)
+    if (next.text.substring(0, p) != prev.text.substring(0, p)) return null
+    if (next.text.substring(p + 1) != prev.text.substring(p)) return null
     val sel = next.selection
-    if (!sel.collapsed || sel.start != i + 1) return null
+    if (!sel.collapsed || sel.start != p + 1) return null
 
-    val lineStart = if (i == 0) 0
-        else prev.text.lastIndexOf('\n', i - 1).let { if (it < 0) 0 else it + 1 }
-    val completed = prev.text.substring(lineStart, i)
+    val lineStart = if (p == 0) 0
+        else prev.text.lastIndexOf('\n', p - 1).let { if (it < 0) 0 else it + 1 }
+    val completed = prev.text.substring(lineStart, p)
     return when (val c = listContinuationFor(completed)) {
         null -> null
         is ListContinuation.Exit -> {
             // Remove the marker (keep indent) and drop the newline.
-            val cleaned = prev.text.substring(0, lineStart) + c.keepIndent + prev.text.substring(i)
+            val cleaned = prev.text.substring(0, lineStart) + c.keepIndent + prev.text.substring(p)
             val caret = lineStart + c.keepIndent.length
             TextFieldValue(cleaned, TextRange(caret, caret))
         }
         is ListContinuation.Continue -> {
-            val out = next.text.substring(0, sel.start) + c.prefix + next.text.substring(sel.start)
-            val caret = sel.start + c.prefix.length
+            val out = next.text.substring(0, p + 1) + c.prefix + next.text.substring(p + 1)
+            val caret = p + 1 + c.prefix.length
             TextFieldValue(out, TextRange(caret, caret))
         }
     }
-}
-
-private fun firstDiff(a: String, b: String): Int {
-    val n = minOf(a.length, b.length)
-    var i = 0
-    while (i < n && a[i] == b[i]) i++
-    return i
 }
 
 private fun lineRangeFor(text: String, a: Int, b: Int): Pair<Int, Int> {
