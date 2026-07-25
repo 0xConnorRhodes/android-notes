@@ -349,9 +349,20 @@ class CouchSync private constructor(
         emit(pendingPushes = pendingPushCount())
         try {
             if (st == null) {
-                val id = generateCouchId()
-                val created = client.put(id, "", path, content, hash)
-                state.put(path, id, created.rev, hash, content)
+                // We have no record of this path, but the server may already
+                // hold a note for it that we never synced (e.g. a daily-note
+                // placeholder we seeded locally before the cron's copy arrived).
+                // Minting a fresh id here would fork a duplicate doc under the
+                // same path; resolve the existing doc via the by_path view and
+                // adopt it. Only mint when the server truly has nothing.
+                val existing = runCatching { client.getByPath(path) }.getOrNull()
+                if (existing != null) {
+                    adoptExisting(path, content, hash, existing)
+                } else {
+                    val id = generateCouchId()
+                    val created = client.put(id, "", path, content, hash)
+                    state.put(path, id, created.rev, hash, content)
+                }
             } else {
                 putWithMerge(path, content, hash, st)
             }
@@ -381,6 +392,29 @@ class CouchSync private constructor(
             val committed = client.put(st.id, remote.rev, path, merged.content, mergedHash)
             state.updateById(st.id, path, committed.rev, mergedHash, merged.content)
         }
+    }
+
+    /** Push local [content] onto a server doc we discovered via `by_path` but
+     *  had never synced (so there is no recorded common ancestor). With no real
+     *  ancestor a true 3-way merge is impossible; use the server's current
+     *  content as the base — in the daily-note race it is the pristine template
+     *  our local edit extends, so taking local is correct. If the server held
+     *  anything different, preserve it as a `.conflict` snapshot so it is never
+     *  silently lost. Retries once on a 409 (server moved between lookup/PUT). */
+    private suspend fun adoptExisting(path: String, content: String, hash: String, existing: NoteDoc) {
+        if (existing.content != content) writeConflictSnapshot(path, existing.content, "theirs")
+        val committed = try {
+            client.put(existing.id, existing.rev, path, content, hash)
+        } catch (e: RevConflictException) {
+            val fresh = client.get(existing.id)
+            if (fresh.content != content) writeConflictSnapshot(path, fresh.content, "theirs")
+            client.put(fresh.id, fresh.rev, path, content, hash)
+        }
+        state.put(path, existing.id, committed.rev, hash, content)
+        com.connor.notes.telemetry.Telemetry.event(
+            "sync_adopt_existing", mapOf("path" to path, "id" to existing.id)
+        )
+        Log.i(TAG, "adopted existing doc ${existing.id} for path $path on first push")
     }
 
     private suspend fun applyDeferredIfAny(path: String) {

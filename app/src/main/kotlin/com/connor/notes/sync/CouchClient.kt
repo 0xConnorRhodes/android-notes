@@ -127,6 +127,24 @@ class CouchClient(
         parseNote(JSONObject(resp.body!!.string()))!!
     }
 
+    /** Look up a note by its `path` field via the `_design/notes/_view/by_path`
+     *  view that `the desktop sync daemon` installs. Returns the first match (with full
+     *  doc via `include_docs=true`), or null if none. Throws [CouchHttpException]
+     *  if the view is absent (e.g. 404) — callers wrap in `runCatching` to
+     *  degrade to "no existing doc". Used by [CouchSync] to avoid minting a
+     *  duplicate doc when a locally-created note races a server doc under the
+     *  same path. */
+    suspend fun getByPath(path: String): NoteDoc? = withContext(Dispatchers.IO) {
+        val key = enc("\"$path\"")
+        val req = buildGet("$base/_design/notes/_view/by_path?key=$key&include_docs=true")
+        val body = execute(req)
+        val rows = body.optJSONArray("rows") ?: return@withContext null
+        if (rows.length() == 0) return@withContext null
+        val row = rows.getJSONObject(0)
+        if (row.isNull("doc") || !row.has("doc")) return@withContext null
+        parseNote(row.getJSONObject("doc"))
+    }
+
     /** PUT a full document. Throws [RevConflictException] on 409. */
     suspend fun put(
         id: String,

@@ -38,13 +38,23 @@ object DailyNote {
      *  cleanly; the next sync pull overwrites it with the server's copy. */
     suspend fun ensureToday(app: NotesApp): String {
         val path = pathFor()
-        val file = (app.sync?.localFile(path)) ?: File(app.notesDir, path)
+        val sync = app.sync
+        val file = (sync?.localFile(path)) ?: File(app.notesDir, path)
         if (!file.exists()) {
-            withContext(Dispatchers.IO) {
-                file.parentFile?.mkdirs()
-                if (!file.exists()) file.writeText(render(LocalDate.now()))
+            // Best-effort: pull pending server changes first so today's note
+            // (the cron writes it ahead of time) materializes locally and we
+            // don't seed a placeholder that would race the server doc on push.
+            // The push-side by_path lookup is the load-bearing guard; this only
+            // shrinks how often it is needed. Ignore failure (offline) — the
+            // placeholder + by_path adoption still keep things consistent.
+            runCatching { sync?.pullOnce() }
+            if (!file.exists()) {
+                withContext(Dispatchers.IO) {
+                    file.parentFile?.mkdirs()
+                    if (!file.exists()) file.writeText(render(LocalDate.now()))
+                }
+                com.connor.notes.telemetry.Telemetry.event("daily_note_created", mapOf("path" to path))
             }
-            com.connor.notes.telemetry.Telemetry.event("daily_note_created", mapOf("path" to path))
         }
         return path
     }
