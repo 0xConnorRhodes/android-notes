@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,8 +68,10 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -195,6 +198,35 @@ fun OrgEditor(
     )
     val highlighted = remember(fieldValue.text, colors) { highlightOrg(fieldValue.text, colors) }
     val scrollState = rememberScrollState()
+    var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    // Keep the scrollable text area pinned to the caret so the line being typed
+    // stays in view — mirrors how every other editor scrolls with the cursor
+    // instead of letting it run under the IME. The transparent BasicTextField
+    // is laid out identically to the colored overlay below it, so its layout
+    // result gives us exact caret line coordinates in the shared scroll space.
+    val padTopPx = with(LocalDensity.current) { 8.dp.toPx() }
+    val scrollMarginPx = with(LocalDensity.current) { 48.dp.toPx() }
+    LaunchedEffect(fieldValue.selection, layoutResult) {
+        val layout = layoutResult ?: return@LaunchedEffect
+        val offset = fieldValue.selection.end.coerceIn(0, fieldValue.text.length)
+        val line = layout.getLineForOffset(offset)
+        val cursorTop = padTopPx + layout.getLineTop(line)
+        val cursorBottom = padTopPx + layout.getLineBottom(line)
+        val viewTop = scrollState.value
+        val viewBottom = scrollState.value + scrollState.viewportSize
+        when {
+            cursorBottom > viewBottom - scrollMarginPx ->
+                scrollState.animateScrollTo(
+                    (cursorBottom - scrollState.viewportSize + scrollMarginPx)
+                        .toInt().coerceIn(0, scrollState.maxValue),
+                )
+            cursorTop < viewTop + scrollMarginPx ->
+                scrollState.animateScrollTo(
+                    (cursorTop - scrollMarginPx).toInt().coerceIn(0, scrollState.maxValue),
+                )
+        }
+    }
 
     Scaffold(
         modifier = modifier.onPreviewKeyEvent { e ->
@@ -249,6 +281,7 @@ fun OrgEditor(
                     textStyle = baseStyle.copy(color = Color.Transparent),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                    onTextLayout = { layoutResult = it },
                     decorationBox = { it() },
                 )
             }
