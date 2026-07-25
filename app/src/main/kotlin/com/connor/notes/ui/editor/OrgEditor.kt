@@ -121,12 +121,17 @@ fun OrgEditor(
 
     fun onType(tv: TextFieldValue) {
         if (tv.text != fieldValue.text) {
+            // List continuation: pressing Enter at the end of a list item
+            // carries the indentation + bullet marker onto the new line.
+            val effective = continueList(fieldValue, tv) ?: tv
             val now = System.currentTimeMillis()
             if (now - lastPushMs > 400) pushHistory()
             lastPushMs = now
-            if (autosave) onChange?.invoke(tv.text.withTrailingLineBreak())
+            if (autosave) onChange?.invoke(effective.text.withTrailingLineBreak())
+            fieldValue = effective
+        } else {
+            fieldValue = tv
         }
-        fieldValue = tv
     }
 
     /** Apply a discrete (toolbar) transform: always a fresh undo entry. */
@@ -502,6 +507,83 @@ private fun encryptSection(tv: TextFieldValue): TextFieldValue {
     val insertion = " :crypt:"
     val newText = text.substring(0, lineEnd) + insertion + text.substring(lineEnd)
     return TextFieldValue(newText, TextRange(tv.selection.start + insertion.length, tv.selection.start + insertion.length))
+}
+
+// --- List continuation on Enter -------------------------------------------
+
+/** Matches a plain org list-item line. Group 1 = indentation, group 2 =
+ *  marker (`-`, `+`, or `N.`/`N)`), group 3 = content after the separating
+ *  space. Note `*` (headline) and `:` (fixed-width) are intentionally NOT
+ *  markers. */
+internal val ListLineRegex = Regex("""^(\s*)([-+]|\d+[.)]) +(.*)$""")
+
+/** Outcome of inspecting a just-terminated line. */
+internal sealed interface ListContinuation {
+    /** Insert [prefix] (indent + marker + space) at the start of the new line. */
+    data class Continue(val prefix: String) : ListContinuation
+    /** The line was an empty bullet — drop its marker (keep [keepIndent]) and
+     *  stay on the same line so the user can leave the list. */
+    data class Exit(val keepIndent: String) : ListContinuation
+}
+
+/** Decide whether [completedLine] (the text before the caret when Enter was
+ *  pressed) should trigger list continuation. Pure logic, no Compose deps —
+ *  unit-tested directly. */
+internal fun listContinuationFor(completedLine: String): ListContinuation? {
+    val m = ListLineRegex.matchEntire(completedLine) ?: return null
+    val indent = m.groupValues[1]
+    val marker = m.groupValues[2]
+    val content = m.groupValues[3]
+    return if (content.isBlank()) ListContinuation.Exit(indent)
+           else ListContinuation.Continue(indent + nextMarker(marker) + " ")
+}
+
+/** Next bullet marker: same glyph for unordered lists, the incremented
+ *  number for ordered lists. */
+internal fun nextMarker(marker: String): String {
+    if (marker == "-" || marker == "+") return marker
+    val punct = if (marker.endsWith('.')) "." else ")"
+    val n = marker.dropLast(1).toIntOrNull() ?: return marker
+    return "${n + 1}$punct"
+}
+
+/** When the user inserts a single newline, if the just-completed line was a
+ *  list item, carry its indentation + marker onto the new line (so nested
+ *  lists keep their indentation). An empty bullet is unwound instead. */
+private fun continueList(prev: TextFieldValue, next: TextFieldValue): TextFieldValue? {
+    // Must be exactly one '\n' inserted at a collapsed caret.
+    if (next.text.length != prev.text.length + 1) return null
+    val i = firstDiff(prev.text, next.text)
+    if (i < 0 || next.text[i] != '\n') return null
+    // pure single-char insertion (reject e.g. a replace that happened to net +1)
+    if (next.text.substring(i + 1) != prev.text.substring(i)) return null
+    val sel = next.selection
+    if (!sel.collapsed || sel.start != i + 1) return null
+
+    val lineStart = if (i == 0) 0
+        else prev.text.lastIndexOf('\n', i - 1).let { if (it < 0) 0 else it + 1 }
+    val completed = prev.text.substring(lineStart, i)
+    return when (val c = listContinuationFor(completed)) {
+        null -> null
+        is ListContinuation.Exit -> {
+            // Remove the marker (keep indent) and drop the newline.
+            val cleaned = prev.text.substring(0, lineStart) + c.keepIndent + prev.text.substring(i)
+            val caret = lineStart + c.keepIndent.length
+            TextFieldValue(cleaned, TextRange(caret, caret))
+        }
+        is ListContinuation.Continue -> {
+            val out = next.text.substring(0, sel.start) + c.prefix + next.text.substring(sel.start)
+            val caret = sel.start + c.prefix.length
+            TextFieldValue(out, TextRange(caret, caret))
+        }
+    }
+}
+
+private fun firstDiff(a: String, b: String): Int {
+    val n = minOf(a.length, b.length)
+    var i = 0
+    while (i < n && a[i] == b[i]) i++
+    return i
 }
 
 private fun lineRangeFor(text: String, a: Int, b: Int): Pair<Int, Int> {
