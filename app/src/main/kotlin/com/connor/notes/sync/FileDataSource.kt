@@ -45,10 +45,16 @@ class FileDataSource(
     }
 
     override suspend fun resolveRelative(relativePathToResolve: String): DataSource {
-        val root = rootDir ?: file.parentFile ?: error("no root")
-        val resolved = File(root, relativePathToResolve).canonicalFile.normalize()
+        // org `file:` links resolve relative to the *containing file's*
+        // directory (Emacs default), not the sync root — so
+        // `[[file:240102.org]]` in `dn/240103.org` hits `dn/240102.org`.
+        // [rootDir]/[sync.notesDir] are only used to recompute the
+        // sync-relative path string for the returned source.
+        val base = file.parentFile ?: rootDir ?: error("no root")
+        val resolved = File(base, relativePathToResolve).canonicalFile.normalize()
+        val root = (sync?.notesDir ?: rootDir ?: base)
         val rel = resolved.canonicalPath.removePrefix(
-            (sync?.notesDir ?: root).canonicalPath.removeSuffix("/") + "/"
+            root.canonicalPath.removeSuffix("/") + "/"
         )
         if (!resolved.exists()) error("Linked file not found: $relativePathToResolve")
         return FileDataSource(rel, resolved, sync, rootDir)

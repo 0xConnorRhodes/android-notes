@@ -120,3 +120,15 @@ fun dataSourceFromJson(context: Context, json: Map<String, Any?>): DataSource? {
         else -> null
     }
 }
+
+/** Map a [DataSource] to the `(sourceType, sourceArg)` pair used by document
+ *  navigation (see [com.connor.notes.ui.Routes.document] + `resolveSource`),
+ *  so a freshly-resolved source can be reopened in its native form. Returns
+ *  null for sources that have no navigable representation. */
+fun DataSource.toNavArg(): Pair<String, String>? = when (this) {
+    is com.connor.notes.sync.FileDataSource -> "couch" to relativePath
+    is AssetDataSource -> "asset" to assetPath
+    is WebDataSource -> "web" to url
+    is NativeDataSource -> "native" to uri
+    else -> null
+}

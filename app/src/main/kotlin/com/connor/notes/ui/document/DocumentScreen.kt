@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.connor.notes.data.Policy
 import com.connor.notes.data.PreferencesData
 import com.connor.notes.data.WritableDataSource
+import com.connor.notes.data.toNavArg
 import com.connor.notes.org.BibTeX
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgTimestamp
@@ -541,7 +542,12 @@ private suspend fun openLink(
         val resolved = withContext(Dispatchers.IO) { runCatching { src.resolveRelative(rel) }.getOrNull() }
         if (resolved != null) {
             if (rel.substringBefore('#').lowercase().endsWith(".org")) {
-                onOpenDocument("web", rel); return // best-effort; read-only sources fall back below
+                // Open the linked org doc by its source-native (type, arg) so
+                // the new screen rebuilds the same DataSource class — e.g. a
+                // couch-synced FileDataSource opens as "couch"/<relPath>, not
+                // a bogus "web" fetch of a relative path.
+                val nav = resolved.toNavArg()
+                if (nav != null) { onOpenDocument(nav.first, nav.second); return }
             }
             if (com.connor.notes.org.OrgInline.isImageLink(rel)) {
                 val bytes = withContext(Dispatchers.IO) { runCatching { resolved.bytes() }.getOrNull() }
