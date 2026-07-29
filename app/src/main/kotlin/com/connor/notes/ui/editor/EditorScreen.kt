@@ -57,6 +57,27 @@ fun EditorScreen(
             // appScope (not the screen's lifecycle) so a dismiss/clear can't
             // cancel a pending write — the whole point of "never lost".
             saveJob = app.appScope.launch {
+                // Guard against wiping a note that has real content. This editor
+                // autosaves on every change and flushes on close with no Save
+                // button / discard guard, so a load race (content() threw → "",
+                // or the file was momentarily empty during a sync pull) would
+                // otherwise persist empty over the real note. Re-read the
+                // *current* source content (not the stale load-time text) and
+                // refuse a blank-over-nonblank write. A deliberate "empty this
+                // note" edit isn't supported from this no-Save flow; it needs
+                // an explicit confirm elsewhere. (CouchSync.pushOne is the
+                // server-side backstop that enforces the same rule for every
+                // write path.)
+                if (text.isBlank()) {
+                    val current = withContext(Dispatchers.IO) { runCatching { w.content() }.getOrDefault("") }
+                    if (current.isNotBlank()) {
+                        com.connor.notes.telemetry.Telemetry.event(
+                            "note_save_refused_empty",
+                            mapOf("sourceArg" to sourceArg, "current_bytes" to current.length),
+                        )
+                        return@launch
+                    }
+                }
                 if (!immediate) delay(AUTOSAVE_DEBOUNCE_MS)
                 withContext(Dispatchers.IO) { runCatching { w.write(text) } }
             }

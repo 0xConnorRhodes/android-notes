@@ -345,6 +345,24 @@ class CouchSync private constructor(
             applyDeferredIfAny(path)
             return
         }
+        // Never push a blank revision over a note we know held real content.
+        // The local file can be transiently emptied by a load/truncation race
+        // (a sync pull mid-read, or content() throwing → the editor autosaving
+        // ""), and an empty push here would wipe the note on the server and
+        // every peer. `ancestor` is the last-synced content, so it still holds
+        // the real note even when the local file is currently empty — this is
+        // the authoritative backstop that covers every write path.
+        val ancestor = st?.ancestor
+        if (content.isBlank() && ancestor != null && ancestor.isNotBlank()) {
+            com.connor.notes.telemetry.Telemetry.event(
+                "note_push_refused_empty",
+                mapOf("path" to path, "ancestor_bytes" to ancestor.length),
+            )
+            dirtyLock.withLock { localDirty.remove(path) }
+            applyDeferredIfAny(path)
+            emit(pendingPushes = pendingPushCount())
+            return
+        }
         dirtyLock.withLock { pushing.add(path) }
         emit(pendingPushes = pendingPushCount())
         try {
@@ -402,6 +420,15 @@ class CouchSync private constructor(
      *  anything different, preserve it as a `.conflict` snapshot so it is never
      *  silently lost. Retries once on a 409 (server moved between lookup/PUT). */
     private suspend fun adoptExisting(path: String, content: String, hash: String, existing: NoteDoc) {
+        // Don't adopt a blank local onto a server doc that has real content —
+        // the never-synced-but-server-has-it mirror of the pushOne blank guard.
+        if (content.isBlank() && existing.content.isNotBlank()) {
+            com.connor.notes.telemetry.Telemetry.event(
+                "note_push_refused_empty",
+                mapOf("path" to path, "id" to existing.id, "existing_bytes" to existing.content.length),
+            )
+            return
+        }
         if (existing.content != content) writeConflictSnapshot(path, existing.content, "theirs")
         val committed = try {
             client.put(existing.id, existing.rev, path, content, hash)
