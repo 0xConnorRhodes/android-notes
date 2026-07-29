@@ -1,5 +1,8 @@
 package com.connor.notes.ui.document
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -9,6 +12,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,7 +25,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,11 +37,14 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -43,9 +53,11 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
 import com.connor.notes.org.CheckboxState
 import com.connor.notes.org.OrgBlock
 import com.connor.notes.org.OrgDocument
@@ -453,45 +465,114 @@ private fun HeadlineComposable(
     // Native Android ripple (expands from the touch point) for both tap and
     // long-press — mirrors the original's Ink feedback on a tappable headline.
     val interactionSource = remember { MutableInteractionSource() }
-    Row(
-        verticalAlignment = Alignment.Top,
+
+    // --- Swipe-right-to-cycle-TODO (the original's section slide action) ----------
+    // The whole headline slides right with the finger, revealing a colored
+    // action pane (icon + label) behind it — like flutter_slidable. On release
+    // past half the pane width the TODO cycles; either way it springs back.
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val actionWidthPx = with(density) { TODO_SLIDE_WIDTH.dp.toPx() }
+    val fireThresholdPx = actionWidthPx * 0.5f
+    // Animatable so the settle animation and the finger-follow share one source
+    // of truth (translationX). Keyed on section: a recycled row resets to rest.
+    val slideX = remember(section) { Animatable(0f) }
+    val isDone = headline.keyword?.let { doc.todoSettings.isDone(it) } ?: false
+    val actionColor = if (isDone) colors.doneColor else colors.todoColor
+    val surfaceColor = MaterialTheme.colorScheme.surface
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(6.dp))
-            // Tap = cycle visibility (fold/unfold); long-press = narrow
-            // (the original's onSectionLongPress → doNarrow). combinedClickable drives
-            // the ripple via the interaction source, anchored at the touch point.
-            .combinedClickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                onClick = { ix.onToggleSection(section) },
-                onLongClick = { ix.onLongPressSection(section) },
-            )
-            // Swipe-to-cycle-TODO (the original's section slide action). Lives in its
-            // own pointerInput; a horizontal drag cancels the click above.
-            .pointerInput(section) {
-                var acc = 0f
-                var fired = false
-                detectHorizontalDragGestures(
-                    onDragStart = { acc = 0f; fired = false },
-                    onDragEnd = {},
-                ) { _, dragAmount ->
-                    acc += dragAmount
-                    if (!fired && acc > 120f) { fired = true; ix.onCycleTodo(section) }
-                }
-            }
-            .padding(top = 2.dp, bottom = 2.dp),
+            // Clip so the sliding content never spills outside the row.
+            .clip(RoundedCornerShape(6.dp)),
     ) {
-        Column(modifier = Modifier.widthIn(max = 1000.dp)) {
-            // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
-            // would turn a long-press into a text-selection gesture and swallow
-            // the narrow long-press above. Headline text isn't selectable as a
-            // result — an acceptable trade so narrow stays reliable.
-            Text(text = annotated, style = base)
-            headline.planning?.let { PlanningLine(it, settings, colors) }
+        // Action pane revealed behind the content as it slides right.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Start,
+            modifier = Modifier
+                .matchParentSize()
+                .background(actionColor)
+                .padding(start = 20.dp),
+        ) {
+            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+            Spacer(Modifier.width(8.dp))
+            Text("Cycle TODO", color = Color.White, fontWeight = FontWeight.Bold)
+        }
+
+        // The headline itself, sliding with the finger. Opaque surface bg so it
+        // covers the pane at rest. Tap = fold; long-press = narrow; horizontal
+        // drag = the slide (the drag gesture cancels the click above).
+        Row(
+            verticalAlignment = Alignment.Top,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { translationX = slideX.value }
+                .background(surfaceColor)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = { ix.onToggleSection(section) },
+                    onLongClick = { ix.onLongPressSection(section) },
+                )
+                .pointerInput(section) {
+                    var acc = 0f
+                    var fired = false
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            acc = 0f; fired = false
+                            scope.launch { slideX.stop() }
+                        },
+                        onDragEnd = {
+                            scope.launch {
+                                if (!fired && acc >= fireThresholdPx) {
+                                    fired = true
+                                    ix.onCycleTodo(section)
+                                }
+                                slideX.animateTo(
+                                    0f,
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessLow,
+                                    ),
+                                )
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                slideX.animateTo(
+                                    0f,
+                                    spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                )
+                            }
+                        },
+                    ) { _, dragAmount ->
+                        // Only rightward slides open the pane; clamp at full reveal.
+                        acc = (acc + dragAmount).coerceIn(0f, actionWidthPx)
+                        scope.launch { slideX.snapTo(acc) }
+                    }
+                }
+                .padding(top = 2.dp, bottom = 2.dp),
+        ) {
+            Column(modifier = Modifier.widthIn(max = 1000.dp)) {
+                // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
+                // would turn a long-press into a text-selection gesture and swallow
+                // the narrow long-press above. Headline text isn't selectable as a
+                // result — an acceptable trade so narrow stays reliable.
+                Text(text = annotated, style = base)
+                headline.planning?.let { PlanningLine(it, settings, colors) }
+            }
         }
     }
 }
+
+/** Width of the revealed action pane (in dp) for the swipe-to-cycle-TODO
+ *  gesture. Matches flutter_slidable's default action extent feel. */
+private val TODO_SLIDE_WIDTH = 130
 
 /** Whether the headline should show the org-mode `...` "folded" ellipsis.
  *  Mirrors the upstream Flutter package `OrgSectionWidget._openEnough`. */
