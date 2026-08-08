@@ -13,6 +13,8 @@ import androidx.navigation.navArgument
 import com.connor.notes.NotesApp
 import com.connor.notes.daily.DailyNote
 import com.connor.notes.ui.agenda.AgendaScreen
+import com.connor.notes.ui.capture.CaptureEditScreen
+import com.connor.notes.ui.capture.CaptureScreen
 import com.connor.notes.ui.editor.EditorScreen
 import com.connor.notes.ui.document.DocumentScreen
 import com.connor.notes.ui.narrow.NarrowScreen
@@ -28,10 +30,13 @@ object Routes {
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
     const val settings = "settings"
     const val agenda = "agenda"
+    const val capture = "capture"
+    const val captureEdit = "captureEdit/{path}"
 
     fun document(type: String, arg: String) = "document/$type/${enc(arg)}"
     fun editor(type: String, arg: String) = "editor/$type/${enc(arg)}"
     fun narrow(type: String, arg: String, target: String) = "narrow/$type/${enc(arg)}/${enc(target)}"
+    fun captureEdit(path: String) = "captureEdit/${enc(path)}"
 }
 
 private fun enc(s: String): String = android.net.Uri.encode(s)
@@ -43,6 +48,8 @@ sealed class NavRequest {
     data class OpenDocument(val type: String, val arg: String) : NavRequest()
     object NewNote : NavRequest()
     object OpenDaily : NavRequest()
+    /** Open the org-capture flow (launcher long-press shortcut). */
+    object Capture : NavRequest()
 }
 
 @Composable
@@ -69,6 +76,12 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             // SyncedNotesScreen consumes this via its `autoCreate` flag
             // (createTriggered guard prevents re-triggering).
             NavRequest.NewNote -> {}
+            // Launcher long-press → org capture: pick a mobile-capture note,
+            // then type a headline to append.
+            NavRequest.Capture -> {
+                nav.navigate(Routes.capture) { launchSingleTop = true }
+                onNavConsumed()
+            }
             NavRequest.None -> {}
         }
     }
@@ -158,6 +171,23 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             )
         }
         composable(Routes.settings) { SettingsScreen(app = app, onBack = { nav.popBackStack() }) }
+        composable(Routes.capture) {
+            CaptureScreen(
+                app = app,
+                onPick = { path -> nav.navigate(Routes.captureEdit(path)) },
+                onBack = { nav.popBackStack() },
+            )
+        }
+        composable(
+            route = Routes.captureEdit,
+            arguments = listOf(navArgument("path") { type = NavType.StringType }),
+        ) { entry ->
+            CaptureEditScreen(
+                app = app,
+                path = entry.arguments?.getString("path") ?: "",
+                onClose = { nav.popBackStack() },
+            )
+        }
         composable(Routes.agenda) {
             AgendaScreen(app = app, onOpenNote = { path ->
                 nav.navigate(Routes.document("couch", path))

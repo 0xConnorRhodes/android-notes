@@ -88,7 +88,10 @@ notifications (hourly WorkManager + NotificationManager channel, configurable
 lead time + test button); background CouchDB sync (periodic WorkManager);
 wakelock (FLAG_KEEP_SCREEN_ON); saveable scroll restoration; **org-protocol
 `capture` + Android share-sheet** (headless `CaptureActivity` appends to a
-configurable capture note); **launcher quick actions** (New note / top recent);
+configurable capture note); **launcher quick actions** (Capture / New note /
+top recent); **org mobile-capture flow** (launcher long-press → searchable
+list of notes tagged `mobile-capture` → empty `* ` buffer → exit appends a new
+headline section at the end of the chosen note);
 **open `.org` files via VIEW intent** (file/content/http, with deep-link
 handling); **launcher-shortcut + intent-driven navigation**; `#+LINK:`
 abbreviation expansion; reader mode (clean view); per-doc text scale + font

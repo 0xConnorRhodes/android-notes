@@ -27,6 +27,9 @@ object QuickActions {
     const val ACTION_DAILY = "daily"
     const val ACTION_NEW = "new"
     const val ACTION_TOP = "top"
+    /** Launcher long-press shortcut: open the org-capture flow (pick a
+     *  `mobile-capture`-tagged note, type a headline, exit to append it). */
+    const val ACTION_CAPTURE = "capture"
     const val EXTRA_TARGET_TYPE = "notes.target_type"
     const val EXTRA_TARGET_ARG = "notes.target_arg"
 
@@ -36,12 +39,26 @@ object QuickActions {
         scope.launch {
             val shortcuts = mutableListOf<ShortcutInfoCompat>()
 
+            // Capture is the headline action: long-press the icon → pick a
+            // mobile-capture note → type → exit to append. Lowest rank = most
+            // prominent in the long-press menu.
+            shortcuts += ShortcutInfoCompat.Builder(context, ACTION_CAPTURE)
+                .setShortLabel("Capture")
+                .setRank(0)
+                .setIcon(IconCompat.createWithResource(context, R.drawable.ic_capture))
+                .setIntent(
+                    Intent(context, MainActivity::class.java)
+                        .setAction(Intent.ACTION_VIEW)
+                        .putExtra(EXTRA_QUICK_ACTION, ACTION_CAPTURE)
+                )
+                .build()
+
             // Today's daily note (dn/<yymmdd>.org). Path is resolved at tap
             // time in MainActivity, so this static label/icon never needs a
             // daily refresh — the shortcut always opens "today".
             shortcuts += ShortcutInfoCompat.Builder(context, ACTION_DAILY)
                 .setShortLabel("Daily Note")
-                .setRank(0)
+                .setRank(1)
                 .setIcon(IconCompat.createWithResource(context, R.drawable.ic_daily_note))
                 .setIntent(
                     Intent(context, MainActivity::class.java)
@@ -52,7 +69,7 @@ object QuickActions {
 
             shortcuts += ShortcutInfoCompat.Builder(context, ACTION_NEW)
                 .setShortLabel("New note")
-                .setRank(1)
+                .setRank(2)
                 .setIcon(IconCompat.createWithResource(context, android.R.drawable.ic_menu_add))
                 .setIntent(
                     Intent(context, MainActivity::class.java)
@@ -66,7 +83,7 @@ object QuickActions {
             if (top != null) {
                 shortcuts += ShortcutInfoCompat.Builder(context, ACTION_TOP)
                     .setShortLabel(top.displayName)
-                    .setRank(2)
+                    .setRank(3)
                     .setIcon(IconCompat.createWithResource(context, android.R.drawable.ic_menu_edit))
                     .setIntent(
                         Intent(context, MainActivity::class.java)
