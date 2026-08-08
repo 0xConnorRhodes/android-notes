@@ -36,8 +36,35 @@ class FileDataSource(
     val uri: String get() = id
 
     override suspend fun content(): String = withContext(Dispatchers.IO) {
-        val text = try { file.readText() }
+        val text = if (!file.exists()) ""
+                   else try { file.readText() }
                    catch (e: Exception) { String(file.readBytes(), Charsets.UTF_8) }
+        // Self-heal an emptied local cache. The local file can be wiped to
+        // empty while the server still holds the real note — a no-Save-button
+        // editor closing with a load-race empty buffer flushed "" via the
+        // viewmodel save path, and CouchSync.pushOne refused the empty *push*
+        // so the server kept the content but the local file stayed empty.
+        // Because the sync state's _rev already matched the server leaf, no
+        // remote change ever arrived to re-materialize it, so the phone was
+        // stuck showing an empty note — and any edit the user then made would
+        // have been pushed over the server's good copy (true data loss).
+        //
+        // `ancestor` is the exact content of the rev we claim to hold, so
+        // restoring it re-establishes the invariant (local file == synced rev)
+        // and lets the user's next edit build on the real note. This is the
+        // authoritative recovery — without it, an emptied note never heals.
+        if (text.isBlank()) {
+            val ancestor = sync?.state?.get(relativePath)?.ancestor ?: ""
+            if (ancestor.isNotBlank()) {
+                runCatching { file.writeText(ancestor) }
+                if (knownDisk == null) knownDisk = ancestor
+                Telemetry.event(
+                    "note_restored_from_ancestor",
+                    mapOf("path" to relativePath, "ancestor_bytes" to ancestor.length, "phase" to "read"),
+                )
+                return@withContext ancestor
+            }
+        }
         if (knownDisk == null) knownDisk = text
         text
     }
@@ -50,6 +77,50 @@ class FileDataSource(
     override suspend fun write(content: String) {
         withContext(Dispatchers.IO) {
             file.parentFile?.mkdirs()
+            // Blank-over-content guard — the authoritative choke point: every
+            // write path lands here (editor autosave, the document-view close
+            // hand-back, narrow-section splices). A no-Save-button editor that
+            // closes with a load-race empty buffer hands "" up through
+            // applyEditText → scheduleSave → here, which used to overwrite the
+            // local file with empty. pushOne refused the empty *push* (so the
+            // server survived) but the local file stayed empty and the phone
+            // was stuck showing a blank note (content() now self-heals that on
+            // next read). Never let a blank write clobber a note that holds
+            // real content: keep the current file if it still has it, else
+            // restore from the last-synced ancestor. A genuine empty note
+            // (never synced, no ancestor) still writes "".
+            if (content.isBlank()) {
+                val diskNow = runCatching { file.readText() }.getOrNull() ?: ""
+                val ancestor = sync?.state?.get(relativePath)?.ancestor ?: ""
+                when {
+                    diskNow.isNotBlank() -> {
+                        // File still holds the real note — refuse to wipe it.
+                        knownDisk = diskNow
+                        Telemetry.event(
+                            "note_save_refused_empty",
+                            mapOf(
+                                "path" to relativePath,
+                                "disk_bytes" to diskNow.length,
+                                "ancestor_bytes" to ancestor.length,
+                            ),
+                        )
+                        return@withContext
+                    }
+                    ancestor.isNotBlank() -> {
+                        // File already emptied (corruption) — heal from the
+                        // last-synced content so the cache matches the rev we
+                        // claim to hold. No push: the server already has it.
+                        file.writeText(ancestor)
+                        knownDisk = ancestor
+                        Telemetry.event(
+                            "note_restored_from_ancestor",
+                            mapOf("path" to relativePath, "ancestor_bytes" to ancestor.length, "phase" to "write"),
+                        )
+                        return@withContext
+                    }
+                    // else: genuine empty note — fall through to the normal write.
+                }
+            }
             // Merge protection against the "stale editor buffer flushed over a
             // freshly-pulled note" footgun. The editor seeds its in-memory
             // buffer from a single load-time read and never re-reads, so a sync

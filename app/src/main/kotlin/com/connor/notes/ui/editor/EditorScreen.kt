@@ -45,6 +45,13 @@ fun EditorScreen(
         val name = src?.name ?: "Edit"
         val text = if (src != null) withContext(Dispatchers.IO) { runCatching { src.content() }.getOrDefault("") } else ""
         loaded = name to text
+        // Record the load-time byte count so a future "loaded empty then flushed
+        // empty" data-loss incident is diagnosable — the editor's load is the
+        // one step prior incident telemetry couldn't see.
+        com.connor.notes.telemetry.Telemetry.event(
+            "note_editor_open",
+            mapOf("path" to sourceArg, "bytes" to text.length),
+        )
     }
     val data = loaded
     if (data != null) {

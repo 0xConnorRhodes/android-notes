@@ -318,6 +318,23 @@ class DocumentViewModel(
         // completes; src.write → CouchSync.pushLocal then enqueues the actual
         // PUT on the sync engine's own durable scope.
         saveJob = app.appScope.launch {
+            // Blank-over-content guard, mirroring EditorScreen.persist. The
+            // editor's no-Save autosave hands the buffer back here on close;
+            // if it loaded empty (a load race), it would hand back "" and
+            // this save would overwrite the local file with empty. FileData-
+            // source.write re-checks (defense in depth), but refusing here
+            // keeps the note_save telemetry honest and avoids a pointless
+            // write + push cycle.
+            if (markup.isBlank()) {
+                val current = withContext(Dispatchers.IO) { runCatching { src.content() }.getOrDefault("") }
+                if (current.isNotBlank()) {
+                    com.connor.notes.telemetry.Telemetry.event(
+                        "note_save_refused_empty",
+                        mapOf("path" to sourceArg, "current_bytes" to current.length, "layer" to "viewmodel"),
+                    )
+                    return@launch
+                }
+            }
             if (debounce) delay(3000) // coalesce a burst of in-document edits
             try {
                 withContext(Dispatchers.IO) { src.write(markup) }

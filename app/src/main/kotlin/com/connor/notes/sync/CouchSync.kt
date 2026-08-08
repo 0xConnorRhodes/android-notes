@@ -60,7 +60,7 @@ data class NoteEntry(val path: String, val file: File, val modified: Long, val s
     val displayName: String get() = path.substringAfterLast('/').removeSuffix(".org")
 }
 
-class CouchSync private constructor(
+class CouchSync internal constructor(
     val client: CouchClient,
     val notesDir: File,
     val state: SyncState,
