@@ -2,11 +2,12 @@
     android:width="24dp"
     android:height="24dp"
     android:viewportWidth="24"
-    android:viewportHeight="24"
-    android:tint="?attr/colorControlNormal">
+    android:viewportHeight="24">
     <!-- Material "add_circle": a filled disc with a plus. Reads as
-         "capture / add" and is distinct from the other shortcut icons. -->
+         "capture / add" and is distinct from the other shortcut icons.
+         Fixed teal fill (matches ic_daily_note.xml) — the app uses a
+         platform Material theme, so ?attr/colorControlNormal is undefined. -->
     <path
-        android:fillColor="@android:color/white"
+        android:fillColor="#FF006058"
         android:pathData="M12,2C6.48,2 2,6.48 2,12s4.48,10 10,10 10,-4.48 10,-10S17.52,2 12,2zm5,11h-4v4h-2v-4H7v-2h4V7h2v4h4v2z" />
 </vector>
