@@ -97,6 +97,10 @@ fun SyncedNotesScreen(
     app: NotesApp,
     autoCreate: Boolean = false,
     onOpenNote: (path: String) -> Unit,
+    /** Called after the in-app create dialog writes a brand-new empty note —
+     *  opens the editor with autofocus (unlike [onOpenNote], which opens the
+     *  document viewer). */
+    onCreateAndEdit: (path: String) -> Unit,
     onOpenAgenda: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -243,7 +247,7 @@ fun SyncedNotesScreen(
                     val s = app.sync
                     if (s != null) {
                         s.createNote(rel)
-                        onOpenNote(rel)
+                        onCreateAndEdit(rel)
                     } else {
                         Toast.makeText(context, "Sync not ready, try again", Toast.LENGTH_SHORT).show()
                     }

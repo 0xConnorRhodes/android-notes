@@ -82,11 +82,8 @@ class MainActivity : ComponentActivity() {
             QuickActions.ACTION_DAILY -> return NavRequest.OpenDaily
             QuickActions.ACTION_CAPTURE -> return NavRequest.Capture
             QuickActions.ACTION_NEW -> return NavRequest.NewNote
-            QuickActions.ACTION_TOP -> {
-                val type = intent.getStringExtra(QuickActions.EXTRA_TARGET_TYPE) ?: return NavRequest.NewNote
-                val arg = intent.getStringExtra(QuickActions.EXTRA_TARGET_ARG) ?: return NavRequest.NewNote
-                return NavRequest.OpenDocument(type, arg)
-            }
+            QuickActions.ACTION_QUICK -> return NavRequest.QuickNote
+            QuickActions.ACTION_TASK -> return NavRequest.NewTask
         }
         val uri = intent.data ?: return null
         if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {

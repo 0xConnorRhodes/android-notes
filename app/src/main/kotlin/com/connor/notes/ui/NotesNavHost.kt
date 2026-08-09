@@ -12,6 +12,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.connor.notes.NotesApp
 import com.connor.notes.daily.DailyNote
+import com.connor.notes.note.QuickNote
+import com.connor.notes.note.TaskNote
 import com.connor.notes.ui.agenda.AgendaScreen
 import com.connor.notes.ui.capture.CaptureEditScreen
 import com.connor.notes.ui.capture.CaptureScreen
@@ -26,7 +28,7 @@ import com.connor.notes.ui.synced.SyncedNotesScreen
 object Routes {
     const val syncedNotes = "syncedNotes"
     const val document = "document/{sourceType}/{sourceArg}"
-    const val editor = "editor/{sourceType}/{sourceArg}"
+    const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}"
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
     const val settings = "settings"
     const val agenda = "agenda"
@@ -34,7 +36,10 @@ object Routes {
     const val captureEdit = "captureEdit/{path}"
 
     fun document(type: String, arg: String) = "document/$type/${enc(arg)}"
-    fun editor(type: String, arg: String) = "editor/$type/${enc(arg)}"
+    fun editor(type: String, arg: String, autoFocus: Boolean = false, caret: Int = -1): String {
+        val base = "editor/$type/${enc(arg)}"
+        return if (autoFocus || caret >= 0) "$base?autoFocus=$autoFocus&caret=$caret" else base
+    }
     fun narrow(type: String, arg: String, target: String) = "narrow/$type/${enc(arg)}/${enc(target)}"
     fun captureEdit(path: String) = "captureEdit/${enc(path)}"
 }
@@ -50,6 +55,10 @@ sealed class NavRequest {
     object OpenDaily : NavRequest()
     /** Open the org-capture flow (launcher long-press shortcut). */
     object Capture : NavRequest()
+    /** Create empty `q/<stamp>.org` and open the editor with autofocus. */
+    object QuickNote : NavRequest()
+    /** Create seeded `t/<stamp>.org` and open the editor with autofocus. */
+    object NewTask : NavRequest()
 }
 
 @Composable
@@ -82,6 +91,26 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 nav.navigate(Routes.capture) { launchSingleTop = true }
                 onNavConsumed()
             }
+            // Quick note / new task: create on disk, then open the editor with
+            // keyboard up (document under the editor so Back returns to view).
+            NavRequest.QuickNote -> {
+                runCatching {
+                    val path = QuickNote.create(app)
+                    nav.navigate(Routes.document("couch", path))
+                    nav.navigate(Routes.editor("couch", path, autoFocus = true))
+                }
+                onNavConsumed()
+            }
+            NavRequest.NewTask -> {
+                runCatching {
+                    val path = TaskNote.create(app)
+                    nav.navigate(Routes.document("couch", path))
+                    nav.navigate(
+                        Routes.editor("couch", path, autoFocus = true, caret = TaskNote.CARET),
+                    )
+                }
+                onNavConsumed()
+            }
             NavRequest.None -> {}
         }
     }
@@ -92,6 +121,12 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 app = app,
                 autoCreate = pendingNav is NavRequest.NewNote,
                 onOpenNote = { path -> nav.navigate(Routes.document("couch", path)) },
+                onCreateAndEdit = { path ->
+                    // Fresh empty note from the in-app create dialog: open the
+                    // editor with keyboard up so typing works immediately.
+                    nav.navigate(Routes.document("couch", path))
+                    nav.navigate(Routes.editor("couch", path, autoFocus = true))
+                },
                 onOpenAgenda = { nav.navigate(Routes.agenda) },
                 onOpenSettings = { nav.navigate(Routes.settings) },
             )
@@ -131,12 +166,16 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             arguments = listOf(
                 navArgument("sourceType") { type = NavType.StringType },
                 navArgument("sourceArg") { type = NavType.StringType },
+                navArgument("autoFocus") { type = NavType.BoolType; defaultValue = false },
+                navArgument("caret") { type = NavType.IntType; defaultValue = -1 },
             ),
         ) { entry ->
             EditorScreen(
                 app = app,
                 sourceType = entry.arguments?.getString("sourceType") ?: "asset",
                 sourceArg = entry.arguments?.getString("sourceArg") ?: "manual.org",
+                autoFocus = entry.arguments?.getBoolean("autoFocus") ?: false,
+                caret = entry.arguments?.getInt("caret") ?: -1,
                 onClose = { text ->
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
                     nav.popBackStack()

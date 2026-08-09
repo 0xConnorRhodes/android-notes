@@ -8,10 +8,12 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -58,6 +60,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -69,6 +73,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -87,7 +92,11 @@ import java.util.Calendar
  *  formatting toolbar and live org syntax highlighting (colored overlay behind
  *  a transparent [BasicTextField] — the field owns the caret/selection, the
  *  overlay owns the color). Used by both the document editor and the
- *  narrow-section editor. */
+ *  narrow-section editor.
+ *
+ *  [autoFocus] requests focus + shows the IME once on open — reserved for
+ *  notes just created in-app. [initialCaret] places the caret (e.g. after a
+ *  task seed's `- `); `-1` leaves the default (start of buffer). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrgEditor(
@@ -101,13 +110,31 @@ fun OrgEditor(
      *  When null, the editor is in explicit-save mode (Save button + discard
      *  guard) — used by the narrow-section editor. */
     onChange: ((String) -> Unit)? = null,
+    autoFocus: Boolean = false,
+    initialCaret: Int = -1,
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
-    var fieldValue by remember { mutableStateOf(TextFieldValue(initialText)) }
+    val startCaret = remember(initialText, initialCaret) {
+        if (initialCaret < 0) 0 else initialCaret.coerceIn(0, initialText.length)
+    }
+    var fieldValue by remember {
+        mutableStateOf(TextFieldValue(initialText, TextRange(startCaret, startCaret)))
+    }
     val original = remember { initialText }
     val dirty = fieldValue.text != original
     val autosave = onChange != null
+    val focusRequester = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // Raise the soft keyboard only for freshly created notes (caller sets
+    // autoFocus). Existing notes keep the previous tap-to-edit behaviour.
+    LaunchedEffect(autoFocus) {
+        if (autoFocus) {
+            runCatching { focusRequester.requestFocus() }
+            keyboard?.show()
+        }
+    }
 
     // Undo / redo with simple time-based coalescing of contiguous typing.
     val undoStack = remember { mutableListOf<TextFieldValue>() }
@@ -261,29 +288,48 @@ fun OrgEditor(
         // imePadding lifts the toolbar above the keyboard; weight(1f) keeps the
         // text area and toolbar from ever overlapping.
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            Box(
+            // BoxWithConstraints so an empty buffer still fills the viewport —
+            // otherwise the BasicTextField only spans one line of text and taps
+            // below the first line do nothing.
+            BoxWithConstraints(
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-                    .padding(bottom = 72.dp),
+                    .fillMaxWidth(),
             ) {
-                // Colored overlay (below): owns the syntax colors.
-                Text(text = highlighted, style = baseStyle, modifier = Modifier.fillMaxWidth())
-                // Transparent editor (on top): owns caret + selection; its text is
-                // invisible so only the overlay's colors show. Identical textStyle
-                // guarantees the caret lines up with the colored glyphs.
-                BasicTextField(
-                    value = fieldValue,
-                    onValueChange = ::onType,
-                    modifier = Modifier.fillMaxWidth(),
-                    textStyle = baseStyle.copy(color = Color.Transparent),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
-                    onTextLayout = { layoutResult = it },
-                    decorationBox = { it() },
-                )
+                val minEditorHeight = maxHeight
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = minEditorHeight)
+                        .verticalScroll(scrollState)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .padding(bottom = 72.dp),
+                ) {
+                    val fieldMin = minEditorHeight - 8.dp - 72.dp
+                    // Colored overlay (below): owns the syntax colors.
+                    Text(
+                        text = highlighted,
+                        style = baseStyle,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = fieldMin),
+                    )
+                    // Transparent editor (on top): owns caret + selection; its text is
+                    // invisible so only the overlay's colors show. Identical textStyle
+                    // guarantees the caret lines up with the colored glyphs. heightIn
+                    // makes the whole blank area a hit target for focus/IME.
+                    BasicTextField(
+                        value = fieldValue,
+                        onValueChange = ::onType,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = fieldMin)
+                            .focusRequester(focusRequester),
+                        textStyle = baseStyle.copy(color = Color.Transparent),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),
+                        onTextLayout = { layoutResult = it },
+                        decorationBox = { it() },
+                    )
+                }
             }
             EditorToolbar(
                 canUndo = canUndo,

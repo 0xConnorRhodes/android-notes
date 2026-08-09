@@ -30,13 +30,19 @@ private const val AUTOSAVE_DEBOUNCE_MS = 500L
  *  [WritableDataSource.write] → `CouchSync.pushLocal`.
  *
  *  There is no Save button: leaving the editor flushes the final text and
- *  hands it back via [onClose] so the document view re-renders. */
+ *  hands it back via [onClose] so the document view re-renders.
+ *
+ *  [autoFocus] raises the soft keyboard and focuses the field — used only for
+ *  notes just created in-app (empty create dialog / quick note / new task).
+ *  [caret] optionally places the caret at a seed offset (e.g. after `- `). */
 @Composable
 fun EditorScreen(
     app: NotesApp,
     sourceType: String,
     sourceArg: String,
     onClose: (String) -> Unit,
+    autoFocus: Boolean = false,
+    caret: Int = -1,
 ) {
     val context = LocalContext.current
     val src = remember(sourceType, sourceArg) { resolveSource(context, app, sourceType, sourceArg) }
@@ -92,6 +98,8 @@ fun EditorScreen(
         OrgEditor(
             initialText = data.second,
             title = data.first,
+            autoFocus = autoFocus,
+            initialCaret = caret,
             onChange = { text ->
                 latestText = text
                 persist(text, immediate = false)

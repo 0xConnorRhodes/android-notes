@@ -477,11 +477,18 @@ class CouchSync internal constructor(
         emit(noteCount = listNotes().size)
     }
 
-    /** Create a brand-new synced note file and return its data source. */
-    suspend fun createNote(relPath: String): FileDataSource {
+    /** Create a brand-new synced note file and return its data source.
+     *  [initialContent] is written only when the file did not already exist
+     *  (so a second create of the same path is a no-op visit). Non-blank
+     *  seeds (e.g. a new task) are enqueued for push so they sync even if
+     *  the user never types. */
+    suspend fun createNote(relPath: String, initialContent: String = ""): FileDataSource {
         val file = localFile(relPath)
         file.parentFile?.mkdirs()
-        if (!file.exists()) file.writeText("")
+        if (!file.exists()) {
+            file.writeText(initialContent)
+            if (initialContent.isNotBlank()) pushLocal(relPath, initialContent)
+        }
         return FileDataSource(relPath, file, this, notesDir)
     }
 
