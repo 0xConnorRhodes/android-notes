@@ -8,18 +8,16 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /** Task-note convention mirroring Emacs `me/new-task`: a new file under
- *  `$NOTES_DIR/t/<yymmdd>-<hhmmss>.org`, seeded with a level-1 TODO headline
- *  and an empty dash list item. The editor caret starts after `- ` so the
- *  first bullet is ready to type. */
+ *  `$NOTES_DIR/t/<yymmdd>-<hhmmss>.org`, seeded with a level-1 TODO headline.
+ *  The editor caret starts after `* TODO ` so the title is ready to type. */
 object TaskNote {
     private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyMMdd-HHmmss")
 
-    /** Seed buffer: H1 with TODO status, then a dash list line. Trailing
-     *  spaces after `TODO` and `-` match the Emacs insert so the caret sits
-     *  ready for a title / first bullet. */
-    const val SEED = "* TODO \n- "
+    /** Seed buffer: H1 with TODO status. Trailing space after `TODO` so the
+     *  caret sits ready for a title. */
+    const val SEED = "* TODO "
 
-    /** Caret offset after the seed's `- ` (end of [SEED]). */
+    /** Caret offset after the seed's `* TODO ` (end of [SEED]). */
     val CARET: Int = SEED.length
 
     fun pathFor(now: LocalDateTime = LocalDateTime.now()): String =

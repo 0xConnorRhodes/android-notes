@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
  *
  *  Five shortcuts (Android's typical per-activity max): Capture, Quick Note
  *  (`q/<yymmdd>-<hhmmss>.org`, empty — Emacs `me/new-quick-note`), New Task
- *  (`t/<yymmdd>-<hhmmss>.org` seeded with `* TODO` + `- ` — Emacs
+ *  (`t/<yymmdd>-<hhmmss>.org` seeded with `* TODO ` — Emacs
  *  `me/new-task`), Daily Note, and New note (named-create dialog). The former
  *  "top recent" slot was dropped so quick-note + task fit in the budget.
  *  Shortcuts launch MainActivity with an extra [EXTRA_QUICK_ACTION] that
