@@ -65,7 +65,7 @@ object QuickActions {
                 )
                 .build()
 
-            // New task — Emacs SPC m a: seeded t/<stamp>.org, open editor.
+            // New task — Emacs SPC m e: seeded t/<stamp>.org, open editor.
             shortcuts += ShortcutInfoCompat.Builder(context, ACTION_TASK)
                 .setShortLabel("New Task")
                 .setRank(2)
