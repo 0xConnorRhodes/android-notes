@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -104,6 +105,15 @@ fun DocumentScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var menuOpen by remember { mutableStateOf(false) }
+    // Back (toolbar arrow or system/gesture) drops the in-document search
+    // overlay first if it's open, otherwise navigates up. Each link-opened
+    // note is its own back-stack entry, so up returns to the previous note
+    // when this one was reached via a link and to the notes list otherwise.
+    val goBack: () -> Unit = {
+        if (state.searchMode) { vm.setSearchMode(false); vm.setQuery(null) } else onBack()
+    }
+    BackHandler { goBack() }
+
     var renderError by remember { mutableStateOf<String?>(null) }
 
     // Reader-mode / text-scale / font / line-spacing: bound to persisted prefs (defaults).
@@ -183,7 +193,7 @@ fun DocumentScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    IconButton(onClick = goBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 actions = {
                     if (!state.searchMode) {
