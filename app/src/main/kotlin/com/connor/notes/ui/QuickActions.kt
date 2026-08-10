@@ -53,7 +53,7 @@ object QuickActions {
                 )
                 .build()
 
-            // Quick note — Emacs SPC m m: empty q/<stamp>.org, open editor.
+            // Quick note — Emacs SPC m y: empty q/<stamp>.org, open editor.
             shortcuts += ShortcutInfoCompat.Builder(context, ACTION_QUICK)
                 .setShortLabel("Quick Note")
                 .setRank(1)

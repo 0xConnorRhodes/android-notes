@@ -7,7 +7,7 @@ import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
-/** Quick-note convention mirroring Emacs `me/new-quick-note` (SPC m m):
+/** Quick-note convention mirroring Emacs `me/new-quick-note` (SPC m y):
  *  `$NOTES_DIR/q/<yymmdd>-<hhmmss>.org`, created empty, no name prompt. */
 object QuickNote {
     private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyMMdd-HHmmss")
