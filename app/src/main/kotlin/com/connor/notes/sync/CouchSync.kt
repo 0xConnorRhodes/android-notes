@@ -127,6 +127,7 @@ class CouchSync internal constructor(
                 bootstrapIfNeeded()
                 catchUp()
                 reconcileIfNeeded()
+                reconcileLocal()
             } catch (e: Exception) {
                 warn("bootstrap/catch-up failed", e)
             }
@@ -146,6 +147,7 @@ class CouchSync internal constructor(
         return try {
             catchUp()
             flushPendingPushes()
+            reconcileLocal()
             emit(status = SyncStatus.idle)
             true
         } catch (e: java.net.SocketException) {
@@ -206,6 +208,50 @@ class CouchSync internal constructor(
         com.connor.notes.telemetry.Telemetry.event(
             "sync_reconcile", mapOf("purged" to purged, "version" to RECONCILE_VERSION)
         )
+    }
+
+    /** Re-push local edits that were written to disk but never reached the
+     *  server — the durable catch-up the push path was missing.
+     *
+     *  Push is event-driven: [pushLocal] fires on an editor write and
+     *  debounces the actual PUT by ~1s, tracked in the **in-memory**
+     *  [localDirty] set. The file write itself is durable (routed through
+     *  `NotesApp.appScope`), but if the **process** dies inside that debounce
+     *  window (Android reclaiming the app in the background, or the user
+     *  swiping it away) the edit is already on disk — so the phone keeps
+     *  showing it — yet `localDirty` dies with the process and nothing ever
+     *  re-pushes it. `the desktop sync daemon` closes this gap with a filesystem
+     *  watcher + `bootstrap_push`; the Android port had no equivalent, so
+     *  such edits were stranded until the user happened to edit that note
+     *  again (re-firing [pushLocal]). See
+     *  `$home_repo/apps/android/learnings/local-edit-stranded-on-process-death.md`.
+     *
+     *  This pass walks every local `.org` file and re-enqueues any whose
+     *  content hash no longer matches the last-synced hash in [state]
+     *  (including never-tracked files) through [pushLocal], so the normal
+     *  debounce → [pushOne] → 409-merge path delivers them with conflict
+     *  detection intact. Runs on [start] (after bootstrap/catch-up seed the
+     *  state) and on every [pullOnce] foreground refresh. Cheap: a few hundred
+     *  small files hashed on a background thread. */
+    private suspend fun reconcileLocal() {
+        val entries = listOrgFiles(notesDir)
+        var queued = 0
+        for (entry in entries) {
+            val content = runCatching { entry.file.readText() }.getOrNull() ?: continue
+            if (content.isBlank()) continue // pushOne's blank guard would refuse it anyway
+            val hash = sha256Hex(content)
+            val st = state[entry.path]
+            if (st == null || st.hash != hash) {
+                pushLocal(entry.path, content)
+                queued++
+            }
+        }
+        if (queued > 0) {
+            Log.i(TAG, "reconcileLocal: re-queued $queued local file(s) diverged from last-synced state")
+            com.connor.notes.telemetry.Telemetry.event(
+                "sync_reconcile_local", mapOf("queued" to queued)
+            )
+        }
     }
 
     private suspend fun loop() {
