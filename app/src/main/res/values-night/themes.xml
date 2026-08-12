@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Night variant of Theme.Notes: a dark window background so the screen
+         never flashes white behind the (always-composed) Compose layer in dark
+         mode. The Compose NotesTheme still owns all actual chrome colours. -->
+    <style name="Theme.Notes" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:statusBarColor">@color/notes_primary</item>
+        <item name="android:windowBackground">@color/notes_window_dark</item>
+    </style>
+</resources>

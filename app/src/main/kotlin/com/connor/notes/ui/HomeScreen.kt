@@ -66,7 +66,11 @@ fun HomeScreen(
                     onOpenAgenda = { scope.launch { pagerState.animateScrollToPage(HomeTab.Agenda.ordinal) } },
                     onOpenSettings = onOpenSettings,
                 )
-                HomeTab.Agenda -> AgendaSplitScreen(app = app, onOpenNote = onOpenNote)
+                HomeTab.Agenda -> AgendaSplitScreen(
+                    app = app,
+                    onOpenNote = onOpenNote,
+                    isActive = pagerState.currentPage == HomeTab.Agenda.ordinal,
+                )
             }
         }
         NavigationBar {

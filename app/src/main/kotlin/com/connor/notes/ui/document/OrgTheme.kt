@@ -53,8 +53,8 @@ data class OrgColors(
         )
         private val light = OrgColors(
             levelColors = lightLevel,
-            todoColor = Color(0xffff0000),
-            doneColor = Color(0xff228b22),
+            todoColor = Color(0xff2e7d32),  // green (was red ff0000)
+            doneColor = Color(0xff6b7280),   // gray — done/dimmed (was green)
             priorityColor = Color(0xffa020f0),
             drawerColor = Color(0xff0000ff),
             dateColor = Color(0xffa020f0),
@@ -83,8 +83,8 @@ data class OrgColors(
         )
         private val dark = OrgColors(
             levelColors = darkLevel,
-            todoColor = Color(0xffffc0cb),
-            doneColor = Color(0xff98fb98),
+            todoColor = Color(0xff81c784),  // light green (was pink ffc0cb)
+            doneColor = Color(0xff9ca3af),   // light gray (was pale green 98fb98)
             priorityColor = Color(0xff00ffff),
             drawerColor = Color(0xff87cefa),
             dateColor = Color(0xff00ffff),

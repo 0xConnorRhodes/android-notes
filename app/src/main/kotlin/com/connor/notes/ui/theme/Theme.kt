@@ -15,8 +15,9 @@ import androidx.compose.ui.unit.sp
 // From the original's theme.dart: material.io scheme for primary #006058.
 val NotesPrimary = Color(0xFF006058)
 val NotesPrimaryContainer = Color(0xFF00352F)
-val NotesSecondary = Color(0xFFFF6E40)
-val NotesSecondaryContainer = Color(0xFFD84315)
+// Secondary accent — green (was the original's orange #FF6E40).
+val NotesSecondary = Color(0xFF2E7D32)
+val NotesSecondaryContainer = Color(0xFF1B5E20)
 
 private val LightColors = lightColorScheme(
     primary = NotesPrimary,

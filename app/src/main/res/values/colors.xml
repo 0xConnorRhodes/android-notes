@@ -2,5 +2,9 @@
 <resources>
     <color name="notes_primary">#FF006058</color>
     <color name="notes_primary_dark">#FF00352F</color>
-    <color name="notes_secondary">#FFFF6E40</color>
+    <color name="notes_secondary">#FF2E7D32</color>
+    <!-- Window background in dark mode, matching Material3's dark surface so
+         no region flashes white behind the Compose content (the activity's
+         XML theme is otherwise always-light). -->
+    <color name="notes_window_dark">#FF1C1B1F</color>
 </resources>

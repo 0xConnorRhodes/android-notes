@@ -18,26 +18,32 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -54,58 +60,96 @@ import com.connor.notes.ui.document.headlineItemIndex
 import com.connor.notes.ui.document.orgColors
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/** The Agenda tab: the screen is split into two equal, stacked panes —
- *  a read-only document reader on top and the TODO list on the bottom.
+/** The Agenda tab. Two modes:
+ *  - **List mode** (no selection): the whole screen is the task list, with a
+ *    search bar to filter as you type. Tapping a task opens split mode.
+ *  - **Split mode** (a task selected): the screen halves — the note reader on
+ *    top (with maximize + close buttons in its header) and the task list on
+ *    the bottom. Close returns to list mode.
  *
- *  Mirrors Emacs `org-todo-list` (every active TODO headline across the
- *  vault, except the `s/` saved-article dumps — see [AgendaViewModel]).
- *  Tapping a TODO loads its note in the reader and scrolls to the
- *  headline's source line. */
+ *  Mirrors Emacs `org-todo-list` (every active TODO headline across the vault,
+ *  except the `s/` saved-article dumps — see [AgendaViewModel]). */
 @Composable
 fun AgendaSplitScreen(
     app: NotesApp,
     /** Opens a note full-screen (pushes the document route, hiding the tab
-     *  bar) — the affordance in the reader-pane header. */
+     *  bar) — the maximize button in the reader-pane header. */
     onOpenNote: (path: String) -> Unit,
+    /** Whether this tab is the currently-visible pager page. Drives the
+     *  auto-refresh-on-open. */
+    isActive: Boolean = true,
 ) {
     val vm: AgendaViewModel = viewModel(factory = AgendaViewModel.factory(app))
     val listState by vm.list.collectAsState()
     val docState by vm.doc.collectAsState()
     val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
+    var query by remember { mutableStateOf("") }
 
-    // Refresh the agenda when the sync engine attaches / completes a cycle and
-    // on resume — mirroring the notes list, so newly-synced TODOs appear.
+    // Auto-refresh whenever the tab becomes active (and on sync/resume), so the
+    // list is always fresh without a manual pull.
+    LaunchedEffect(isActive) { if (isActive) vm.reload() }
     val syncReady by app.syncReady.collectAsState()
     val sync = if (syncReady) app.sync else null
     val snapshotFlow = remember(sync) { sync?.snapshot ?: MutableStateFlow(SyncSnapshot()) }
     val snapshot by snapshotFlow.collectAsState()
-    LaunchedEffect(syncReady, snapshot) { vm.reload() }
+    LaunchedEffect(isActive, snapshot) { if (isActive) vm.reload() }
     LifecycleResumeEffect(Unit) { vm.reload(); onPauseOrDispose {} }
 
-    Column(Modifier.fillMaxSize()) {
+    val hasSelection = docState.path != null
+    val filtered = remember(listState.entries, query) {
+        val q = query.trim()
+        if (q.isEmpty()) listState.entries
+        else listState.entries.filter {
+            it.title.contains(q, true) || it.sourceName.contains(q, true) ||
+                it.keyword.contains(q, true) || it.sourcePath.contains(q, true)
+        }
+    }
+
+    // Paint the surface explicitly: the activity's window background is white
+    // (see values/themes.xml), so any unpainted region would flash white in
+    // dark mode — this guarantees the pane matches the note viewer.
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AgendaHeader(
             count = listState.entries.size,
             loading = listState.loading,
             onRefresh = { vm.reload() },
         )
-        // Top half: reader pane.
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AgendaReaderPane(
-                docState = docState,
-                prefs = prefs,
-                vm = vm,
-                onOpenNote = onOpenNote,
-            )
-        }
-        HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        // Bottom half: the TODO agenda list.
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AgendaListPane(
-                listState = listState,
-                selectedPath = docState.path,
-                selectedLine = docState.selectedLine,
-                onSelect = { vm.select(it) },
-            )
+        if (!hasSelection) {
+            // ---- List mode: full-screen task list + search ----
+            AgendaSearchField(query = query, onQueryChange = { query = it })
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AgendaListPane(
+                    entries = filtered,
+                    selectedPath = null,
+                    selectedLine = null,
+                    loading = listState.loading,
+                    emptyMessage = if (query.isNotBlank())
+                        "No tasks match \"${query.trim()}\"." else "No TODO items.\nAdd a TODO headline to any note.",
+                    onSelect = { vm.select(it) },
+                )
+            }
+        } else {
+            // ---- Split mode: reader on top, list on bottom ----
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AgendaReaderPane(
+                    docState = docState,
+                    prefs = prefs,
+                    vm = vm,
+                    onOpenNote = onOpenNote,
+                    onClose = { vm.clearSelection() },
+                )
+            }
+            HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                AgendaListPane(
+                    entries = listState.entries,
+                    selectedPath = docState.path,
+                    selectedLine = docState.selectedLine,
+                    loading = false,
+                    emptyMessage = "No TODO items.",
+                    onSelect = { vm.select(it) },
+                )
+            }
         }
     }
 }
@@ -124,11 +168,7 @@ private fun AgendaHeader(count: Int, loading: Boolean, onRefresh: () -> Unit) {
                 .statusBarsPadding()
                 .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
         ) {
-            Text(
-                "Agenda",
-                style = MaterialTheme.typography.titleLarge,
-                modifier = Modifier.weight(1f),
-            )
+            Text("Agenda", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             Text(
                 if (loading) "…" else "$count",
                 style = MaterialTheme.typography.labelLarge,
@@ -143,11 +183,31 @@ private fun AgendaHeader(count: Int, loading: Boolean, onRefresh: () -> Unit) {
 }
 
 @Composable
+private fun AgendaSearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+        placeholder = { Text("Filter tasks") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear")
+                }
+            }
+        },
+        singleLine = true,
+    )
+}
+
+@Composable
 private fun AgendaReaderPane(
     docState: AgendaDocState,
     prefs: PreferencesData,
     vm: AgendaViewModel,
     onOpenNote: (path: String) -> Unit,
+    onClose: () -> Unit,
 ) {
     // One scroll position per open note; resets when the note changes.
     val listState: LazyListState = rememberSaveable(docState.path, saver = LazyListState.Saver) {
@@ -172,10 +232,9 @@ private fun AgendaReaderPane(
     }
 
     Column(Modifier.fillMaxSize()) {
-        ReaderHeader(docState = docState, onOpenNote = onOpenNote)
+        ReaderHeader(docState = docState, onOpenNote = onOpenNote, onClose = onClose)
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
-                docState.path == null -> EmptyHint("Tap a TODO below to open its note here.")
                 docState.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
                 docState.error != null -> Text(
                     "Error: ${docState.error}",
@@ -203,15 +262,23 @@ private fun AgendaReaderPane(
 }
 
 @Composable
-private fun ReaderHeader(docState: AgendaDocState, onOpenNote: (path: String) -> Unit) {
+private fun ReaderHeader(
+    docState: AgendaDocState,
+    onOpenNote: (path: String) -> Unit,
+    onClose: () -> Unit,
+) {
     Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(32.dp)
-                .padding(horizontal = 12.dp),
+                .padding(horizontal = 4.dp),
         ) {
+            // Close: drop the split, return to the full-screen task list.
+            IconButton(onClick = onClose, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Filled.Close, contentDescription = "Close split", modifier = Modifier.size(18.dp))
+            }
             Text(
                 docState.path ?: "—",
                 style = MaterialTheme.typography.labelMedium,
@@ -231,29 +298,33 @@ private fun ReaderHeader(docState: AgendaDocState, onOpenNote: (path: String) ->
 
 @Composable
 private fun AgendaListPane(
-    listState: AgendaListState,
+    entries: List<TodoEntry>,
     selectedPath: String?,
     selectedLine: Int?,
+    loading: Boolean,
+    emptyMessage: String,
     onSelect: (TodoEntry) -> Unit,
 ) {
-    if (listState.entries.isEmpty() && !listState.loading) {
-        EmptyHint("No TODO items.\nAdd a TODO headline to any note.")
-        return
-    }
-    val colors = orgColors()
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(listState.entries, key = { "${it.sourcePath}:${it.line}" }) { entry ->
-            val selected = entry.sourcePath == selectedPath && entry.line == selectedLine
-            TodoRow(
-                entry = entry,
-                selected = selected,
-                todoColor = colors.todoColor,
-                dateColor = colors.dateColor,
-                onClick = { onSelect(entry) },
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    when {
+        entries.isEmpty() && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        entries.isEmpty() -> EmptyHint(emptyMessage)
+        else -> {
+            val colors = orgColors()
+            LazyColumn(Modifier.fillMaxSize()) {
+                items(entries, key = { "${it.sourcePath}:${it.line}" }) { entry ->
+                    val selected = entry.sourcePath == selectedPath && entry.line == selectedLine
+                    TodoRow(
+                        entry = entry,
+                        selected = selected,
+                        todoColor = colors.todoColor,
+                        dateColor = colors.dateColor,
+                        onClick = { onSelect(entry) },
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                item { Spacer(Modifier.size(72.dp)) }
+            }
         }
-        item { Spacer(Modifier.size(72.dp)) }
     }
 }
 
@@ -332,10 +403,6 @@ private fun KeywordChip(keyword: String, color: Color) {
 @Composable
 private fun EmptyHint(message: String) {
     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(
-            message,
-            color = MaterialTheme.colorScheme.outline,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
+        Text(message, color = MaterialTheme.colorScheme.outline, textAlign = TextAlign.Center)
     }
 }

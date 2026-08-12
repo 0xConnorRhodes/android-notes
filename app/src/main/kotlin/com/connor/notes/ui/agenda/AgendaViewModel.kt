@@ -128,6 +128,11 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
         }
     }
 
+    /** Drop the open note and return to the full-screen task list. */
+    fun clearSelection() {
+        _doc.value = AgendaDocState()
+    }
+
     /** Fold/unfold a section in the reader pane (transient — not persisted). */
     fun toggleSection(section: OrgSection) {
         val d = _doc.value.doc ?: return
