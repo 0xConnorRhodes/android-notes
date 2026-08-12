@@ -1,0 +1,338 @@
+package com.connor.notes.ui.agenda
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.connor.notes.NotesApp
+import com.connor.notes.data.Policy
+import com.connor.notes.data.PreferencesData
+import com.connor.notes.org.TodoEntry
+import com.connor.notes.sync.SyncSnapshot
+import com.connor.notes.ui.FilterData
+import com.connor.notes.ui.document.OrgDocumentView
+import com.connor.notes.ui.document.OrgRenderSettings
+import com.connor.notes.ui.document.headlineItemIndex
+import com.connor.notes.ui.document.orgColors
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** The Agenda tab: the screen is split into two equal, stacked panes —
+ *  a read-only document reader on top and the TODO list on the bottom.
+ *
+ *  Mirrors Emacs `org-todo-list` (every active TODO headline across the
+ *  vault, except the `s/` saved-article dumps — see [AgendaViewModel]).
+ *  Tapping a TODO loads its note in the reader and scrolls to the
+ *  headline's source line. */
+@Composable
+fun AgendaSplitScreen(
+    app: NotesApp,
+    /** Opens a note full-screen (pushes the document route, hiding the tab
+     *  bar) — the affordance in the reader-pane header. */
+    onOpenNote: (path: String) -> Unit,
+) {
+    val vm: AgendaViewModel = viewModel(factory = AgendaViewModel.factory(app))
+    val listState by vm.list.collectAsState()
+    val docState by vm.doc.collectAsState()
+    val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
+
+    // Refresh the agenda when the sync engine attaches / completes a cycle and
+    // on resume — mirroring the notes list, so newly-synced TODOs appear.
+    val syncReady by app.syncReady.collectAsState()
+    val sync = if (syncReady) app.sync else null
+    val snapshotFlow = remember(sync) { sync?.snapshot ?: MutableStateFlow(SyncSnapshot()) }
+    val snapshot by snapshotFlow.collectAsState()
+    LaunchedEffect(syncReady, snapshot) { vm.reload() }
+    LifecycleResumeEffect(Unit) { vm.reload(); onPauseOrDispose {} }
+
+    Column(Modifier.fillMaxSize()) {
+        AgendaHeader(
+            count = listState.entries.size,
+            loading = listState.loading,
+            onRefresh = { vm.reload() },
+        )
+        // Top half: reader pane.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AgendaReaderPane(
+                docState = docState,
+                prefs = prefs,
+                vm = vm,
+                onOpenNote = onOpenNote,
+            )
+        }
+        HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.outlineVariant)
+        // Bottom half: the TODO agenda list.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            AgendaListPane(
+                listState = listState,
+                selectedPath = docState.path,
+                selectedLine = docState.selectedLine,
+                onSelect = { vm.select(it) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AgendaHeader(count: Int, loading: Boolean, onRefresh: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        ) {
+            Text(
+                "Agenda",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (loading) "…" else "$count",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.outline,
+                modifier = Modifier.padding(end = 4.dp),
+            )
+            IconButton(onClick = onRefresh) {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh agenda")
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgendaReaderPane(
+    docState: AgendaDocState,
+    prefs: PreferencesData,
+    vm: AgendaViewModel,
+    onOpenNote: (path: String) -> Unit,
+) {
+    // One scroll position per open note; resets when the note changes.
+    val listState: LazyListState = rememberSaveable(docState.path, saver = LazyListState.Saver) {
+        LazyListState()
+    }
+    val settings = remember(prefs) {
+        OrgRenderSettings(
+            textScale = prefs.textScale.toFloat(),
+            readerMode = prefs.readerMode,
+            remoteImages = prefs.remoteImagesPolicy != Policy.Deny,
+            fontFamily = prefs.fontFamily,
+            lineSpacing = prefs.lineSpacing.toFloat(),
+        )
+    }
+    // Scroll the reader to the tapped headline once its doc is loaded.
+    LaunchedEffect(docState.scrollToLine, docState.doc) {
+        val line = docState.scrollToLine ?: return@LaunchedEffect
+        val doc = docState.doc ?: return@LaunchedEffect
+        val idx = headlineItemIndex(doc, docState.lineFor, line)
+        if (idx >= 0) listState.scrollToItem(idx)
+        vm.consumeScrollTarget()
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        ReaderHeader(docState = docState, onOpenNote = onOpenNote)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                docState.path == null -> EmptyHint("Tap a TODO below to open its note here.")
+                docState.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                docState.error != null -> Text(
+                    "Error: ${docState.error}",
+                    Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.error,
+                )
+                docState.doc != null -> OrgDocumentView(
+                    doc = docState.doc!!,
+                    settings = settings,
+                    searchQuery = null,
+                    filter = FilterData(),
+                    onToggleSection = { vm.toggleSection(it) },
+                    onLongPressSection = {},
+                    onLinkTap = {},
+                    onCheckboxToggle = {},
+                    revision = docState.revision,
+                    listState = listState,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderHeader(docState: AgendaDocState, onOpenNote: (path: String) -> Unit) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .padding(horizontal = 12.dp),
+        ) {
+            Text(
+                docState.path ?: "—",
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (docState.path != null) {
+                IconButton(onClick = { onOpenNote(docState.path) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Filled.OpenInFull, contentDescription = "Open full screen", modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AgendaListPane(
+    listState: AgendaListState,
+    selectedPath: String?,
+    selectedLine: Int?,
+    onSelect: (TodoEntry) -> Unit,
+) {
+    if (listState.entries.isEmpty() && !listState.loading) {
+        EmptyHint("No TODO items.\nAdd a TODO headline to any note.")
+        return
+    }
+    val colors = orgColors()
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(listState.entries, key = { "${it.sourcePath}:${it.line}" }) { entry ->
+            val selected = entry.sourcePath == selectedPath && entry.line == selectedLine
+            TodoRow(
+                entry = entry,
+                selected = selected,
+                todoColor = colors.todoColor,
+                dateColor = colors.dateColor,
+                onClick = { onSelect(entry) },
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+        item { Spacer(Modifier.size(72.dp)) }
+    }
+}
+
+@Composable
+private fun TodoRow(
+    entry: TodoEntry,
+    selected: Boolean,
+    todoColor: Color,
+    dateColor: Color,
+    onClick: () -> Unit,
+) {
+    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    ListItem(
+        headlineContent = {
+            Text(
+                buildString {
+                    entry.priority?.let { append("[#$it] ") }
+                    append(entry.title)
+                },
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        },
+        supportingContent = {
+            Column {
+                Text(
+                    entry.sourceName,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.outline,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val sched = entry.scheduled?.raw
+                val dead = entry.deadline?.raw
+                if (sched != null || dead != null) {
+                    val parts = buildList {
+                        if (dead != null) add("Due $dead")
+                        if (sched != null) add("Sched $sched")
+                    }
+                    Text(
+                        parts.joinToString("  ·  "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (dead != null) MaterialTheme.colorScheme.error else dateColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        leadingContent = { KeywordChip(entry.keyword, todoColor) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(bg)
+            .clickable { onClick() },
+    )
+}
+
+@Composable
+private fun KeywordChip(keyword: String, color: Color) {
+    Surface(
+        color = color,
+        contentColor = Color.White,
+        shape = RoundedCornerShape(4.dp),
+        modifier = Modifier.widthIn(min = 44.dp),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        ) {
+            Text(keyword, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun EmptyHint(message: String) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Text(
+            message,
+            color = MaterialTheme.colorScheme.outline,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+    }
+}

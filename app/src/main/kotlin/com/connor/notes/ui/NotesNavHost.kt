@@ -14,7 +14,6 @@ import com.connor.notes.NotesApp
 import com.connor.notes.daily.DailyNote
 import com.connor.notes.note.QuickNote
 import com.connor.notes.note.TaskNote
-import com.connor.notes.ui.agenda.AgendaScreen
 import com.connor.notes.ui.capture.CaptureEditScreen
 import com.connor.notes.ui.capture.CaptureScreen
 import com.connor.notes.ui.editor.EditorScreen
@@ -22,7 +21,6 @@ import com.connor.notes.ui.document.DocumentScreen
 import com.connor.notes.ui.narrow.NarrowScreen
 import com.connor.notes.ui.narrow.NarrowViewModel
 import com.connor.notes.ui.settings.SettingsScreen
-import com.connor.notes.ui.synced.SyncedNotesScreen
 
 /** Navigation routes — mirrors the original's `routes.dart`. */
 object Routes {
@@ -31,7 +29,6 @@ object Routes {
     const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}"
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
     const val settings = "settings"
-    const val agenda = "agenda"
     const val capture = "capture"
     const val captureEdit = "captureEdit/{path}"
 
@@ -117,7 +114,7 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
 
     NavHost(navController = nav, startDestination = Routes.syncedNotes) {
         composable(Routes.syncedNotes) {
-            SyncedNotesScreen(
+            HomeScreen(
                 app = app,
                 autoCreate = pendingNav is NavRequest.NewNote,
                 onOpenNote = { path -> nav.navigate(Routes.document("couch", path)) },
@@ -127,7 +124,6 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                     nav.navigate(Routes.document("couch", path))
                     nav.navigate(Routes.editor("couch", path, autoFocus = true))
                 },
-                onOpenAgenda = { nav.navigate(Routes.agenda) },
                 onOpenSettings = { nav.navigate(Routes.settings) },
             )
         }
@@ -226,11 +222,6 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 path = entry.arguments?.getString("path") ?: "",
                 onClose = { nav.popBackStack() },
             )
-        }
-        composable(Routes.agenda) {
-            AgendaScreen(app = app, onOpenNote = { path ->
-                nav.navigate(Routes.document("couch", path))
-            }, onBack = { nav.popBackStack() })
         }
     }
 }

@@ -181,6 +181,23 @@ fun flattenDocument(
     return out
 }
 
+/** Index (into [flattenDocument]'s output) of the headline row whose source
+ *  line (from a [com.connor.notes.org.headlineLineMap]-built map) equals
+ *  [targetLine], or -1 if not found. Used by the agenda reader pane to scroll
+ *  a [androidx.compose.foundation.lazy.LazyListState] straight to a tapped
+ *  headline. */
+fun headlineItemIndex(
+    doc: OrgDocument,
+    lineForSection: Map<OrgSection, Int>,
+    targetLine: Int,
+): Int {
+    val rows = flattenDocument(doc)
+    rows.forEachIndexed { i, row ->
+        if (row is HeadlineRow && lineForSection[row.section] == targetLine) return i
+    }
+    return -1
+}
+
 /** Flatten a single section as a root, fully expanded (for narrow view). */
 fun flattenSubtree(section: OrgSection): List<RenderRow> {
     val out = mutableListOf<RenderRow>()

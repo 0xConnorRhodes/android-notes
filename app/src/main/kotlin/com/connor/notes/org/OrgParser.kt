@@ -504,10 +504,16 @@ object OrgParser {
         val remaining = mutableListOf<OrgNode>()
 
         for (node in body) {
-            if (node is OrgParagraph && node.content.size == 1 && node.content[0] is OrgText) {
-                val text = (node.content[0] as OrgText).text
+            // A planning line is the first body paragraph whose text matches
+            // SCHEDULED/DEADLINE/CLOSED + a bracketed timestamp. The inline
+            // parser splits the timestamp into its own node, so we rebuild the
+            // paragraph's plain text ([OrgNode.toPlainText]) to test against
+            // [planningRe] rather than requiring a single OrgText node. The
+            // leading-only guard (all three still null + no drawer yet) keeps
+            // this to org's convention: planning precedes all other body content.
+            if (node is OrgParagraph) {
+                val text = node.toPlainText()
                 if (planningRe.containsMatchIn(text) && scheduled == null && deadline == null && closed == null && propertyDrawer == null) {
-                    // Single planning line.
                     for (pm in planningRe.findAll(text)) {
                         val which = pm.groupValues[1]
                         val open = pm.groupValues[2]
