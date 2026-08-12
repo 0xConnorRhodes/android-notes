@@ -320,6 +320,11 @@ private class RowInteractions(
     val onCitationTap: (List<String>) -> Unit,
     val onImageTap: (String) -> Unit,
     val onCycleTodo: (OrgSection) -> Unit,
+    /** When false, the swipe-right-to-cycle-TODO gesture is NOT installed on
+     *  headlines — so horizontal drags fall through to a parent gesture
+     *  consumer (e.g. the home screen's tab [HorizontalPager]). Used by the
+     *  read-only agenda reader pane, where TODO cycling is a no-op anyway. */
+    val enableSwipeTodo: Boolean = true,
 )
 
 @Composable
@@ -336,6 +341,9 @@ fun OrgDocumentView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
+    /** When false, headlines don't install the swipe-right-to-cycle-TODO
+     *  gesture, so horizontal drags pass through to a parent pager. */
+    enableSwipeTodo: Boolean = true,
     /** Bumped on in-place visibility mutations so this view recomposes even
      *  though [doc] is the same instance (see folding-narrowing-noop learning). */
     revision: Int = 0,
@@ -347,9 +355,9 @@ fun OrgDocumentView(
     val colors = orgColors()
     val ix = remember(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
-        onTimestampTap, onCitationTap, onImageTap, onCycleTodo,
+        onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo,
     ) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo)
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo)
     }
     LazyColumn(
         state = listState,
@@ -377,14 +385,15 @@ fun OrgSubtreeView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
+    enableSwipeTodo: Boolean = true,
     revision: Int = 0,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val rows = remember(section, revision) { flattenSubtreeLive(section) }
     val colors = orgColors()
-    val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo)
+    val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo) {
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
@@ -533,7 +542,7 @@ private fun HeadlineComposable(
                     onClick = { ix.onToggleSection(section) },
                     onLongClick = { ix.onLongPressSection(section) },
                 )
-                .pointerInput(section) {
+                .then(if (ix.enableSwipeTodo) Modifier.pointerInput(section) {
                     var acc = 0f
                     var fired = false
                     detectHorizontalDragGestures(
@@ -572,7 +581,7 @@ private fun HeadlineComposable(
                         acc = (acc + dragAmount).coerceIn(0f, actionWidthPx)
                         scope.launch { slideX.snapTo(acc) }
                     }
-                }
+                } else Modifier)
                 .padding(top = 2.dp, bottom = 2.dp),
         ) {
             Column(modifier = Modifier.widthIn(max = 1000.dp)) {

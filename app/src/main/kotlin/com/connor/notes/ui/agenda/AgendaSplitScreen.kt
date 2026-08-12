@@ -191,6 +191,9 @@ private fun AgendaReaderPane(
                     onLongPressSection = {},
                     onLinkTap = {},
                     onCheckboxToggle = {},
+                    // Read-only pane: skip the swipe-right-to-cycle-TODO gesture so a
+                    // horizontal drag switches the home tab instead.
+                    enableSwipeTodo = false,
                     revision = docState.revision,
                     listState = listState,
                 )
