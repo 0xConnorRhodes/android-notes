@@ -24,12 +24,6 @@ object OrgParser {
     private val ruleRe = Regex("^\\s*-{5,}\\s*$")
     private val planningRe =
         Regex("(SCHEDULED|DEADLINE|CLOSED):\\s*([<\\[])(.*?)[>\\]]")
-    /** A line that *starts* with a planning keyword (optional indent). Used so
-     *  a sentence that merely mentions `SCHEDULED:` mid-line is not treated as
-     *  a planning line, and so a planning line is not joined with the body
-     *  paragraph that follows it. */
-    private val planningLineStartRe =
-        Regex("^\\s*(SCHEDULED|DEADLINE|CLOSED):")
     private val drawerBeginRe = Regex("^\\s*:(PROPERTIES|CLOCK|LOGBOOK|END):\\s*$", RegexOption.IGNORE_CASE)
     private val footnoteDefRe = Regex("^\\[fn:([^]]+)\\]\\s*(.*)$")
 
@@ -227,17 +221,6 @@ object OrgParser {
                 if (list != null) {
                     flushPara()
                     nodes += list
-                    continue
-                }
-                // Planning lines (SCHEDULED/DEADLINE/CLOSED) are block-level
-                // in org: they sit immediately under the headline and must
-                // not be joined with the following body paragraph. If they
-                // were, liftPlanningAndDrawer would consume the whole
-                // paragraph — timestamps *and* the task description.
-                if (planningLineStartRe.containsMatchIn(line) && planningRe.containsMatchIn(line)) {
-                    flushPara()
-                    nodes += OrgParagraph(OrgInline.parse(line))
-                    next()
                     continue
                 }
                 // Default: accumulate paragraph text.
@@ -520,26 +503,15 @@ object OrgParser {
         var propertyDrawer: OrgPropertyDrawer? = null
         val remaining = mutableListOf<OrgNode>()
 
-        // Org convention: planning lines, then the property drawer, then
-        // body. Stay in this "leading" zone until we hit real content so
-        // consecutive planning paragraphs (SCHEDULED on one line, DEADLINE
-        // on the next) are all lifted rather than the second becoming body.
-        var lifting = true
         for (node in body) {
-            // A planning line is a body paragraph whose *leading* lines match
-            // SCHEDULED/DEADLINE/CLOSED + a bracketed timestamp. The inline
-            // parser splits the timestamp into its own node, so we rebuild the
-            // paragraph's plain text ([OrgNode.toPlainText]) to test against
-            // [planningRe] rather than requiring a single OrgText node.
-            //
-            // Only the leading planning lines are consumed. Anything after
-            // them in the same paragraph (the usual case: no blank line
-            // between `SCHEDULED: <…>` and the task description) stays in
-            // the body — otherwise the description vanishes from the view.
-            if (lifting && node is OrgParagraph) {
-                val (planningText, restText) = splitLeadingPlanning(node.toPlainText())
-                if (planningText != null) {
-                    for (pm in planningRe.findAll(planningText)) {
+            // Copy SCHEDULED/DEADLINE/CLOSED timestamps onto the headline for
+            // agenda/notifications. Do not remove the paragraph from the body:
+            // the headline is exactly one source line, and everything after
+            // that newline must still render below it.
+            if (node is OrgParagraph && scheduled == null && deadline == null && closed == null && propertyDrawer == null) {
+                val text = node.toPlainText()
+                if (planningRe.containsMatchIn(text)) {
+                    for (pm in planningRe.findAll(text)) {
                         val which = pm.groupValues[1]
                         val open = pm.groupValues[2]
                         val close = if (open == "<") ">" else "]"
@@ -550,44 +522,18 @@ object OrgParser {
                             "CLOSED" -> closed = ts
                         }
                     }
-                    if (restText != null) {
-                        remaining += OrgParagraph(OrgInline.parse(restText))
-                        lifting = false
-                    }
-                    continue
                 }
             }
-            if (lifting && node is OrgPropertyDrawer && propertyDrawer == null) {
+            if (node is OrgPropertyDrawer && propertyDrawer == null) {
                 propertyDrawer = node
                 continue
             }
-            lifting = false
             remaining += node
         }
         val planning = if (scheduled != null || deadline != null || closed != null)
             OrgPlanning(scheduled, deadline, closed) else null
         val newHeadline = headline.copy(planning = planning, propertyDrawer = propertyDrawer)
         return newHeadline to remaining
-    }
-
-    /** Split a paragraph into leading planning lines and any leftover body.
-     *  Returns `(planningText, restText)` — either side may be null. A line
-     *  counts as planning only if it *starts* with a planning keyword and
-     *  contains a bracketed timestamp (so "the case was CLOSED: <…>" mid-
-     *  sentence is not lifted). */
-    private fun splitLeadingPlanning(text: String): Pair<String?, String?> {
-        val lines = text.split('\n')
-        val planning = mutableListOf<String>()
-        var i = 0
-        while (i < lines.size) {
-            val line = lines[i]
-            if (!planningLineStartRe.containsMatchIn(line) || !planningRe.containsMatchIn(line)) break
-            planning += line
-            i++
-        }
-        if (planning.isEmpty()) return null to null
-        val rest = lines.drop(i).joinToString("\n").trimStart { it == '\n' || it == '\r' }
-        return planning.joinToString("\n") to rest.takeIf { it.isNotBlank() }
     }
 
     // --- #+TODO line parsing ----------------------------------------------

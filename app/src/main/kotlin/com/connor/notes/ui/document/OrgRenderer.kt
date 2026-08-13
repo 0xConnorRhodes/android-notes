@@ -70,7 +70,6 @@ import com.connor.notes.org.OrgList
 import com.connor.notes.org.OrgMarkup
 import com.connor.notes.org.OrgNode
 import com.connor.notes.org.OrgParagraph
-import com.connor.notes.org.OrgPlanning
 import com.connor.notes.org.OrgRule
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgTable
@@ -584,14 +583,17 @@ private fun HeadlineComposable(
                 } else Modifier)
                 .padding(top = 2.dp, bottom = 2.dp),
         ) {
-            Column(modifier = Modifier.widthIn(max = 1000.dp)) {
-                // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
-                // would turn a long-press into a text-selection gesture and swallow
-                // the narrow long-press above. Headline text isn't selectable as a
-                // result — an acceptable trade so narrow stays reliable.
-                Text(text = annotated, style = base)
-                headline.planning?.let { PlanningLine(it, settings, colors) }
-            }
+            // Headline is the title line only. Text after the source newline
+            // (planning cookies, descriptions, …) lives in body rows below.
+            // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
+            // would turn a long-press into a text-selection gesture and swallow
+            // the narrow long-press above. Headline text isn't selectable as a
+            // result — an acceptable trade so narrow stays reliable.
+            Text(
+                text = annotated,
+                style = base,
+                modifier = Modifier.widthIn(max = 1000.dp),
+            )
         }
     }
 }
@@ -678,34 +680,6 @@ private fun dispatchInlineClick(
         ix.onLinkTap(it.item); return
     }
     fallback()
-}
-
-@Composable
-private fun PlanningLine(planning: OrgPlanning, settings: OrgRenderSettings, colors: OrgColors) {
-    val annotated = remember(planning, settings, colors) {
-        buildAnnotatedString {
-            planning.scheduled?.let {
-                withStyle(SpanStyle(color = colors.keywordColor, fontWeight = FontWeight.Bold)) { append("SCHEDULED: ") }
-                withStyle(SpanStyle(color = colors.dateColor, textDecoration = TextDecoration.Underline)) { append(it.raw) }
-                append("  ")
-            }
-            planning.deadline?.let {
-                withStyle(SpanStyle(color = colors.keywordColor, fontWeight = FontWeight.Bold)) { append("DEADLINE: ") }
-                withStyle(SpanStyle(color = colors.dateColor, textDecoration = TextDecoration.Underline)) { append(it.raw) }
-                append("  ")
-            }
-            if (!settings.readerMode) planning.closed?.let {
-                withStyle(SpanStyle(color = colors.keywordColor, fontWeight = FontWeight.Bold)) { append("CLOSED: ") }
-                withStyle(SpanStyle(color = colors.dateColor, textDecoration = TextDecoration.Underline)) { append(it.raw) }
-            }
-        }
-    }
-    Text(
-        annotated,
-        fontSize = (BASE_FONT_SP * settings.textScale).sp,
-        lineHeight = lineHeightSp(settings, 1.4),
-        modifier = Modifier.padding(start = 0.dp, top = 2.dp, bottom = 2.dp),
-    )
 }
 
 // --- Paragraph / list / block / table --------------------------------

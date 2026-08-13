@@ -162,10 +162,21 @@ class OrgParserTest {
     }
 
     @Test
-    fun planningLineDoesNotSwallowFollowingBody() {
-        // Daily-note shape: SCHEDULED immediately under the headline, then
-        // the task description with no blank line. The description must stay
-        // in the body (view mode) and must not be folded into the title.
+    fun bodyAfterHeadlineIsNotPartOfTitle() {
+        val src = "* A heading\nthis is body on the next line\n"
+        val doc = OrgParser.parse(src)
+        val section = doc.sections[0]
+        assertEquals("A heading", section.headline!!.toPlainText().trim())
+        val body = section.body.filterIsInstance<OrgParagraph>().joinToString("\n") { it.toPlainText() }
+        assertTrue(body.contains("this is body on the next line"))
+        assertFalse(section.headline!!.toPlainText().contains("this is body"))
+    }
+
+    @Test
+    fun headlineTitleStopsAtNewline() {
+        // The heading is exactly the `* ` line. Anything after that newline
+        // — planning cookies, a description, ordinary prose — belongs to the
+        // body and must not be folded into the title.
         val src = """
             *** TODO check with Alex on last-minute trip to Denver
             SCHEDULED: <2026-08-13 Thu>
@@ -178,21 +189,23 @@ class OrgParserTest {
         assertEquals("check with Alex on last-minute trip to Denver", h.toPlainText().trim())
         assertFalse(h.toPlainText().contains("SCHEDULED"))
         assertFalse(h.toPlainText().contains("rebook"))
+        val body = section.body.filterIsInstance<OrgParagraph>().joinToString("\n") { it.toPlainText() }
+        assertTrue(body.contains("SCHEDULED:"))
+        assertTrue(body.contains("rebook the flight to Denver from Austin"))
+        // Agenda still reads the timestamp off the headline.
         val sched = h.planning?.scheduled
         assertNotNull(sched)
         assertEquals(2026, sched!!.year)
         assertEquals(8, sched.month)
         assertEquals(13, sched.day)
-        val body = section.body.filterIsInstance<OrgParagraph>().joinToString("\n") { it.toPlainText() }
-        assertTrue(body.contains("rebook the flight to Denver from Austin"))
-        assertFalse(body.contains("SCHEDULED"))
     }
 
     @Test
-    fun consecutivePlanningLinesAreAllLifted() {
+    fun consecutivePlanningLinesStayInBodyAndAreCopiedForAgenda() {
         val src = "* Meeting\nSCHEDULED: <2024-01-02 Tue 10:00>\nDEADLINE: <2024-01-03 Wed>\nbody after\n"
         val doc = OrgParser.parse(src)
         val h = doc.sections[0].headline!!
+        assertEquals("Meeting", h.toPlainText().trim())
         assertNotNull(h.planning?.scheduled)
         assertNotNull(h.planning?.deadline)
         assertEquals(2024, h.planning!!.scheduled!!.year)
@@ -202,8 +215,8 @@ class OrgParserTest {
         assertEquals(3, h.planning!!.deadline!!.day)
         val body = doc.sections[0].body.filterIsInstance<OrgParagraph>().joinToString("\n") { it.toPlainText() }
         assertTrue(body.contains("body after"))
-        assertFalse(body.contains("SCHEDULED"))
-        assertFalse(body.contains("DEADLINE"))
+        assertTrue(body.contains("SCHEDULED"))
+        assertTrue(body.contains("DEADLINE"))
     }
 
     private fun assertNotNull(value: Any?) = org.junit.Assert.assertNotNull(value)
