@@ -21,7 +21,9 @@ object AboutDialog {
             .setMessage(
                 buildString {
                     append("Notes (Android, Kotlin port)\n")
-                    append("Version ${BuildConfig.VERSION_NAME}\n\n")
+                    val hash = BuildConfig.SOURCE_HASH.removePrefix("SRCHASH:")
+                    val shortHash = if (hash == "dev") "dev" else hash.take(12)
+                    append("Version ${BuildConfig.VERSION_NAME} ($shortHash)\n\n")
                     append("A native Org Mode file viewer with CouchDB sync.")
                 }
             )

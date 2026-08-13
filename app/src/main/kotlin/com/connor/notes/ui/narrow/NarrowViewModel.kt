@@ -108,6 +108,10 @@ class NarrowViewModel(
                 error = null,
                 revision = _state.value.revision + 1,
             )
+            com.connor.notes.telemetry.Telemetry.event(
+                "note_remote_reload",
+                mapOf("path" to sourceArg, "target" to target, "narrow" to true),
+            )
         } catch (_: Exception) {
             // Keep the current subtree; a later change will retry.
         }

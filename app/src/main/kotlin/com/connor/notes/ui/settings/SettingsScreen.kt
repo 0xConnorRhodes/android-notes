@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.connor.notes.BuildConfig
 import com.connor.notes.NotesApp
 import com.connor.notes.data.Policy
 import com.connor.notes.data.PreferencesData
@@ -173,6 +173,18 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
                     title = "Decrypt encrypted content",
                     policy = p.decryptPolicy,
                     onSet = { scope.launch { app.preferences.setDecryptPolicy(it) } },
+                )
+            }
+            item { HorizontalDivider() }
+            item { ListHeader("About") }
+            item {
+                val hash = BuildConfig.SOURCE_HASH.removePrefix("SRCHASH:")
+                val shortHash = if (hash == "dev") "dev" else hash.take(12)
+                ListItem(
+                    headlineContent = { Text("Version ${BuildConfig.VERSION_NAME}") },
+                    supportingContent = {
+                        Text("Build $shortHash · code ${BuildConfig.VERSION_CODE}")
+                    },
                 )
             }
             item { HorizontalDivider() }

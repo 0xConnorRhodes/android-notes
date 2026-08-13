@@ -132,6 +132,8 @@ object Telemetry {
         doc.put("session", session)
         doc.put("ts", Instant.now().toString())
         doc.put("source_hash", sourceHash)
+        doc.put("version_name", BuildConfig.VERSION_NAME)
+        doc.put("version_code", BuildConfig.VERSION_CODE)
         return doc
     }
 

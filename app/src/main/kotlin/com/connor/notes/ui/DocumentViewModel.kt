@@ -177,6 +177,10 @@ class DocumentViewModel(
                 canRedo = false,
                 revision = _state.value.revision + 1,
             )
+            com.connor.notes.telemetry.Telemetry.event(
+                "note_remote_reload",
+                mapOf("path" to sourceArg, "bytes" to text.length),
+            )
         } catch (_: Exception) {
             // Keep showing the current buffer; a later change will retry.
         }
