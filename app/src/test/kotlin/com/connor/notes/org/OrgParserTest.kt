@@ -161,6 +161,51 @@ class OrgParserTest {
         assertEquals(1, list.items.size)
     }
 
+    @Test
+    fun planningLineDoesNotSwallowFollowingBody() {
+        // Daily-note shape: SCHEDULED immediately under the headline, then
+        // the task description with no blank line. The description must stay
+        // in the body (view mode) and must not be folded into the title.
+        val src = """
+            *** TODO check with Alex on last-minute trip to Denver
+            SCHEDULED: <2026-08-13 Thu>
+            I'll probably need to rebook the flight to Denver from Austin
+        """.trimIndent()
+        val doc = OrgParser.parse(src)
+        val section = doc.sections[0]
+        val h = section.headline!!
+        assertEquals("TODO", h.keyword)
+        assertEquals("check with Alex on last-minute trip to Denver", h.toPlainText().trim())
+        assertFalse(h.toPlainText().contains("SCHEDULED"))
+        assertFalse(h.toPlainText().contains("rebook"))
+        val sched = h.planning?.scheduled
+        assertNotNull(sched)
+        assertEquals(2026, sched!!.year)
+        assertEquals(8, sched.month)
+        assertEquals(13, sched.day)
+        val body = section.body.filterIsInstance<OrgParagraph>().joinToString("\n") { it.toPlainText() }
+        assertTrue(body.contains("rebook the flight to Denver from Austin"))
+        assertFalse(body.contains("SCHEDULED"))
+    }
+
+    @Test
+    fun consecutivePlanningLinesAreAllLifted() {
+        val src = "* Meeting\nSCHEDULED: <2024-01-02 Tue 10:00>\nDEADLINE: <2024-01-03 Wed>\nbody after\n"
+        val doc = OrgParser.parse(src)
+        val h = doc.sections[0].headline!!
+        assertNotNull(h.planning?.scheduled)
+        assertNotNull(h.planning?.deadline)
+        assertEquals(2024, h.planning!!.scheduled!!.year)
+        assertEquals(1, h.planning!!.scheduled!!.month)
+        assertEquals(2, h.planning!!.scheduled!!.day)
+        assertEquals(1, h.planning!!.deadline!!.month)
+        assertEquals(3, h.planning!!.deadline!!.day)
+        val body = doc.sections[0].body.filterIsInstance<OrgParagraph>().joinToString("\n") { it.toPlainText() }
+        assertTrue(body.contains("body after"))
+        assertFalse(body.contains("SCHEDULED"))
+        assertFalse(body.contains("DEADLINE"))
+    }
+
     private fun assertNotNull(value: Any?) = org.junit.Assert.assertNotNull(value)
 }
 
