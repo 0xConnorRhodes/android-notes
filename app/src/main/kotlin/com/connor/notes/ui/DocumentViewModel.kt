@@ -45,7 +45,6 @@ data class DocumentUiState(
     val error: String? = null,
     val title: String = "",
     val doc: OrgDocument? = null,
-    val remoteChanged: Boolean = false,
     val savedMessage: String? = null,
     val searchQuery: SearchQuery? = null,
     val searchMode: Boolean = false,
@@ -95,7 +94,11 @@ class DocumentViewModel(
             viewModelScope.launch {
                 source.sync?.remoteFileChanges?.collectLatest { path ->
                     if (path == source.relativePath) {
-                        _state.value = _state.value.copy(remoteChanged = true)
+                        // View mode: apply the remote file immediately. If a
+                        // debounced local save is in flight, wait for it so
+                        // merge-on-write can combine both sides first.
+                        saveJob?.join()
+                        reloadFromDisk()
                     }
                 }
             }
@@ -154,21 +157,30 @@ class DocumentViewModel(
         }
     }
 
-    fun reloadFromDisk() {
+    /** Re-parse the on-disk file and replace the rendered document. View mode
+     *  calls this automatically on a remote change (no reload banner). */
+    private suspend fun reloadFromDisk() {
         val src = source ?: return
-        viewModelScope.launch {
-            try {
-                val doc = withContext(Dispatchers.Default) {
-                    OrgParser.parse(src.content()).also { applyDefaultVisibility(it); expandAll(it) }
-                }
-                _state.value = _state.value.copy(doc = doc, remoteChanged = false)
-            } catch (_: Exception) {
-                _state.value = _state.value.copy(remoteChanged = false)
+        try {
+            val text = src.content()
+            val doc = withContext(Dispatchers.Default) {
+                OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
             }
+            val resolved = runCatching {
+                withContext(Dispatchers.IO) { doc.resolveTransclusions(src) }
+            }.getOrDefault(doc)
+            undoStack.clear()
+            redoStack.clear()
+            _state.value = _state.value.copy(
+                doc = resolved,
+                canUndo = false,
+                canRedo = false,
+                revision = _state.value.revision + 1,
+            )
+        } catch (_: Exception) {
+            // Keep showing the current buffer; a later change will retry.
         }
     }
-
-    fun dismissRemoteChange() { _state.value = _state.value.copy(remoteChanged = false) }
 
     // --- Visibility (view toggle, NOT an undoable edit) ------------------
 

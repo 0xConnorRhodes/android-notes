@@ -84,6 +84,62 @@ class OrgTreeUtilsTest {
     }
 
     @Test
+    fun shouldRefreshNarrowSectionWhenSubtreeChangesNotSiblings() {
+        val original = OrgParser.parse("""
+            * Keep
+            keep body
+            * Other
+            other body
+        """.trimIndent())
+        val keep = original.sectionForTarget("*Keep")
+        assertNotNull(keep)
+
+        val siblingChanged = OrgParser.parse("""
+            * Keep
+            keep body
+            * Other
+            other body CHANGED
+        """.trimIndent())
+        assertFalse(
+            "sibling-only edit must not refresh the narrowed Keep section",
+            shouldRefreshNarrowSection(keep, siblingChanged.sectionForTarget("*Keep")),
+        )
+
+        val subtreeChanged = OrgParser.parse("""
+            * Keep
+            keep body CHANGED
+            * Other
+            other body
+        """.trimIndent())
+        assertTrue(
+            "an edit inside the narrowed subtree must refresh",
+            shouldRefreshNarrowSection(keep, subtreeChanged.sectionForTarget("*Keep")),
+        )
+
+        val nestedChanged = OrgParser.parse("""
+            * Keep
+            keep body
+            ** Child
+            new child
+            * Other
+            other body
+        """.trimIndent())
+        assertTrue(
+            "a new child under the narrowed heading must refresh",
+            shouldRefreshNarrowSection(keep, nestedChanged.sectionForTarget("*Keep")),
+        )
+
+        assertFalse(
+            "a deleted target keeps the current narrowed view",
+            shouldRefreshNarrowSection(keep, original.sectionForTarget("*Missing")),
+        )
+        assertTrue(
+            "a newly-resolved section (no previous) should display",
+            shouldRefreshNarrowSection(null, keep),
+        )
+    }
+
+    @Test
     fun isRegexpSearchClassifies() {
         assertTrue(isRegexpSearch("/foo/"))
         assertFalse(isRegexpSearch("foo"))

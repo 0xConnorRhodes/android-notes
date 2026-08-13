@@ -18,12 +18,14 @@ import com.connor.notes.org.recalculateHeadlineStats
 import com.connor.notes.org.recalculateListStats
 import com.connor.notes.org.replaceNode
 import com.connor.notes.org.sectionForTarget
+import com.connor.notes.org.shouldRefreshNarrowSection
 import com.connor.notes.org.toPlainText
 import com.connor.notes.org.withCycledTodo
 import com.connor.notes.ui.resolveSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -51,7 +53,17 @@ class NarrowViewModel(
     val state = _state.asStateFlow()
     val source = resolveSource(app, app, sourceType, sourceArg)
 
-    init { load() }
+    init {
+        load()
+        val src = source
+        if (src is com.connor.notes.sync.FileDataSource) {
+            viewModelScope.launch {
+                src.sync?.remoteFileChanges?.collectLatest { path ->
+                    if (path == src.relativePath) reloadFromDisk()
+                }
+            }
+        }
+    }
 
     private fun load() {
         val src = source ?: run {
@@ -74,6 +86,30 @@ class NarrowViewModel(
             } catch (e: Exception) {
                 _state.value = NarrowUiState(loading = false, error = e.message ?: e.toString())
             }
+        }
+    }
+
+    /** Re-parse the parent file and, if the narrowed subtree's markup changed,
+     *  swap in the new section so view mode updates in place. Sibling-only
+     *  edits leave the current AST (and its fold state) alone. */
+    private suspend fun reloadFromDisk() {
+        val src = source ?: return
+        try {
+            val text = src.content()
+            val doc = withContext(Dispatchers.Default) {
+                OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
+            }
+            val section = doc.sectionForTarget(target)
+            if (!shouldRefreshNarrowSection(_state.value.section, section)) return
+            _state.value = _state.value.copy(
+                doc = doc,
+                section = section,
+                title = section?.headline?.toPlainText() ?: target,
+                error = null,
+                revision = _state.value.revision + 1,
+            )
+        } catch (_: Exception) {
+            // Keep the current subtree; a later change will retry.
         }
     }
 

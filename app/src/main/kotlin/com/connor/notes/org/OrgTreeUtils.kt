@@ -171,6 +171,21 @@ fun OrgSection.targetString(): String? {
     return null
 }
 
+/**
+ * After a remote file reload, should a narrowed view swap in [newSection]?
+ *
+ * - Target gone ([newSection] is null) → keep showing the previous subtree.
+ * - Target still there but serialized markup is unchanged (the edit was in a
+ *   sibling / elsewhere in the file) → keep the current AST so fold state
+ *   inside the narrowed view is preserved.
+ * - Markup of the narrowed subtree actually changed → refresh.
+ */
+fun shouldRefreshNarrowSection(currentSection: OrgSection?, newSection: OrgSection?): Boolean {
+    if (newSection == null) return false
+    if (currentSection == null) return true
+    return OrgSerializer.serializeSection(currentSection) != OrgSerializer.serializeSection(newSection)
+}
+
 // ===========================================================================
 // Timestamp repeater expansion (for agenda scheduling).
 //   +Nd  ++Nd  .+Nd   repeaters;  -Nd  --Nd   delays.

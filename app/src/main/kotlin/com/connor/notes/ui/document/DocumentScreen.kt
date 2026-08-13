@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -49,7 +48,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -235,11 +233,6 @@ fun DocumentScreen(
                             onClick = { vm.redo(); menuOpen = false },
                             leadingIcon = { Icon(Icons.AutoMirrored.Filled.Redo, null) },
                         )
-                        if (state.remoteChanged) DropdownMenuItem(
-                            text = { Text("Reload from disk") },
-                            onClick = { vm.reloadFromDisk(); menuOpen = false },
-                            leadingIcon = { Icon(Icons.Filled.Refresh, null) },
-                        )
                     }
                 },
             )
@@ -265,9 +258,6 @@ fun DocumentScreen(
                 )
                 state.error != null -> Text("Error: ${state.error}", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                 state.doc != null -> Column(Modifier.fillMaxSize()) {
-                    if (state.remoteChanged) RemoteChangeBanner(
-                        onReload = { vm.reloadFromDisk() }, onDismiss = { vm.dismissRemoteChange() },
-                    )
                     // First-run prompt for remote images (mirrors the original's banner).
                     if (!remoteAsked && prefs.remoteImagesPolicy == Policy.Ask &&
                         analysis?.hasRemoteImages == true && !remoteImages
@@ -433,17 +423,6 @@ private fun SearchResultsNav(
         Card { Text(if (cursor < 0) "$total" else "${cursor + 1}/$total", Modifier.padding(8.dp)) }
         FloatingActionButton(onClick = onNext, containerColor = MaterialTheme.colorScheme.secondary) {
             Icon(Icons.Filled.KeyboardArrowDown, "Next", tint = MaterialTheme.colorScheme.onSecondary)
-        }
-    }
-}
-
-@Composable
-private fun RemoteChangeBanner(onReload: () -> Unit, onDismiss: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("This note changed on another device.", Modifier.weight(1f), color = MaterialTheme.colorScheme.onTertiaryContainer)
-            TextButton(onClick = onReload) { Text("Reload") }
-            TextButton(onClick = onDismiss) { Text("Dismiss") }
         }
     }
 }

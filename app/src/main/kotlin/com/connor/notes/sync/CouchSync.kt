@@ -74,8 +74,8 @@ class CouchSync internal constructor(
     val snapshot: StateFlow<SyncSnapshot> = _snapshot.asStateFlow()
 
     /** Fires the relative path whenever a *remote* change is written to disk
-     *  (or a remote delete removes a tracked file). The open document page
-     *  observes this for its "file changed on disk — reload?" banner. */
+     *  (or a remote delete removes a tracked file). Open document / narrow
+     *  views collect this and auto-reload in view mode. */
     private val _remoteFileChanges = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val remoteFileChanges: SharedFlow<String> = _remoteFileChanges.asSharedFlow()
 
