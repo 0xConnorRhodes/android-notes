@@ -605,8 +605,8 @@ internal sealed interface ListContinuation {
     /** Insert [prefix] (indent + marker + space, plus `[ ] ` for checkbox
      *  items) at the start of the new line. */
     data class Continue(val prefix: String) : ListContinuation
-    /** The line was an empty bullet — drop its marker (keep [keepIndent]) and
-     *  stay on the same line so the user can leave the list. */
+    /** The line was an empty bullet or checkbox — drop its marker (keep
+     *  [keepIndent]) and stay on the same line so the user can leave the list. */
     data class Exit(val keepIndent: String) : ListContinuation
 }
 
@@ -618,8 +618,12 @@ internal fun listContinuationFor(completedLine: String): ListContinuation? {
     val indent = m.groupValues[1]
     val marker = m.groupValues[2]
     val content = m.groupValues[3]
-    if (content.isBlank()) return ListContinuation.Exit(indent)
-    val checkbox = if (CheckboxPrefixRegex.containsMatchIn(content)) "[ ] " else ""
+    val checkboxMatch = CheckboxPrefixRegex.find(content)
+    val rest = if (checkboxMatch != null) content.substring(checkboxMatch.range.last + 1) else content
+    // Empty bullet (`- `) or checkbox-only (`- [ ]`, possibly with trailing
+    // whitespace) exits the list — the same "two Enters" unwind as a bare dash.
+    if (rest.isBlank()) return ListContinuation.Exit(indent)
+    val checkbox = if (checkboxMatch != null) "[ ] " else ""
     return ListContinuation.Continue(indent + nextMarker(marker) + " " + checkbox)
 }
 
@@ -635,7 +639,7 @@ internal fun nextMarker(marker: String): String {
 /** When the user inserts a single newline, if the just-completed line was a
  *  list item, carry its indentation + marker (and `[ ] ` for checkbox items)
  *  onto the new line (so nested lists keep their indentation). An empty
- *  bullet is unwound instead.
+ *  bullet or checkbox-only line is unwound instead.
  *
  *  The insertion point is taken from [TextFieldValue.selection] of [prev]
  *  (the caret *before* Enter) rather than by diffing the two strings: a note

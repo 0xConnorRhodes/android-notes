@@ -66,14 +66,25 @@ class ListContinuationTest {
         assertNull(listContinuationFor("-foo"))
     }
 
-    @Test fun continuesEmptyCheckbox() {
-        val c = listContinuationFor("- [ ]") as ListContinuation.Continue
-        assertEquals("- [ ] ", c.prefix)
+    @Test fun exitsEmptyCheckbox() {
+        val c = listContinuationFor("- [ ]") as ListContinuation.Exit
+        assertEquals("", c.keepIndent)
     }
 
-    @Test fun continuesEmptyCheckboxWithTrailingSpace() {
-        val c = listContinuationFor("- [ ] ") as ListContinuation.Continue
-        assertEquals("- [ ] ", c.prefix)
+    @Test fun exitsEmptyCheckboxWithTrailingSpace() {
+        val c = listContinuationFor("- [ ] ") as ListContinuation.Exit
+        assertEquals("", c.keepIndent)
+    }
+
+    @Test fun exitsEmptyCheckedBox() {
+        assertEquals("", (listContinuationFor("- [x]") as ListContinuation.Exit).keepIndent)
+        assertEquals("", (listContinuationFor("- [X] ") as ListContinuation.Exit).keepIndent)
+        assertEquals("", (listContinuationFor("- [-]") as ListContinuation.Exit).keepIndent)
+    }
+
+    @Test fun exitsEmptyCheckboxKeepsIndent() {
+        val c = listContinuationFor("  - [ ]") as ListContinuation.Exit
+        assertEquals("  ", c.keepIndent)
     }
 
     @Test fun continuesCheckboxItem() {
@@ -179,17 +190,25 @@ class ListContinuationTest {
         assertEquals(21, out?.selection?.start)
     }
 
-    @Test fun continueListEmptyCheckbox() {
+    @Test fun continueListExitsEmptyCheckbox() {
         val prev = tf("- [ ]", 5)
         val out = continueList(prev, enter(prev))
-        assertEquals("- [ ]\n- [ ] ", out?.text)
-        assertEquals(12, out?.selection?.start)
+        // Removes the marker+checkbox and the newline; lands at start of the line.
+        assertEquals("", out?.text)
+        assertEquals(0, out?.selection?.start)
     }
 
-    @Test fun continueListEmptyCheckboxBeforeTrailingNewline() {
+    @Test fun continueListExitsEmptyCheckboxWithTrailingSpace() {
+        val prev = tf("- [ ] ", 6)
+        val out = continueList(prev, enter(prev))
+        assertEquals("", out?.text)
+        assertEquals(0, out?.selection?.start)
+    }
+
+    @Test fun continueListExitsEmptyCheckboxBeforeTrailingNewline() {
         val prev = tf("- [ ]\n", 5)
         val out = continueList(prev, enter(prev))
-        assertEquals("- [ ]\n- [ ] \n", out?.text)
-        assertEquals(12, out?.selection?.start)
+        assertEquals("\n", out?.text)
+        assertEquals(0, out?.selection?.start)
     }
 }
