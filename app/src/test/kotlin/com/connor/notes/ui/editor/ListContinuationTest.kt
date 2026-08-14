@@ -66,6 +66,42 @@ class ListContinuationTest {
         assertNull(listContinuationFor("-foo"))
     }
 
+    @Test fun continuesEmptyCheckbox() {
+        val c = listContinuationFor("- [ ]") as ListContinuation.Continue
+        assertEquals("- [ ] ", c.prefix)
+    }
+
+    @Test fun continuesEmptyCheckboxWithTrailingSpace() {
+        val c = listContinuationFor("- [ ] ") as ListContinuation.Continue
+        assertEquals("- [ ] ", c.prefix)
+    }
+
+    @Test fun continuesCheckboxItem() {
+        val c = listContinuationFor("- [ ] buy milk") as ListContinuation.Continue
+        assertEquals("- [ ] ", c.prefix)
+    }
+
+    @Test fun continuesCheckedItemAsUnchecked() {
+        assertEquals("- [ ] ", (listContinuationFor("- [x] done") as ListContinuation.Continue).prefix)
+        assertEquals("- [ ] ", (listContinuationFor("- [X] done") as ListContinuation.Continue).prefix)
+        assertEquals("- [ ] ", (listContinuationFor("- [-] started") as ListContinuation.Continue).prefix)
+    }
+
+    @Test fun continuesIndentedCheckbox() {
+        val c = listContinuationFor("  - [ ] nested") as ListContinuation.Continue
+        assertEquals("  - [ ] ", c.prefix)
+    }
+
+    @Test fun continuesOrderedCheckbox() {
+        assertEquals("2. [ ] ", (listContinuationFor("1. [ ] first") as ListContinuation.Continue).prefix)
+    }
+
+    @Test fun cookieIsNotACheckbox() {
+        // `[0/0]` / `[50%]` stats cookies must not be treated as checkboxes.
+        val c = listContinuationFor("- [0/0] not a box") as ListContinuation.Continue
+        assertEquals("- ", c.prefix)
+    }
+
     // ---- continueList: the TextFieldValue wiring (Enter on a bullet) ----
 
     private fun tf(text: String, caret: Int) = TextFieldValue(text, TextRange(caret, caret))
@@ -134,5 +170,26 @@ class ListContinuationTest {
     @Test fun continueListNoOpOnBlankTrailingLine() {
         val prev = tf("- item\n", 7) // caret after the trailing \n
         assertNull(continueList(prev, enter(prev)))
+    }
+
+    @Test fun continueListCarriesCheckbox() {
+        val prev = tf("- [ ] buy milk", 14)
+        val out = continueList(prev, enter(prev))
+        assertEquals("- [ ] buy milk\n- [ ] ", out?.text)
+        assertEquals(21, out?.selection?.start)
+    }
+
+    @Test fun continueListEmptyCheckbox() {
+        val prev = tf("- [ ]", 5)
+        val out = continueList(prev, enter(prev))
+        assertEquals("- [ ]\n- [ ] ", out?.text)
+        assertEquals(12, out?.selection?.start)
+    }
+
+    @Test fun continueListEmptyCheckboxBeforeTrailingNewline() {
+        val prev = tf("- [ ]\n", 5)
+        val out = continueList(prev, enter(prev))
+        assertEquals("- [ ]\n- [ ] \n", out?.text)
+        assertEquals(12, out?.selection?.start)
     }
 }
