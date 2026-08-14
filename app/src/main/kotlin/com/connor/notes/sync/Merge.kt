@@ -21,7 +21,12 @@ enum class MergePolicy {
 
 data class MergeResult(val content: String, val hadConflict: Boolean)
 
-/** Merge [ours] and [theirs] against common ancestor [base]. */
+/** Merge [ours] and [theirs] against common ancestor [base].
+ *
+ *  Overlapping hunks whose two sides differ only in blank lines or trailing
+ *  whitespace are not conflicts: [MergePolicy.markers] keeps [theirs] (the
+ *  later-arriving stored copy); [MergePolicy.ours] still takes [ours].
+ *  Leading whitespace is significant (org list indent). */
 fun merge3(base: String, ours: String, theirs: String, policy: MergePolicy = MergePolicy.markers): MergeResult {
     val b = splitLines(base)
     val o = splitLines(ours)
@@ -45,6 +50,16 @@ fun merge3(base: String, ours: String, theirs: String, policy: MergePolicy = Mer
             oChanged && !tChanged -> out += oSeg
             !oChanged && tChanged -> out += tSeg
             eq(oSeg, tSeg) -> out += oSeg // identical edit — not a conflict
+            whitespaceOnlyDiff(oSeg, tSeg) -> {
+                // Same non-blank lines, different blank/trailing whitespace.
+                // Under markers: keep theirs (later-arriving stored copy —
+                // disk after a pull, or the server rev that caused the 409)
+                // instead of emitting `<<<<<<<`. Under ours: still local-wins.
+                out += when (policy) {
+                    MergePolicy.markers -> tSeg
+                    MergePolicy.ours -> oSeg
+                }
+            }
             else -> {
                 hadConflict = true
                 when (policy) {
@@ -88,6 +103,15 @@ private fun eq(a: List<String>, b: List<String>): Boolean {
     for (i in a.indices) if (a[i] != b[i]) return false
     return true
 }
+
+/** True when [a] and [b] have the same significant lines: trailing
+ *  whitespace stripped, blank lines dropped. Leading whitespace is kept
+ *  because org list nesting is indent-sensitive (`- item` vs `  - item`). */
+private fun whitespaceOnlyDiff(a: List<String>, b: List<String>): Boolean =
+    eq(significantLines(a), significantLines(b))
+
+private fun significantLines(lines: List<String>): List<String> =
+    lines.map { it.trimEnd() }.filter { it.isNotEmpty() }
 
 /** LCS DP backtrack: map from `a` index to `b` index for matched lines. */
 private fun matchIndex(a: List<String>, b: List<String>): Map<Int, Int> {

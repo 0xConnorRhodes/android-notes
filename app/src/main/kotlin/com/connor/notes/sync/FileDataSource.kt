@@ -26,7 +26,14 @@ class FileDataSource(
     /** The file content at the moment of our most recent read or write — the
      *  3-way merge base for [write]. `null` until the first [content] read, so
      *  a write with no prior read degrades to a plain overwrite (today's
-     *  behavior) instead of merging against an unknown base. */
+     *  behavior) instead of merging against an unknown base.
+     *
+     *  [content] only *seeds* this on the first read. Subsequent reads (view-
+     *  mode auto-reload) return the new disk bytes but leave this at the last
+     *  write, on purpose: NarrowViewModel relies on a stale base so a later
+     *  checkbox write still 3-way-merges sibling pulls. Document view, which
+     *  replaces its whole AST on reload, must call [adoptDisk] so the next
+     *  serialize does not merge against an hour-old ancestor. */
     private var knownDisk: String? = null
 
     override val name: String get() = relativePath.substringAfterLast('/')
@@ -73,6 +80,21 @@ class FileDataSource(
 
     override fun minimize(): DataSource =
         FileDataSource(relativePath, file, sync, rootDir)
+
+    /** Advance the merge-on-write base to [text], which the caller just read
+     *  from disk and adopted as its in-memory document. View-mode auto-reload
+     *  ([com.connor.notes.ui.DocumentViewModel]) must call this after replacing
+     *  the AST; otherwise [knownDisk] stays at the last write and a later
+     *  serialize 3-way-merges against a stale ancestor (whitespace-only
+     *  `<<<<<<<` markers in the daily note).
+     *
+     *  Do **not** call this from NarrowViewModel on sibling-only skips — that
+     *  path relies on a stale base so a later checkbox write still merges
+     *  sibling pulls. Call it only when the narrowed AST is actually swapped
+     *  for the re-parsed file. */
+    fun adoptDisk(text: String) {
+        knownDisk = text
+    }
 
     override suspend fun write(content: String) {
         withContext(Dispatchers.IO) {
@@ -137,8 +159,9 @@ class FileDataSource(
             // ours = the incoming write, theirs = current disk) instead of
             // clobbering it. Disjoint regions auto-merge; overlaps land as
             // `<<<<<<<` markers with the remote side also snapshotted, so no
-            // data is ever lost. Covers every write path (editor autosave, the
-            // close flush, narrow-section splices).
+            // data is ever lost. Whitespace-only overlaps take theirs (no
+            // markers). Covers every write path (editor autosave, the close
+            // flush, narrow-section splices).
             var toWrite = content
             val base = knownDisk
             val diskNow = runCatching { file.readText() }.getOrNull()

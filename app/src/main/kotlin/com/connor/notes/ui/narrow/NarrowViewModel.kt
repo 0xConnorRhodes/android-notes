@@ -101,6 +101,11 @@ class NarrowViewModel(
             }
             val section = doc.sectionForTarget(target)
             if (!shouldRefreshNarrowSection(_state.value.section, section)) return
+            // Subtree changed: we replaced the in-memory doc with the re-parsed
+            // file (siblings included). Advance knownDisk so the next serialize
+            // is not a 3-way merge against the original load. Sibling-only
+            // skips return above and keep the stale base on purpose.
+            if (src is com.connor.notes.sync.FileDataSource) src.adoptDisk(text)
             _state.value = _state.value.copy(
                 doc = doc,
                 section = section,

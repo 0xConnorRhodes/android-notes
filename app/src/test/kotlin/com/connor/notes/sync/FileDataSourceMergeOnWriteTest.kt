@@ -101,4 +101,65 @@ class FileDataSourceMergeOnWriteTest {
 
         assertEquals("new\n", file.readText())
     }
+
+    @Test
+    fun whitespaceOnlyStaleMergeTakesDiskWithoutMarkers() = runBlocking {
+        // Daily-note incident: knownDisk frozen at an old write; disk has the
+        // Emacs rewrite (blank lines); incoming write is the serializer
+        // round-trip of that rewrite (same tasks, no extra blanks).
+        val file = tmp.newFile("dn.org")
+        val old = "* Today\n** target tasks\n- [ ] \n"
+        file.writeText(old)
+        val src = FileDataSource("dn.org", file, sync = null)
+        src.content()
+
+        val emacs = """
+            * Today
+            ** target tasks
+            *** hipri
+            - [ ] do the thing
+
+            *** later
+            - [ ] another
+        """.trimIndent() + "\n"
+        file.writeText(emacs)
+
+        val serialized = """
+            * Today
+            ** target tasks
+            *** hipri
+            - [ ] do the thing
+            *** later
+            - [ ] another
+        """.trimIndent() + "\n"
+        src.write(serialized)
+
+        val result = file.readText()
+        assertFalse("no conflict markers", result.contains("<<<<<<<"))
+        assertFalse("no conflict snapshot",
+            tmp.root.listFiles()!!.any { it.name.contains(".conflict.") })
+        assertEquals("keep the disk/Emacs blank lines", emacs, result)
+    }
+
+    @Test
+    fun adoptDiskAfterReloadMakesSubsequentWritePlain() = runBlocking {
+        val file = tmp.newFile("note.org")
+        file.writeText("old\n")
+        val src = FileDataSource("note.org", file, sync = null)
+        src.content()
+
+        val pulled = "new from laptop\n\n"
+        file.writeText(pulled)
+        // View-mode auto-reload re-reads and adopts.
+        val text = src.content()
+        src.adoptDisk(text)
+
+        // Serializer round-trip of the reloaded AST (lossy whitespace).
+        src.write("new from laptop\n")
+
+        val result = file.readText()
+        assertFalse(result.contains("<<<<<<<"))
+        assertEquals("new from laptop\n", result)
+        assertFalse(tmp.root.listFiles()!!.any { it.name.contains(".conflict.") })
+    }
 }

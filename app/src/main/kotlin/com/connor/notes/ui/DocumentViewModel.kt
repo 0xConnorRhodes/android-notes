@@ -30,6 +30,7 @@ import com.connor.notes.org.replaceNode
 import com.connor.notes.org.resolveTransclusions
 import com.connor.notes.org.withCycledTodo
 import com.connor.notes.org.BibTeX
+import com.connor.notes.sync.FileDataSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -67,7 +68,7 @@ fun resolveSource(context: Context, app: NotesApp, type: String, arg: String): D
         "native" -> NativeDataSource(context, arg, arg.substringAfterLast('/'))
         "couch" -> {
             val sync = app.sync ?: return null
-            com.connor.notes.sync.FileDataSource(arg, sync.localFile(arg), sync, sync.notesDir)
+            FileDataSource(arg, sync.localFile(arg), sync, sync.notesDir)
         }
         else -> null
     }
@@ -90,7 +91,7 @@ class DocumentViewModel(
 
     init {
         load()
-        if (source is com.connor.notes.sync.FileDataSource) {
+        if (source is FileDataSource) {
             viewModelScope.launch {
                 source.sync?.remoteFileChanges?.collectLatest { path ->
                     if (path == source.relativePath) {
@@ -169,6 +170,10 @@ class DocumentViewModel(
             val resolved = runCatching {
                 withContext(Dispatchers.IO) { doc.resolveTransclusions(src) }
             }.getOrDefault(doc)
+            // The AST now matches disk. Advance the merge base so a later
+            // serialize (checkbox / TODO swipe) is a plain write, not a 3-way
+            // merge against the last *write* from an hour ago.
+            if (src is FileDataSource) src.adoptDisk(text)
             undoStack.clear()
             redoStack.clear()
             _state.value = _state.value.copy(

@@ -253,4 +253,84 @@ class MergeTest {
         assertFalse(r.hadConflict)
         assertEquals("y", r.content.trimEnd())
     }
+
+    @Test
+    fun whitespaceOnlyOverlapTakesTheirsWithoutMarkers() {
+        // Both sides added the same tasks; ours dropped the blank line between
+        // headings (serializer), theirs kept it (Emacs). Not a real conflict.
+        val base = "* Today\n** target tasks\n- [ ] \n"
+        val ours = """
+            * Today
+            ** target tasks
+            *** hipri
+            - [ ] do the thing
+            *** later
+            - [ ] another
+        """.trimIndent() + "\n"
+        val theirs = """
+            * Today
+            ** target tasks
+            *** hipri
+            - [ ] do the thing
+
+            *** later
+            - [ ] another
+        """.trimIndent() + "\n"
+        val r = merge3(base, ours, theirs)
+        assertFalse("whitespace-only overlap is not a conflict", r.hadConflict)
+        assertFalse(r.content.contains("<<<<<<<"))
+        assertEquals(theirs, r.content)
+    }
+
+    @Test
+    fun trailingWhitespaceOnlyTakesTheirs() {
+        val r = merge3("a\n", "b  \n", "b\n")
+        assertFalse(r.hadConflict)
+        assertEquals("b\n", r.content)
+    }
+
+    @Test
+    fun indentDifferenceIsStillAConflict() {
+        // Leading whitespace is semantic in org lists (`- item` vs `  - item`).
+        val r = merge3("a\n", "- item\n", "  - item\n")
+        assertTrue(r.hadConflict)
+        assertTrue(r.content.contains("<<<<<<<"))
+    }
+
+    @Test
+    fun mixedWhitespaceAndRealConflictKeepsMarkersOnlyOnRealHunk() {
+        val base = "alpha\nbravo\ncharlie\n"
+        val ours = """
+            alpha
+            *** hipri
+            - [ ] task
+            bravo
+            LOCAL
+            charlie
+        """.trimIndent() + "\n"
+        val theirs = """
+            alpha
+            *** hipri
+            - [ ] task
+
+            bravo
+            REMOTE
+            charlie
+        """.trimIndent() + "\n"
+        val r = merge3(base, ours, theirs)
+        assertTrue(r.hadConflict)
+        assertTrue(r.content.contains("LOCAL"))
+        assertTrue(r.content.contains("REMOTE"))
+        // The hipri block differed only by a blank line — no markers around it.
+        val hipri = r.content.substringBefore("bravo")
+        assertFalse("whitespace hunk must not get markers", hipri.contains("<<<<<<<"))
+        assertTrue(hipri.contains("*** hipri"))
+    }
+
+    @Test
+    fun whitespaceOnlyUnderOursPolicyStillTakesOurs() {
+        val r = merge3("a\n", "b\n", "b\n\n", com.connor.notes.sync.MergePolicy.ours)
+        assertFalse(r.hadConflict)
+        assertEquals("b\n", r.content)
+    }
 }
