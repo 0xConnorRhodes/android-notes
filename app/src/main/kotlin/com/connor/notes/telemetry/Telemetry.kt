@@ -4,10 +4,13 @@ import android.content.Context
 import android.util.Log
 import com.connor.notes.BuildConfig
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import okhttp3.Credentials
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -17,33 +20,41 @@ import org.json.JSONObject
 import java.io.File
 import java.security.SecureRandom
 import java.time.Instant
-import java.util.UUID
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Best-effort telemetry + crash reporting into a dedicated CouchDB database
  * (`the_diagnostics_record`), separate from the `notes` data DB.
  *
- * Why this exists: the synced-notes viewer crashed on tap with no visible
- * stack trace, and the sync engine's transient failures were invisible. This
- * gives remote visibility — every event is one JSON document:
+ * [event] is cheap on the caller: it enqueues a snapshot and returns. JSON +
+ * HTTP run on a dedicated low-priority thread, batched via `_bulk_docs`, so
+ * typing / scrolling / gestures never share Dispatchers.IO with a CouchDB
+ * POST. Crashes still write a local file synchronously (process is dying)
+ * and attempt a blocking PUT.
  *
- *   { type, device, session, ts, source_hash, payload }
- *
- * Crash reports carry the full stack trace in `payload.stack` and are written
- * to a local file *before* the process dies (network in an
- * UncaughtExceptionHandler is unreliable), then re-flushed on the next launch.
- *
- * Never throws, never blocks the UI (except the crash path, which is already
- * dying), and never breaks app function if the DB is unreachable.
+ * Never throws, never breaks app function if the DB is unreachable.
  */
 object Telemetry {
     private const val TAG = "Telemetry"
     private const val DB_NAME = "the_diagnostics_record"
     private const val CRASH_FILE = "last_crash.json"
+    private const val COALESCE_MS = 75L
+    private const val MAX_BATCH = 64
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dispatcher = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "telemetry").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }.asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val rng = SecureRandom()
+    private val queue = ConcurrentLinkedQueue<PendingEvent>()
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private val workerStarted = AtomicBoolean(false)
 
     private var endpoint: String? = null
     private var authHeader: String = ""
@@ -58,6 +69,12 @@ object Telemetry {
             .connectTimeout(4, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
             .writeTimeout(6, TimeUnit.SECONDS)
+            .dispatcher(
+                Dispatcher().apply {
+                    maxRequests = 2
+                    maxRequestsPerHost = 2
+                },
+            )
             .build()
     }
 
@@ -67,18 +84,31 @@ object Telemetry {
         authHeader = Credentials.basic(BuildConfig.COUCH_USER, BuildConfig.COUCH_PASSWORD)
         device = BuildConfig.COUCH_DEVICE
         sourceHash = BuildConfig.SOURCE_HASH
+        startWorker()
+        ensureDb()
     }
 
-    /** Fire-and-forget event. */
+    /** Create the DB if missing (idempotent; 412 if it already exists). */
+    fun ensureDb() {
+        scope.launch { ensureDbBlocking() }
+    }
+
+    /** Fire-and-forget event. Safe to call from the main / gesture thread. */
     fun event(type: String, payload: Map<String, Any?> = emptyMap()) {
-        val ep = endpoint ?: return
-        val doc = baseDoc(type, payload)
-        scope.launch { post(ep, doc) }
+        if (endpoint == null) return
+        queue.add(
+            PendingEvent(
+                type = type,
+                payload = if (payload.isEmpty()) emptyMap() else HashMap(payload),
+                ts = Instant.now().toString(),
+            ),
+        )
+        wake.trySend(Unit)
     }
 
     /** Record a crash from an [UncaughtExceptionHandler]. Writes a local file
      *  synchronously (so it survives process death) and then attempts a
-     *  blocking POST — best effort, never rethrows. */
+     *  blocking PUT — best effort, never rethrows. */
     fun reportCrash(thread: Thread, throwable: Throwable) {
         val payload = JSONObject().apply {
             put("thread", thread.name)
@@ -86,19 +116,14 @@ object Telemetry {
             put("message", throwable.message ?: "")
             put("stack", throwable.stackTraceToString())
         }
-        val doc = baseDoc("crash", null).apply {
-            // Deterministic-ish id so a re-flush after a reboot is idempotent.
+        val doc = baseDoc("crash", ts = Instant.now().toString(), payloadJson = payload).apply {
             put("_id", "crash-${System.currentTimeMillis()}-${newId()}")
-            put("payload", payload)
         }
-        // 1. Persist locally (synchronous, reliable).
         runCatching {
             val f = File(filesDir, CRASH_FILE)
             f.parentFile?.mkdirs()
             f.writeText(doc.toString())
         }
-        // 2. Best-effort synchronous upload by _id (idempotent — a later
-        //    flushPendingCrash re-PUT of the same _id just 409s).
         val ep = endpoint
         if (ep != null) {
             val id = doc.optString("_id")
@@ -116,7 +141,6 @@ object Telemetry {
             if (!f.exists()) return@launch
             runCatching {
                 val doc = JSONObject(f.readText())
-                // PUT by _id so a duplicate (already flushed) just 409s.
                 val id = doc.optString("_id", "crash-${newId()}")
                 putDoc("$ep/${enc(id)}", doc)
             }
@@ -124,13 +148,52 @@ object Telemetry {
         }
     }
 
-    private fun baseDoc(type: String, payload: Map<String, Any?>?): JSONObject {
+    private fun startWorker() {
+        if (!workerStarted.compareAndSet(false, true)) return
+        scope.launch {
+            for (signal in wake) {
+                delay(COALESCE_MS)
+                flushQueue()
+            }
+        }
+    }
+
+    private fun flushQueue() {
+        val ep = endpoint ?: return
+        while (true) {
+            val batch = ArrayList<PendingEvent>(MAX_BATCH)
+            while (batch.size < MAX_BATCH) {
+                val next = queue.poll() ?: break
+                batch.add(next)
+            }
+            if (batch.isEmpty()) return
+            if (!postBulk(ep, batch)) {
+                for (e in batch) post(ep, docFrom(e))
+            }
+        }
+    }
+
+    private fun ensureDbBlocking() {
+        val ep = endpoint ?: return
+        runCatching {
+            val req = Request.Builder().url(ep)
+                .header("Authorization", authHeader)
+                .put(EMPTY_BODY.toRequestBody(JSON))
+                .build()
+            client.newCall(req).execute().close()
+        }
+    }
+
+    private fun docFrom(event: PendingEvent): JSONObject =
+        baseDoc(event.type, event.ts, toJson(event.payload).takeIf { event.payload.isNotEmpty() })
+
+    private fun baseDoc(type: String, ts: String, payloadJson: JSONObject?): JSONObject {
         val doc = JSONObject()
-        if (payload != null) doc.put("payload", toJson(payload))
+        if (payloadJson != null) doc.put("payload", payloadJson)
         doc.put("type", type)
         doc.put("device", device)
         doc.put("session", session)
-        doc.put("ts", Instant.now().toString())
+        doc.put("ts", ts)
         doc.put("source_hash", sourceHash)
         doc.put("version_name", BuildConfig.VERSION_NAME)
         doc.put("version_code", BuildConfig.VERSION_CODE)
@@ -151,16 +214,34 @@ object Telemetry {
         return o
     }
 
+    private fun postBulk(urlBase: String, batch: List<PendingEvent>): Boolean {
+        val docs = JSONArray()
+        for (e in batch) docs.put(docFrom(e))
+        val body = JSONObject().put("docs", docs)
+        var code = httpPost("$urlBase/_bulk_docs", body) ?: return false
+        if (code == 404) {
+            ensureDbBlocking()
+            code = httpPost("$urlBase/_bulk_docs", body) ?: return false
+        }
+        return code in 200..299
+    }
+
     private fun post(url: String, doc: JSONObject) {
-        runCatching {
-            val req = Request.Builder().url(url)
-                .header("Authorization", authHeader)
-                .header("Content-Type", "application/json; charset=utf-8")
-                .post(doc.toString().toRequestBody(JSON))
-                .build()
-            client.newCall(req).execute().close()
+        var code = httpPost(url, doc) ?: return
+        if (code == 404) {
+            ensureDbBlocking()
+            httpPost(url, doc)
         }
     }
+
+    private fun httpPost(url: String, doc: JSONObject): Int? = runCatching {
+        val req = Request.Builder().url(url)
+            .header("Authorization", authHeader)
+            .header("Content-Type", "application/json; charset=utf-8")
+            .post(doc.toString().toRequestBody(JSON))
+            .build()
+        client.newCall(req).execute().use { it.code }
+    }.getOrNull()
 
     private fun putDoc(url: String, doc: JSONObject) {
         runCatching {
@@ -181,5 +262,12 @@ object Telemetry {
 
     private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
 
+    private data class PendingEvent(
+        val type: String,
+        val payload: Map<String, Any?>,
+        val ts: String,
+    )
+
     private val JSON = "application/json; charset=utf-8".toMediaType()
+    private const val EMPTY_BODY = ""
 }

@@ -40,13 +40,13 @@ object AgendaNotifier {
 
     /** Post a notification for each agenda entry due within [withinMs] of now,
      *  capped at [MAX]. Idempotent within a run via stable IDs. */
-    fun notifyDue(context: Context, source: com.connor.notes.NotesApp, withinMs: Long = 60 * 60 * 1000L) {
+    suspend fun notifyDue(context: Context, source: com.connor.notes.NotesApp, withinMs: Long = 60 * 60 * 1000L) {
         ensureChannel(context)
         if (!hasPermission(context)) return
         val sync = source.sync ?: return
         val now = Calendar.getInstance()
         val horizon = now.timeInMillis + withinMs
-        val notes = runCatching { kotlinx.coroutines.runBlocking { sync.listNotes() } }.getOrNull() ?: return
+        val notes = runCatching { sync.listNotes() }.getOrNull() ?: return
         var count = 0
         for (note in notes) {
             if (count >= MAX) break

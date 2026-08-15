@@ -700,7 +700,7 @@ private fun highlightOrg(text: String, colors: OrgColors): AnnotatedString = bui
         append(line)
         when {
             line.startsWith("*") -> {
-                val starsLen = (Regex("^\\*+").find(line)?.value?.length ?: 1)
+                val starsLen = (HEADLINE_STARS.find(line)?.value?.length ?: 1)
                 val level = starsLen
                 val lc = colors.levelColor(level)
                 addStyle(SpanStyle(color = lc), start, start + line.length)
@@ -727,17 +727,17 @@ private fun highlightOrg(text: String, colors: OrgColors): AnnotatedString = bui
 }
 
 private fun AnnotatedString.Builder.highlightInline(line: String, start: Int, colors: OrgColors) {
-    for (m in Regex("\\[\\[[^\\]]*\\]\\]").findAll(line)) {
+    for (m in ORG_LINK.findAll(line)) {
         addStyle(SpanStyle(color = colors.linkColor), start + m.range.first, start + m.range.last + 1)
     }
-    for (m in Regex("[<\\[]\\d{4}-\\d{2}-\\d{2}[^>\\]]*[>\\]]").findAll(line)) {
+    for (m in ORG_DATE.findAll(line)) {
         addStyle(SpanStyle(color = colors.dateColor), start + m.range.first, start + m.range.last + 1)
     }
     // verbatim =…= and code ~…~
-    for (m in Regex("=[^=\\s][^=]*[^=\\s]=").findAll(line)) {
+    for (m in ORG_VERBATIM.findAll(line)) {
         addStyle(SpanStyle(color = colors.codeColor), start + m.range.first, start + m.range.last + 1)
     }
-    for (m in Regex("~[^~\\s][^~]*[^~\\s]~").findAll(line)) {
+    for (m in ORG_CODE.findAll(line)) {
         addStyle(SpanStyle(color = colors.codeColor), start + m.range.first, start + m.range.last + 1)
     }
 }
@@ -746,3 +746,9 @@ private fun isDoneKeyword(kw: String): Boolean =
     kw.equals("DONE", true) || kw.contains("DONE", true) ||
         kw.contains("COMPLETE", true) || kw.contains("CANCEL", true) ||
         kw.contains("ARCHIVE", true)
+
+private val HEADLINE_STARS = Regex("^\\*+")
+private val ORG_LINK = Regex("\\[\\[[^\\]]*\\]\\]")
+private val ORG_DATE = Regex("[<\\[]\\d{4}-\\d{2}-\\d{2}[^>\\]]*[>\\]]")
+private val ORG_VERBATIM = Regex("=[^=\\s][^=]*[^=\\s]=")
+private val ORG_CODE = Regex("~[^~\\s][^~]*[^~\\s]~")
