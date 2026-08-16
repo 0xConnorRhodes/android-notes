@@ -3,6 +3,7 @@ package com.connor.notes.ui.editor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -13,6 +14,12 @@ class ListContinuationTest {
     @Test fun continuesUnorderedDash() {
         val c = listContinuationFor("- item 1") as ListContinuation.Continue
         assertEquals("- ", c.prefix)
+    }
+
+    @Test fun continuesItemWithTrailingSpace() {
+        val c = listContinuationFor("- item ") as ListContinuation.Continue
+        assertEquals("- ", c.prefix)
+        assertEquals("- [ ] ", (listContinuationFor("- [ ] buy milk ") as ListContinuation.Continue).prefix)
     }
 
     @Test fun continuesIndentation() {
@@ -210,5 +217,157 @@ class ListContinuationTest {
         val out = continueList(prev, enter(prev))
         assertEquals("\n", out?.text)
         assertEquals(0, out?.selection?.start)
+    }
+
+    /** Gboard auto-space / voice dictation: trailing space is *replaced* by
+     *  `\n` (length unchanged), not inserted after it. The old +1-at-caret
+     *  detector rejected this, so Enter on `- item ` produced a bare blank
+     *  line. */
+    @Test fun continueListReplacesTrailingSpaceWithNewline() {
+        val prev = tf("- item ", 7)
+        val out = continueList(prev, replaceTrailingWsWithNl(prev))
+        assertEquals("- item\n- ", out?.text)
+        assertEquals(9, out?.selection?.start)
+    }
+
+    @Test fun continueListReplacesTrailingSpaceOnCheckbox() {
+        val prev = tf("- [ ] buy milk ", 15)
+        val out = continueList(prev, replaceTrailingWsWithNl(prev))
+        assertEquals("- [ ] buy milk\n- [ ] ", out?.text)
+        assertEquals(21, out?.selection?.start)
+    }
+
+    @Test fun continueListReplacesTrailingSpaceOnOrdered() {
+        val prev = tf("1. first ", 9)
+        val out = continueList(prev, replaceTrailingWsWithNl(prev))
+        assertEquals("1. first\n2. ", out?.text)
+    }
+
+    @Test fun continueListReplacesTrailingSpaceBeforeFileNewline() {
+        val prev = tf("- item \n", 7)
+        val out = continueList(prev, replaceTrailingWsWithNl(prev))
+        assertEquals("- item\n- \n", out?.text)
+    }
+
+    @Test fun continueListReplacesMultipleTrailingSpaces() {
+        val prev = tf("- item  ", 8)
+        val out = continueList(prev, replaceTrailingWsWithNl(prev))
+        assertEquals("- item\n- ", out?.text)
+    }
+
+    @Test fun continueListReplacesNbspWithNewline() {
+        val prev = tf("- item\u00A0", 7)
+        val out = continueList(prev, replaceTrailingWsWithNl(prev))
+        assertEquals("- item\n- ", out?.text)
+    }
+
+    /** Classic insert of `\n` *after* a trailing space (length +1) must
+     *  still continue — the completed line is `- item `, which is not empty. */
+    @Test fun continueListKeepsTrailingSpaceOnClassicInsert() {
+        val prev = tf("- item ", 7)
+        val out = continueList(prev, enter(prev))
+        assertEquals("- item \n- ", out?.text)
+    }
+
+    /** `commitText` sometimes leaves the caret *on* the newline instead of
+     *  after it. We must not require next.selection == p+1. */
+    @Test fun continueListWhenImeLeavesCaretOnNewline() {
+        val prev = tf("- item", 6)
+        val next = tf("- item\n", 6) // caret not advanced
+        val out = continueList(prev, next)
+        assertEquals("- item\n- ", out?.text)
+        assertEquals(9, out?.selection?.start)
+    }
+
+    @Test fun continueListWhenImeLeavesCaretOnNewlineAfterCheckbox() {
+        val prev = tf("- [ ] buy milk", 14)
+        val next = tf("- [ ] buy milk\n", 14)
+        val out = continueList(prev, next)
+        assertEquals("- [ ] buy milk\n- [ ] ", out?.text)
+    }
+
+    /** Voice dictation composing span: `"milk "` → `"milk\n"` (space replaced
+     *  inside the composition, caret at end). */
+    @Test fun continueListCompositionReplacesTrailingSpace() {
+        val prev = TextFieldValue(
+            "- [ ] milk ",
+            TextRange(11),
+            TextRange(6, 11), // composing "milk "
+        )
+        val next = TextFieldValue("- [ ] milk\n", TextRange(11))
+        val out = continueList(prev, next)
+        assertEquals("- [ ] milk\n- [ ] ", out?.text)
+        assertEquals(17, out?.selection?.start)
+    }
+
+    /** IME inserts `\n` plus a following space (auto-space on the new line).
+     *  Eat that space; our prefix already ends with one. */
+    @Test fun continueListEatsImeSpaceAfterNewline() {
+        val prev = tf("- item", 6)
+        val next = tf("- item\n ", 8)
+        val out = continueList(prev, next)
+        assertEquals("- item\n- ", out?.text)
+        assertEquals(9, out?.selection?.start)
+    }
+
+    @Test fun continueListCrlfInsert() {
+        val prev = tf("- item", 6)
+        val next = tf("- item\r\n", 8)
+        val out = continueList(prev, next)
+        assertEquals("- item\r\n- ", out?.text)
+    }
+
+    @Test fun continueListExitReplacesTrailingSpaceOnEmptyCheckbox() {
+        val prev = tf("- [ ] ", 6)
+        val out = continueList(prev, replaceTrailingWsWithNl(prev))
+        assertEquals("", out?.text)
+        assertEquals(0, out?.selection?.start)
+    }
+
+    @Test fun continueListStillNoOpOnPlainLineWithTrailingSpace() {
+        val prev = tf("just text ", 10)
+        assertNull(continueList(prev, replaceTrailingWsWithNl(prev)))
+        assertNull(continueList(prev, enter(prev)))
+    }
+
+    // ---- miss telemetry: fire only when a list-Enter slipped through ----
+
+    @Test fun missPayloadNullWhenContinuationApplied() {
+        val prev = tf("- item", 6)
+        assertNull(listContinuationMissPayload(prev, enter(prev)))
+        val spaced = tf("- item ", 7)
+        assertNull(listContinuationMissPayload(spaced, replaceTrailingWsWithNl(spaced)))
+        val box = tf("- [ ] buy milk ", 15)
+        assertNull(listContinuationMissPayload(box, replaceTrailingWsWithNl(box)))
+    }
+
+    @Test fun missPayloadNullWhenNotAListLine() {
+        val prev = tf("just text", 9)
+        assertNull(listContinuationMissPayload(prev, enter(prev)))
+    }
+
+    @Test fun missPayloadOnCapitalizeAndNewline() {
+        // IME recommitted the last word with different casing *and* a newline
+        // — not a shape we rewrite, but it *is* a missed list-Enter we want
+        // in telemetry (codepoints of the hunk, not the rest of the note).
+        val prev = tf("- item", 6)
+        val next = tf("- Item\n", 7)
+        val payload = listContinuationMissPayload(prev, next)
+        assertNotNull(payload)
+        assertEquals("list", payload!!["kind"])
+        assertEquals("detect_null", payload["reason"])
+        @Suppress("UNCHECKED_CAST")
+        val inserted = payload["inserted_cp"] as List<Int>
+        assertEquals(true, inserted.contains('\n'.code))
+    }
+
+    /** Simulate the IME replacing trailing horizontal ws before the caret
+     *  with a single `\n` (Gboard auto-space / voice-dictation Enter). */
+    private fun replaceTrailingWsWithNl(prev: TextFieldValue): TextFieldValue {
+        val p = prev.selection.end
+        var ws = p
+        while (ws > 0 && isHorizontalWs(prev.text[ws - 1])) ws--
+        val next = prev.text.substring(0, ws) + "\n" + prev.text.substring(p)
+        return TextFieldValue(next, TextRange(ws + 1, ws + 1))
     }
 }

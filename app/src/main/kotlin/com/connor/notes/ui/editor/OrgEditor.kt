@@ -84,6 +84,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.document.OrgColors
 import com.connor.notes.ui.document.orgColors
 import java.util.Calendar
@@ -153,8 +154,17 @@ fun OrgEditor(
         if (tv.text != fieldValue.text) {
             // List continuation: pressing Enter at the end of a list item
             // carries the indentation + bullet (and checkbox, if any) onto
-            // the new line.
-            val effective = continueList(fieldValue, tv) ?: tv
+            // the new line. Gboard / voice dictation often does not report
+            // Enter as a pure +1 `\n` at the caret — continueList handles
+            // those IME shapes; a miss still emits telemetry so the next
+            // failure is diagnosable.
+            val continued = continueList(fieldValue, tv)
+            if (continued == null) {
+                listContinuationMissPayload(fieldValue, tv)?.let {
+                    Telemetry.event("list_cont_miss", it)
+                }
+            }
+            val effective = continued ?: tv
             val now = System.currentTimeMillis()
             if (now - lastPushMs > 400) pushHistory()
             lastPushMs = now
@@ -636,28 +646,145 @@ internal fun nextMarker(marker: String): String {
     return "${n + 1}$punct"
 }
 
+/** Horizontal padding IMEs leave after a word (auto-space, NBSP / ZWSP from
+ *  voice dictation). Newlines are excluded — those are Enter, not padding. */
+internal fun isHorizontalWs(c: Char): Boolean = when (c) {
+    '\n', '\r', '\u2028', '\u2029' -> false
+    else -> c.isWhitespace() || c == '\u200B' || c == '\u200C' || c == '\u200D' || c == '\uFEFF'
+}
+
+/** Where a single Enter landed in [next], relative to [prev]. */
+internal data class NewlineInsert(
+    /** Index of the newline character in [next]. */
+    val newlineAt: Int,
+    /** First index in [next] after the newline and any IME-inserted
+     *  horizontal ws on the new line. The list prefix is spliced here. */
+    val spliceAt: Int,
+    /** Exclusive end of the completed line in [prev] (trailing horizontal
+     *  ws that the IME ate is already stripped). */
+    val completedEnd: Int,
+    /** Exclusive end of the replaced region in [prev] (caret / composition
+     *  end). Exit rebuilds from [prev] using this so the newline is dropped. */
+    val replacedEnd: Int,
+)
+
+/** True for `\n`, Unicode line/paragraph separators, or `\r\n`'s `\n`. */
+internal fun isNewlineChar(c: Char): Boolean =
+    c == '\n' || c == '\u2028' || c == '\u2029'
+
+/**
+ * Detect Enter around the caret even when the IME didn't report it as a
+ * pure +1 `\n` insertion:
+ *
+ *  - Gboard auto-space / voice dictation often *replaces* trailing
+ *    horizontal whitespace with a newline (length unchanged).
+ *  - `commitText` may leave the caret on the newline instead of after it.
+ *  - Voice typing may replace the composing span (`"milk "` → `"milk\n"`).
+ *  - Some IMEs insert `\r\n` or `\n` plus a following space.
+ *
+ * The replace range is taken from [prev]'s caret (plus trailing horizontal
+ * ws on that line) and, if that doesn't parse as Enter, the composing span.
+ * We never first-diff the two strings: a note saved with a trailing newline
+ * means an inserted `\n` can land right before an existing `\n`, and a naive
+ * first-diff can't tell them apart.
+ */
+internal fun detectNewlineInsert(prev: TextFieldValue, next: TextFieldValue): NewlineInsert? {
+    val t = prev.text
+    val selMin = minOf(prev.selection.start, prev.selection.end).coerceIn(0, t.length)
+    val selMax = maxOf(prev.selection.start, prev.selection.end).coerceIn(0, t.length)
+    val lineStart = if (selMax == 0) 0
+        else t.lastIndexOf('\n', selMax - 1).let { if (it < 0) 0 else it + 1 }
+    var wsStart = selMax
+    while (wsStart > lineStart && isHorizontalWs(t[wsStart - 1])) wsStart--
+
+    val ranges = ArrayList<Pair<Int, Int>>(4)
+    ranges.add(wsStart to selMax)
+    if (selMin != selMax) ranges.add(selMin to selMax)
+    prev.composition?.let { comp ->
+        val a = minOf(comp.start, comp.end).coerceIn(0, t.length)
+        val b = maxOf(comp.start, comp.end).coerceIn(0, t.length)
+        ranges.add(a to b)
+        ranges.add(a to maxOf(b, selMax))
+    }
+    val seen = HashSet<Pair<Int, Int>>()
+    for (range in ranges) {
+        if (!seen.add(range)) continue
+        interpretReplaceAsEnter(t, next.text, range.first, range.second)?.let { return it }
+    }
+    return null
+}
+
+/** [start, end) in [prev] was replaced by some [inserted] in [next]. Parse
+ *  that as a single newline (optionally eating trailing horizontal ws, and
+ *  optionally replaying the non-ws prefix of the replaced span — the
+ *  composing-span `"milk "` → `"milk\n"` shape). */
+internal fun interpretReplaceAsEnter(
+    prev: String,
+    next: String,
+    start: Int,
+    end: Int,
+): NewlineInsert? {
+    if (start < 0 || end > prev.length || start > end) return null
+    val prefix = prev.substring(0, start)
+    val suffix = prev.substring(end)
+    if (next.length < prefix.length + suffix.length) return null
+    if (!next.startsWith(prefix)) return null
+    val suffixAt = next.length - suffix.length
+    if (suffixAt < prefix.length) return null
+    if (next.substring(suffixAt) != suffix) return null
+    val deleted = prev.substring(start, end)
+    val inserted = next.substring(prefix.length, suffixAt)
+    val parsed = parseEnterInsertion(deleted, inserted) ?: return null
+    return NewlineInsert(
+        newlineAt = prefix.length + parsed.nlIndex,
+        spliceAt = prefix.length + parsed.spliceIndex,
+        completedEnd = start + parsed.keptDeletedLen,
+        replacedEnd = end,
+    )
+}
+
+internal data class ParsedEnter(
+    val nlIndex: Int,
+    val spliceIndex: Int,
+    val keptDeletedLen: Int,
+)
+
+/** [inserted] is a single newline (optionally `\r\n` / U+2028 / U+2029),
+ *  optionally preceded by the non-ws prefix of [deleted] and optionally
+ *  followed by horizontal ws the IME put on the new line. [deleted] is that
+ *  same prefix plus only horizontal ws. */
+internal fun parseEnterInsertion(deleted: String, inserted: String): ParsedEnter? {
+    val nl = inserted.indexOfFirst { isNewlineChar(it) }
+    if (nl < 0) return null
+    if (inserted.indexOfFirst(nl + 1) { isNewlineChar(it) } >= 0) return null
+    val before = inserted.substring(0, nl).removeSuffix("\r")
+    val after = inserted.substring(nl + 1)
+    if (after.any { !isHorizontalWs(it) }) return null
+    if (!deleted.startsWith(before)) return null
+    val dropped = deleted.substring(before.length)
+    if (dropped.any { !isHorizontalWs(it) }) return null
+    return ParsedEnter(
+        nlIndex = nl,
+        spliceIndex = inserted.length,
+        keptDeletedLen = before.length,
+    )
+}
+
+private fun String.indexOfFirst(from: Int, predicate: (Char) -> Boolean): Int {
+    for (i in from until length) if (predicate(this[i])) return i
+    return -1
+}
+
 /** When the user inserts a single newline, if the just-completed line was a
  *  list item, carry its indentation + marker (and `[ ] ` for checkbox items)
  *  onto the new line (so nested lists keep their indentation). An empty
  *  bullet or checkbox-only line is unwound instead.
  *
- *  The insertion point is taken from [TextFieldValue.selection] of [prev]
- *  (the caret *before* Enter) rather than by diffing the two strings: a note
- *  saved with a trailing newline means an inserted '\n' can land right before
- *  an existing '\n', and a naive first-diff can't tell them apart, so it
- *  would wrongly reject the continuation (no bullet on the new line). */
+ *  Enter is detected by [detectNewlineInsert], not by requiring a pure +1
+ *  `\n` at the caret — see that function for the IME shapes this covers. */
 internal fun continueList(prev: TextFieldValue, next: TextFieldValue): TextFieldValue? {
-    // Enter is exactly one '\n' inserted at the (collapsed) caret.
-    if (!prev.selection.collapsed) return null
-    val p = prev.selection.end
-    if (next.text.length != prev.text.length + 1) return null
-    if (next.text[p] != '\n') return null
-    // pure single-char insertion at p (reject e.g. a replace that happened to net +1)
-    if (next.text.substring(0, p) != prev.text.substring(0, p)) return null
-    if (next.text.substring(p + 1) != prev.text.substring(p)) return null
-    val sel = next.selection
-    if (!sel.collapsed || sel.start != p + 1) return null
-
+    val insert = detectNewlineInsert(prev, next) ?: return null
+    val p = insert.completedEnd
     val lineStart = if (p == 0) 0
         else prev.text.lastIndexOf('\n', p - 1).let { if (it < 0) 0 else it + 1 }
     val completed = prev.text.substring(lineStart, p)
@@ -665,16 +792,75 @@ internal fun continueList(prev: TextFieldValue, next: TextFieldValue): TextField
         null -> null
         is ListContinuation.Exit -> {
             // Remove the marker (keep indent) and drop the newline.
-            val cleaned = prev.text.substring(0, lineStart) + c.keepIndent + prev.text.substring(p)
+            val cleaned = prev.text.substring(0, lineStart) + c.keepIndent +
+                prev.text.substring(insert.replacedEnd)
             val caret = lineStart + c.keepIndent.length
             TextFieldValue(cleaned, TextRange(caret, caret))
         }
         is ListContinuation.Continue -> {
-            val out = next.text.substring(0, p + 1) + c.prefix + next.text.substring(p + 1)
-            val caret = p + 1 + c.prefix.length
+            val out = next.text.substring(0, insert.newlineAt + 1) + c.prefix +
+                next.text.substring(insert.spliceAt)
+            val caret = insert.newlineAt + 1 + c.prefix.length
             TextFieldValue(out, TextRange(caret, caret))
         }
     }
+}
+
+/**
+ * If a newline was added on a list item but [continueList] did not rewrite
+ * it, return a privacy-preserving payload for `list_cont_miss` telemetry.
+ * Hunks are codepoints of the *diff*, not the note body — enough to see
+ * NBSP vs space vs composing-span recommit, not enough to reconstruct the
+ * line. Returns null when this isn't a missed list-Enter.
+ */
+internal fun listContinuationMissPayload(
+    prev: TextFieldValue,
+    next: TextFieldValue,
+): Map<String, Any?>? {
+    if (continueList(prev, next) != null) return null
+    val prevNl = prev.text.count { isNewlineChar(it) }
+    val nextNl = next.text.count { isNewlineChar(it) }
+    if (nextNl != prevNl + 1) return null
+    val selMax = maxOf(prev.selection.start, prev.selection.end).coerceIn(0, prev.text.length)
+    val lineStart = if (selMax == 0) 0
+        else prev.text.lastIndexOf('\n', selMax - 1).let { if (it < 0) 0 else it + 1 }
+    val rawLine = prev.text.substring(lineStart, selMax)
+    val trimmed = rawLine.trimEnd { isHorizontalWs(it) }
+    val kind = listContinuationFor(trimmed) ?: listContinuationFor(rawLine) ?: return null
+    val (deleted, inserted) = diffHunks(prev.text, next.text)
+    val kindStr = when (kind) {
+        is ListContinuation.Continue ->
+            if (kind.prefix.contains('[')) "checkbox" else "list"
+        is ListContinuation.Exit -> "exit"
+    }
+    return mapOf(
+        "kind" to kindStr,
+        "delta" to (next.text.length - prev.text.length),
+        "prev_sel" to "${prev.selection.start}:${prev.selection.end}",
+        "next_sel" to "${next.selection.start}:${next.selection.end}",
+        "prev_comp" to prev.composition?.let { "${it.start}:${it.end}" },
+        "next_comp" to next.composition?.let { "${it.start}:${it.end}" },
+        "trailing_hs" to (rawLine.length - trimmed.length),
+        "inserted_cp" to inserted.map { it.code }.take(24),
+        "deleted_cp" to deleted.map { it.code }.take(24),
+        "reason" to "detect_null",
+    )
+}
+
+/** First differing interior hunk. Overlapping identical `\n`s can pin the
+ *  split on the *pre-existing* newline; that's fine for telemetry (the
+ *  hunks still show what the IME changed). */
+internal fun diffHunks(prev: String, next: String): Pair<String, String> {
+    var i = 0
+    val minLen = minOf(prev.length, next.length)
+    while (i < minLen && prev[i] == next[i]) i++
+    var pe = prev.length
+    var ne = next.length
+    while (pe > i && ne > i && prev[pe - 1] == next[ne - 1]) {
+        pe--
+        ne--
+    }
+    return prev.substring(i, pe) to next.substring(i, ne)
 }
 
 private fun lineRangeFor(text: String, a: Int, b: Int): Pair<Int, Int> {
