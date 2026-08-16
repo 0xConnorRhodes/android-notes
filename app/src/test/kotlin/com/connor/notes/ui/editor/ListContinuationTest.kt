@@ -310,6 +310,36 @@ class ListContinuationTest {
         assertEquals(9, out?.selection?.start)
     }
 
+    /** Phone telemetry 2026-08-16T17:49:07 (v48, voice dictation on a
+     *  checkbox): IME inserted SPACE+NEWLINE in one edit (`inserted_cp=
+     *  [32,10]`, delta=2, trailing_hs=0, composing span on the last word).
+     *  The previous detector only allowed extra ws *after* the newline. */
+    @Test fun continueListImeInsertsSpaceThenNewline() {
+        val prev = tf("- [ ] buy milk", 14)
+        val next = tf("- [ ] buy milk \n", 16)
+        val out = continueList(prev, next)
+        assertEquals("- [ ] buy milk \n- [ ] ", out?.text)
+        assertEquals(22, out?.selection?.start)
+    }
+
+    @Test fun continueListImeInsertsSpaceThenNewlineWithComposition() {
+        val prev = TextFieldValue(
+            "- [ ] buy milk",
+            TextRange(14),
+            TextRange(8, 14), // composing span on the last word
+        )
+        val next = TextFieldValue("- [ ] buy milk \n", TextRange(16))
+        val out = continueList(prev, next)
+        assertEquals("- [ ] buy milk \n- [ ] ", out?.text)
+    }
+
+    @Test fun continueListImeInsertsSpaceThenNewlineOnPlainBullet() {
+        val prev = tf("- item", 6)
+        val next = tf("- item \n", 8)
+        val out = continueList(prev, next)
+        assertEquals("- item \n- ", out?.text)
+    }
+
     @Test fun continueListCrlfInsert() {
         val prev = tf("- item", 6)
         val next = tf("- item\r\n", 8)
@@ -339,6 +369,8 @@ class ListContinuationTest {
         assertNull(listContinuationMissPayload(spaced, replaceTrailingWsWithNl(spaced)))
         val box = tf("- [ ] buy milk ", 15)
         assertNull(listContinuationMissPayload(box, replaceTrailingWsWithNl(box)))
+        val spaceNl = tf("- [ ] buy milk", 14)
+        assertNull(listContinuationMissPayload(spaceNl, tf("- [ ] buy milk \n", 16)))
     }
 
     @Test fun missPayloadNullWhenNotAListLine() {

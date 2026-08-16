@@ -660,11 +660,9 @@ internal data class NewlineInsert(
     /** First index in [next] after the newline and any IME-inserted
      *  horizontal ws on the new line. The list prefix is spliced here. */
     val spliceAt: Int,
-    /** Exclusive end of the completed line in [prev] (trailing horizontal
-     *  ws that the IME ate is already stripped). */
-    val completedEnd: Int,
     /** Exclusive end of the replaced region in [prev] (caret / composition
-     *  end). Exit rebuilds from [prev] using this so the newline is dropped. */
+     *  end). The completed line is `prev[lineStart, replacedEnd)`; Exit
+     *  rebuilds from [prev] using this so the newline is dropped. */
     val replacedEnd: Int,
 )
 
@@ -680,7 +678,8 @@ internal fun isNewlineChar(c: Char): Boolean =
  *    horizontal whitespace with a newline (length unchanged).
  *  - `commitText` may leave the caret on the newline instead of after it.
  *  - Voice typing may replace the composing span (`"milk "` → `"milk\n"`).
- *  - Some IMEs insert `\r\n` or `\n` plus a following space.
+ *  - Some IMEs insert `\r\n`, `\n` plus a following space, or auto-space
+ *    *then* newline (`" \n"` — Gboard voice typing on Enter).
  *
  * The replace range is taken from [prev]'s caret (plus trailing horizontal
  * ws on that line) and, if that doesn't parse as Enter, the composing span.
@@ -738,7 +737,6 @@ internal fun interpretReplaceAsEnter(
     return NewlineInsert(
         newlineAt = prefix.length + parsed.nlIndex,
         spliceAt = prefix.length + parsed.spliceIndex,
-        completedEnd = start + parsed.keptDeletedLen,
         replacedEnd = end,
     )
 }
@@ -746,13 +744,15 @@ internal fun interpretReplaceAsEnter(
 internal data class ParsedEnter(
     val nlIndex: Int,
     val spliceIndex: Int,
-    val keptDeletedLen: Int,
 )
 
-/** [inserted] is a single newline (optionally `\r\n` / U+2028 / U+2029),
- *  optionally preceded by the non-ws prefix of [deleted] and optionally
- *  followed by horizontal ws the IME put on the new line. [deleted] is that
- *  same prefix plus only horizontal ws. */
+/** [inserted] is a single newline (optionally `\r\n` / U+2028 / U+2029).
+ *  Horizontal ws may be added or dropped on either side of that newline —
+ *  Gboard voice typing commits auto-space *and* Enter together as `" \n"`
+ *  (telemetry `inserted_cp=[32,10]`), which is not a prefix of [deleted].
+ *  The non-ws core of the text before the newline must equal the non-ws
+ *  core of [deleted]; anything else (a pasted word, a capitalization
+ *  change) is not Enter. */
 internal fun parseEnterInsertion(deleted: String, inserted: String): ParsedEnter? {
     val nl = inserted.indexOfFirst { isNewlineChar(it) }
     if (nl < 0) return null
@@ -760,13 +760,12 @@ internal fun parseEnterInsertion(deleted: String, inserted: String): ParsedEnter
     val before = inserted.substring(0, nl).removeSuffix("\r")
     val after = inserted.substring(nl + 1)
     if (after.any { !isHorizontalWs(it) }) return null
-    if (!deleted.startsWith(before)) return null
-    val dropped = deleted.substring(before.length)
-    if (dropped.any { !isHorizontalWs(it) }) return null
+    val beforeCore = before.trimEnd(::isHorizontalWs)
+    val deletedCore = deleted.trimEnd(::isHorizontalWs)
+    if (beforeCore != deletedCore) return null
     return ParsedEnter(
         nlIndex = nl,
         spliceIndex = inserted.length,
-        keptDeletedLen = before.length,
     )
 }
 
@@ -784,7 +783,7 @@ private fun String.indexOfFirst(from: Int, predicate: (Char) -> Boolean): Int {
  *  `\n` at the caret — see that function for the IME shapes this covers. */
 internal fun continueList(prev: TextFieldValue, next: TextFieldValue): TextFieldValue? {
     val insert = detectNewlineInsert(prev, next) ?: return null
-    val p = insert.completedEnd
+    val p = insert.replacedEnd
     val lineStart = if (p == 0) 0
         else prev.text.lastIndexOf('\n', p - 1).let { if (it < 0) 0 else it + 1 }
     val completed = prev.text.substring(lineStart, p)
