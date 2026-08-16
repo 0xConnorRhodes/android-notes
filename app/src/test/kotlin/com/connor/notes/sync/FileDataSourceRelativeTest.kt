@@ -44,4 +44,22 @@ class FileDataSourceRelativeTest {
 
         assertEquals("project/a.org", resolved.relativePath)
     }
+
+    @Test
+    fun atOpensExistingDailyNoteWithoutSyncEngine() = runBlocking {
+        // Cold-start Daily Note shortcut: CouchSync is still null, but the
+        // file is already on disk from a previous sync. FileDataSource.at
+        // must still produce a readable source — gating on sync is what
+        // showed "No data source".
+        val root = tmp.newFolder("notes")
+        val dn = File(root, "dn").apply { mkdirs() }
+        File(dn, "260816.org").writeText("* today\n")
+
+        val src = FileDataSource.at("dn/260816.org", root, sync = null)
+
+        assertEquals("dn/260816.org", src.relativePath)
+        assertEquals(File(dn, "260816.org"), src.file)
+        assertEquals("* today\n", src.content())
+        assertEquals(null, src.sync)
+    }
 }

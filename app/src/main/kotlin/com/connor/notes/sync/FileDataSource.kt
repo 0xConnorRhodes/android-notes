@@ -19,7 +19,10 @@ import java.time.Instant
 class FileDataSource(
     val relativePath: String,
     val file: File,
-    val sync: CouchSync?,
+    /** The CouchDB engine, or null on cold start before [CouchSync.create]
+     *  finishes. Reads/writes still hit [file]; assign this once the engine
+     *  attaches so subsequent writes push and ancestor restore works. */
+    var sync: CouchSync?,
     val rootDir: File? = null,
 ) : DataSource, WritableDataSource {
 
@@ -211,4 +214,15 @@ class FileDataSource(
     override fun toJson() = mapOf(
         "type" to "couch-synced", "name" to name, "id" to id, "path" to relativePath
     )
+
+    companion object {
+        /** Disk-first constructor: the file lives under [notesDir] whether or
+         *  not the sync engine has attached yet. Cold-start shortcuts must
+         *  use this instead of gating on `app.sync != null` — that gate is
+         *  what produced the launcher "Daily Note" → "No data source" error. */
+        fun at(relativePath: String, notesDir: File, sync: CouchSync?): FileDataSource {
+            val dir = sync?.notesDir ?: notesDir
+            return FileDataSource(relativePath, File(dir, relativePath), sync, dir)
+        }
+    }
 }

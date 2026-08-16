@@ -30,7 +30,9 @@ import com.connor.notes.org.replaceNode
 import com.connor.notes.org.resolveTransclusions
 import com.connor.notes.org.withCycledTodo
 import com.connor.notes.org.BibTeX
+import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.FileDataSource
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -60,17 +63,37 @@ data class DocumentUiState(
     val revision: Int = 0,
 )
 
-/** Resolves a [sourceType]/[sourceArg] pair into a concrete [DataSource]. */
+/** Resolves a [sourceType]/[sourceArg] pair into a concrete [DataSource].
+ *
+ *  Couch sources are disk-first: [NotesApp.notesDir] is created synchronously
+ *  in [NotesApp.onCreate], but [NotesApp.sync] is assigned later on a
+ *  background coroutine. Gating on the engine returned null here and the
+ *  Daily Note launcher shortcut showed "No data source" on every cold start. */
 fun resolveSource(context: Context, app: NotesApp, type: String, arg: String): DataSource? {
     return when (type) {
         "asset" -> AssetDataSource(context, arg)
         "web" -> WebDataSource(arg)
         "native" -> NativeDataSource(context, arg, arg.substringAfterLast('/'))
-        "couch" -> {
-            val sync = app.sync ?: return null
-            FileDataSource(arg, sync.localFile(arg), sync, sync.notesDir)
-        }
+        "couch" -> FileDataSource.at(arg, app.notesDir, app.sync)
         else -> null
+    }
+}
+
+/** Attach [NotesApp.sync] to a disk-only [FileDataSource] once the engine is
+ *  up, then run [onReady]. Used so cold-start document/narrow views still
+ *  subscribe to remote auto-reload and so editor writes push. */
+fun FileDataSource.bindEngine(
+    app: NotesApp,
+    scope: CoroutineScope,
+    onReady: suspend (CouchSync) -> Unit = {},
+) {
+    scope.launch {
+        val engine = sync ?: run {
+            app.syncReady.first { it }
+            app.sync
+        } ?: return@launch
+        sync = engine
+        onReady(engine)
     }
 }
 
@@ -91,10 +114,11 @@ class DocumentViewModel(
 
     init {
         load()
-        if (source is FileDataSource) {
-            viewModelScope.launch {
-                source.sync?.remoteFileChanges?.collectLatest { path ->
-                    if (path == source.relativePath) {
+        val src = source
+        if (src is FileDataSource) {
+            src.bindEngine(app, viewModelScope) { engine ->
+                engine.remoteFileChanges.collectLatest { path ->
+                    if (path == src.relativePath) {
                         // View mode: apply the remote file immediately. If a
                         // debounced local save is in flight, wait for it so
                         // merge-on-write can combine both sides first.

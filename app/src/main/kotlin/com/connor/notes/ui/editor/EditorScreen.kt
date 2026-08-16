@@ -10,10 +10,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.connor.notes.NotesApp
 import com.connor.notes.data.WritableDataSource
+import com.connor.notes.sync.FileDataSource
 import com.connor.notes.ui.resolveSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -47,6 +49,15 @@ fun EditorScreen(
     val context = LocalContext.current
     val src = remember(sourceType, sourceArg) { resolveSource(context, app, sourceType, sourceArg) }
     var loaded by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // Cold-start shortcuts resolve a disk-only FileDataSource; attach the
+    // engine when it comes up so autosave actually pushes. Do not key load
+    // on this — the file is already on disk.
+    LaunchedEffect(src) {
+        val fds = src as? FileDataSource ?: return@LaunchedEffect
+        if (fds.sync != null) return@LaunchedEffect
+        app.syncReady.first { it }
+        fds.sync = app.sync
+    }
     LaunchedEffect(src) {
         val name = src?.name ?: "Edit"
         val text = if (src != null) withContext(Dispatchers.IO) { runCatching { src.content() }.getOrDefault("") } else ""

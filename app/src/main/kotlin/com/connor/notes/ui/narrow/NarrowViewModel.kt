@@ -21,6 +21,7 @@ import com.connor.notes.org.sectionForTarget
 import com.connor.notes.org.shouldRefreshNarrowSection
 import com.connor.notes.org.toPlainText
 import com.connor.notes.org.withCycledTodo
+import com.connor.notes.ui.bindEngine
 import com.connor.notes.ui.resolveSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -57,8 +58,8 @@ class NarrowViewModel(
         load()
         val src = source
         if (src is com.connor.notes.sync.FileDataSource) {
-            viewModelScope.launch {
-                src.sync?.remoteFileChanges?.collectLatest { path ->
+            src.bindEngine(app, viewModelScope) { engine ->
+                engine.remoteFileChanges.collectLatest { path ->
                     if (path == src.relativePath) reloadFromDisk()
                 }
             }
