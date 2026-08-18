@@ -54,6 +54,7 @@ import com.connor.notes.data.PreferencesData
 import com.connor.notes.org.TodoEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.ui.FilterData
+import com.connor.notes.ui.document.ImageViewerOverlay
 import com.connor.notes.ui.document.OrgDocumentView
 import com.connor.notes.ui.document.OrgRenderSettings
 import com.connor.notes.ui.document.headlineItemIndex
@@ -213,6 +214,7 @@ private fun AgendaReaderPane(
     val listState: LazyListState = rememberSaveable(docState.path, saver = LazyListState.Saver) {
         LazyListState()
     }
+    var imageViewer by remember(docState.path) { mutableStateOf<String?>(null) }
     val settings = remember(prefs) {
         OrgRenderSettings(
             textScale = prefs.textScale.toFloat(),
@@ -231,6 +233,7 @@ private fun AgendaReaderPane(
         vm.consumeScrollTarget()
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         ReaderHeader(docState = docState, onOpenNote = onOpenNote, onClose = onClose)
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -250,6 +253,7 @@ private fun AgendaReaderPane(
                     onLongPressSection = {},
                     onLinkTap = {},
                     onCheckboxToggle = {},
+                    onImageTap = { imageViewer = it },
                     // Read-only pane: skip the swipe-right-to-cycle-TODO gesture so a
                     // horizontal drag switches the home tab instead.
                     enableSwipeTodo = false,
@@ -258,6 +262,9 @@ private fun AgendaReaderPane(
                 )
             }
         }
+    }
+    // After the pane's own back handling so the overlay's BackHandler wins.
+    imageViewer?.let { ImageViewerOverlay(it) { imageViewer = null } }
     }
 }
 

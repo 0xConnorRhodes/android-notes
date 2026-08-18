@@ -32,6 +32,7 @@ import com.connor.notes.data.PreferencesData
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.rawTitle
 import com.connor.notes.org.targetString
+import com.connor.notes.ui.document.ImageViewerOverlay
 import com.connor.notes.ui.document.OrgRenderSettings
 import com.connor.notes.ui.document.OrgSubtreeView
 import com.connor.notes.ui.editor.OrgEditor
@@ -60,6 +61,7 @@ fun NarrowScreen(
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var draftDirty by remember { mutableStateOf(false) }
+    var imageViewer by remember { mutableStateOf<String?>(null) }
 
     // While the full editor is open it owns back; otherwise back exits the
     // whole narrow stack to the document.
@@ -92,6 +94,7 @@ fun NarrowScreen(
         )
     }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -124,10 +127,15 @@ fun NarrowScreen(
                     onLinkTap = { target -> scope.launch { openNarrowLink(context, target, onNarrow) } },
                     onCheckboxToggle = { vm.toggleCheckbox(it) },
                     onCycleTodo = { vm.cycleTodo(it) },
+                    onImageTap = { imageViewer = it },
                     revision = state.revision,
                 )
             }
         }
+    }
+    // Composed after the Scaffold's own back handling so the overlay's inner
+    // BackHandler wins while it is up: gesture back closes the image first.
+    imageViewer?.let { ImageViewerOverlay(it) { imageViewer = null } }
     }
 }
 

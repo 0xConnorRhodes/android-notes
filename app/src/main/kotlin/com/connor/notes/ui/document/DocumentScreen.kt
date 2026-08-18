@@ -168,6 +168,7 @@ fun DocumentScreen(
         scope.launch { listState.animateScrollToItem(matchCursor) }
     }
 
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -306,7 +307,7 @@ fun DocumentScreen(
         }
     }
 
-    imageViewer?.let { ImageViewerDialog(it) { imageViewer = null } }
+    imageViewer?.let { ImageViewerOverlay(it) { imageViewer = null } }
 
     pendingTimestamp?.let { ts ->
         TimestampEditDialog(ts, onDone = { newRaw ->
@@ -320,6 +321,7 @@ fun DocumentScreen(
             resolve = { vm.resolveCitations(it) },
             onDismiss = { pendingCitation = null },
         )
+    }
     }
 }
 
