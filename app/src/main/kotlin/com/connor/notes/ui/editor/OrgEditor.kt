@@ -2,7 +2,6 @@ package com.connor.notes.ui.editor
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -39,10 +38,8 @@ import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Subscript
 import androidx.compose.material.icons.filled.Superscript
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,7 +47,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +91,10 @@ import java.util.Calendar
  *  overlay owns the color). Used by both the document editor and the
  *  narrow-section editor.
  *
+ *  Autosave-only: every text change streams to [onChange] (the parent owns
+ *  debounced persistence); closing the editor just calls [onClose]. There is
+ *  no Save button and no discard guard — same UX as the original's editor.
+ *
  *  [autoFocus] requests focus + shows the IME once on open — reserved for
  *  notes just created in-app. [initialCaret] places the caret (e.g. after a
  *  task seed's `- `); `-1` leaves the default (start of buffer). */
@@ -104,13 +104,7 @@ fun OrgEditor(
     initialText: String,
     title: String,
     onClose: () -> Unit,
-    onSave: ((String) -> Unit)? = null,
-    /** Continuous autosave callback. When non-null the editor drops the Save
-     *  button + discard guard and streams every text change here (the parent
-     *  owns debounced persistence); closing the editor just calls [onClose].
-     *  When null, the editor is in explicit-save mode (Save button + discard
-     *  guard) — used by the narrow-section editor. */
-    onChange: ((String) -> Unit)? = null,
+    onChange: (String) -> Unit,
     autoFocus: Boolean = false,
     initialCaret: Int = -1,
     modifier: Modifier = Modifier,
@@ -122,9 +116,6 @@ fun OrgEditor(
     var fieldValue by remember {
         mutableStateOf(TextFieldValue(initialText, TextRange(startCaret, startCaret)))
     }
-    val original = remember { initialText }
-    val dirty = fieldValue.text != original
-    val autosave = onChange != null
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -168,7 +159,7 @@ fun OrgEditor(
             val now = System.currentTimeMillis()
             if (now - lastPushMs > 400) pushHistory()
             lastPushMs = now
-            if (autosave) onChange?.invoke(effective.text.withTrailingLineBreak())
+            onChange(effective.text.withTrailingLineBreak())
             fieldValue = effective
         } else {
             fieldValue = tv
@@ -180,7 +171,7 @@ fun OrgEditor(
         pushHistory()
         fieldValue = fn(fieldValue)
         lastPushMs = 0L
-        if (autosave) onChange?.invoke(fieldValue.text.withTrailingLineBreak())
+        onChange(fieldValue.text.withTrailingLineBreak())
     }
 
     fun undo() {
@@ -224,10 +215,6 @@ fun OrgEditor(
         onCancelTime = { pickedCal?.let { finalizeDate(it, null, null) } },
     )
 
-    var showDiscard by remember { mutableStateOf(false) }
-    BackHandler { if (!autosave && dirty) showDiscard = true else onClose() }
-    fun save() { onSave?.invoke(fieldValue.text.withTrailingLineBreak()) }
-
     val baseStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontSize = 16.sp,
@@ -270,7 +257,6 @@ fun OrgEditor(
         modifier = modifier.onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyUp && e.isCtrlPressed) {
                 when (e.key) {
-                    Key.S -> { save(); true }
                     Key.W -> { onClose(); true }
                     Key.Z -> { undo(); true }
                     Key.Y -> { redo(); true }
@@ -282,15 +268,8 @@ fun OrgEditor(
             TopAppBar(
                 title = { Text(title, maxLines = 1) },
                 navigationIcon = {
-                    IconButton(onClick = { if (!autosave && dirty) showDiscard = true else onClose() }) {
+                    IconButton(onClick = onClose) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close")
-                    }
-                },
-                actions = {
-                    if (!autosave) {
-                        IconButton(onClick = { save() }) {
-                            Icon(Icons.Filled.Save, "Save")
-                        }
                     }
                 },
             )
@@ -351,16 +330,6 @@ fun OrgEditor(
                 onInsertDate = { active -> dateActive = active },
             )
         }
-    }
-
-    if (showDiscard) {
-        AlertDialog(
-            onDismissRequest = { showDiscard = false },
-            title = { Text("Discard changes?") },
-            text = { Text("You have unsaved edits.") },
-            confirmButton = { TextButton(onClick = { showDiscard = false; onClose() }) { Text("Discard") } },
-            dismissButton = { TextButton(onClick = { showDiscard = false }) { Text("Keep editing") } },
-        )
     }
 }
 

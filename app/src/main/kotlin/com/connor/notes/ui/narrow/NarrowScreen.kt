@@ -3,7 +3,6 @@ package com.connor.notes.ui.narrow
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +44,8 @@ import kotlinx.coroutines.launch
  *    just one narrow step.
  *  - Long-pressing a sub-headline narrows further (recursive).
  *  - Edit opens the **full editor** (not a popup) seeded with just this
- *    section's markup; on save it splices back and the view refreshes. */
+ *    section's markup; edits autosave (debounced splice-back into the parent
+ *    doc) and closing the editor flushes — no Save button. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NarrowScreen(
@@ -59,6 +59,7 @@ fun NarrowScreen(
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
+    var draftDirty by remember { mutableStateOf(false) }
 
     // While the full editor is open it owns back; otherwise back exits the
     // whole narrow stack to the document.
@@ -68,13 +69,15 @@ fun NarrowScreen(
         OrgEditor(
             initialText = draft,
             title = state.title.ifBlank { "Edit section" },
-            onSave = { edited ->
-                editing = false
-                vm.applySectionEdit(edited) { ok, msg ->
-                    Toast.makeText(context, msg ?: if (ok) "Saved" else "Failed", Toast.LENGTH_SHORT).show()
-                }
+            onChange = { text ->
+                draft = text
+                draftDirty = true
+                vm.autosaveSectionEdit(text)
             },
-            onClose = { editing = false },
+            onClose = {
+                editing = false
+                if (draftDirty) vm.autosaveSectionEdit(draft, immediate = true) // flush so nothing is lost
+            },
         )
         return
     }
@@ -96,7 +99,7 @@ fun NarrowScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     if (state.section != null) IconButton(onClick = {
-                        draft = vm.sectionMarkup().orEmpty(); editing = true
+                        draft = vm.sectionMarkup().orEmpty(); editing = true; draftDirty = false
                     }) { Icon(Icons.Filled.Edit, "Edit section") }
                 },
             )

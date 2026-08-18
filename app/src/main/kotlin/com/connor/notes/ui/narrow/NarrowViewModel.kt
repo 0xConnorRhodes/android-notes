@@ -23,12 +23,19 @@ import com.connor.notes.org.toPlainText
 import com.connor.notes.org.withCycledTodo
 import com.connor.notes.ui.bindEngine
 import com.connor.notes.ui.resolveSource
+import com.connor.notes.telemetry.Telemetry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** Debounce for the narrow editor's continuous autosave — mirrors
+ *  EditorScreen's AUTOSAVE_DEBOUNCE_MS. */
+private const val NARROW_AUTOSAVE_DEBOUNCE_MS = 500L
 
 data class NarrowUiState(
     val loading: Boolean = true,
@@ -42,7 +49,9 @@ data class NarrowUiState(
 )
 
 /** Loads the parent document and resolves the narrow [target] to a section.
- *  Edit-back splices an edited section back into the parent doc and writes it. */
+ *  The narrow editor autosaves: every edit is spliced back into the parent
+ *  doc and persisted (debounced), with an immediate flush on editor close —
+ *  no Save button, same UX as the document editor. */
 class NarrowViewModel(
     private val app: NotesApp,
     val sourceType: String,
@@ -53,6 +62,7 @@ class NarrowViewModel(
     private val _state = MutableStateFlow(NarrowUiState())
     val state = _state.asStateFlow()
     val source = resolveSource(app, app, sourceType, sourceArg)
+    private var autosaveJob: Job? = null
 
     init {
         load()
@@ -114,7 +124,7 @@ class NarrowViewModel(
                 error = null,
                 revision = _state.value.revision + 1,
             )
-            com.connor.notes.telemetry.Telemetry.event(
+            Telemetry.event(
                 "note_remote_reload",
                 mapOf("path" to sourceArg, "target" to target, "narrow" to true),
             )
@@ -127,37 +137,47 @@ class NarrowViewModel(
     fun sectionMarkup(): String? =
         state.value.section?.let { OrgSerializer.serializeSection(it) }
 
-    /** Splice an edited section back into the parent doc and persist.
+    /** Splice an edited section back into the parent doc and persist, debounced
+     *  (immediate on editor close). No onResult callback — callers never toast
+     *  from here: this runs on appScope (Dispatchers.IO), and Toast off the
+     *  main thread crashes the app (see $home_repo/apps/android/learnings/narrow-save-toast-crash.md).
+     *
      *  Runs on the durable app scope (not viewModelScope) so a save can't be
      *  dropped if this ViewModel is cleared mid-splice — same fix as the
-     *  document editor's [com.connor.notes.ui.DocumentViewModel.applyEditText]. */
-    fun applySectionEdit(editedMarkup: String, onResult: (Boolean, String?) -> Unit) {
-        val original = state.value.section ?: return onResult(false, "No section")
-        val doc = state.value.doc ?: return onResult(false, "No document")
-        val src = source as? WritableDataSource ?: return onResult(false, "Read-only source")
-        app.appScope.launch {
+     *  document editor's [com.connor.notes.ui.DocumentViewModel.applyEditText]
+     *  ($home_repo/apps/android/learnings/editor-save-dropped-on-viewmodel-clear.md). */
+    fun autosaveSectionEdit(editedMarkup: String, immediate: Boolean = false) {
+        autosaveJob?.cancel()
+        autosaveJob = app.appScope.launch {
+            if (!immediate) delay(NARROW_AUTOSAVE_DEBOUNCE_MS)
             try {
-                val editedDoc = withContext(Dispatchers.Default) { OrgParser.parse(editedMarkup) }
-                val editedSection = editedDoc.sections.firstOrNull()
-                    ?: return@launch onResult(false, "Edit produced no section")
-                // Re-level the edited section to match the original's depth so the
-                // splice doesn't change the tree structure.
-                val relabeled = relabel(editedSection, original.headline?.level ?: 1)
-                val newDoc = doc.replaceNode(original, relabeled) as OrgDocument
-                val markup = OrgSerializer.serialize(newDoc)
-                withContext(Dispatchers.IO) { src.write(markup) }
-                _state.value = _state.value.copy(section = relabeled, doc = newDoc)
-                onResult(true, "Saved")
+                val original = state.value.section ?: return@launch
+                val doc = state.value.doc ?: return@launch
+                val src = source as? WritableDataSource ?: return@launch
+                val spliced = withContext(Dispatchers.Default) {
+                    spliceSectionEdit(doc, original, editedMarkup)
+                }
+                if (spliced == null) {
+                    // Blank buffer or a hand-crafted multi-top-level edit — refuse
+                    // rather than splice a wrong section over the subtree.
+                    Telemetry.event(
+                        "note_narrow_save_refused",
+                        mapOf("target" to target, "immediate" to immediate),
+                    )
+                    return@launch
+                }
+                withContext(Dispatchers.IO) { src.write(OrgSerializer.serialize(spliced.doc)) }
+                _state.value = _state.value.copy(section = spliced.section, doc = spliced.doc)
+                if (immediate) {
+                    Telemetry.event("note_narrow_save", mapOf("target" to target))
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                // Debounce superseded or scope shutdown — not an error.
+                throw e
             } catch (e: Exception) {
-                onResult(false, e.message)
+                Telemetry.event("note_narrow_save_error", mapOf("error" to (e.message ?: e.toString())))
             }
         }
-    }
-
-    private fun relabel(section: OrgSection, level: Int): OrgSection {
-        val h = section.headline ?: return section
-        val newH = h.copy(level = level)
-        return OrgSection(newH, section.body)
     }
 
     // --- Visibility (transient, not persisted) ---------------------------
@@ -216,4 +236,35 @@ class NarrowViewModel(
         fun factory(app: NotesApp, type: String, arg: String, target: String): ViewModelProvider.Factory =
             com.connor.notes.ui.viewModelFactory { NarrowViewModel(app, type, arg, target) }
     }
+}
+
+/** A successful splice: the rewritten parent doc plus the spliced-in node
+ *  (already re-leveled), so callers can keep pointing at the section without
+ *  re-resolving a possibly-renamed target. */
+internal data class SplicedSection(val doc: OrgDocument, val section: OrgSection)
+
+/** Pure splice of an edited section back into its parent doc — the heart of
+ *  the narrow editor's autosave. Null when the edit must be refused: a
+ *  blank/section-less buffer, or a hand-crafted edit with more than one
+ *  top-level section (splicing only the first would silently drop the rest
+ *  of the buffer, or worse, replace the whole subtree with it). */
+internal fun spliceSectionEdit(doc: OrgDocument, original: OrgSection, editedMarkup: String): SplicedSection? {
+    val editedDoc = OrgParser.parse(editedMarkup)
+    // A root section with a null headline is the prologue before the first
+    // `* ` line — i.e. the edit deleted the headline. Refuse: splicing a
+    // headline-less node back would dissolve the subtree into its parent.
+    if (editedDoc.sections.size != 1) return null
+    val editedSection = editedDoc.sections.first()
+    if (editedSection.headline == null) return null
+    // Re-level the edited section to match the original's depth so the splice
+    // doesn't change the tree structure.
+    val relabeled = relabelSection(editedSection, original.headline?.level ?: 1)
+    val newDoc = doc.replaceNode(original, relabeled) as OrgDocument
+    return SplicedSection(newDoc, relabeled)
+}
+
+private fun relabelSection(section: OrgSection, level: Int): OrgSection {
+    val h = section.headline ?: return section
+    val newH = h.copy(level = level)
+    return OrgSection(newH, section.body)
 }
