@@ -3,6 +3,7 @@ package com.connor.notes.ui.editor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ fun EditorScreen(
     caret: Int = -1,
 ) {
     val context = LocalContext.current
+    val prefs by app.preferences.flow.collectAsState(initial = com.connor.notes.data.PreferencesData())
     val src = remember(sourceType, sourceArg) { resolveSource(context, app, sourceType, sourceArg) }
     var loaded by remember { mutableStateOf<Pair<String, String>?>(null) }
     // Cold-start shortcuts resolve a disk-only FileDataSource; attach the
@@ -111,6 +113,7 @@ fun EditorScreen(
             title = data.first,
             autoFocus = autoFocus,
             initialCaret = caret,
+            textScale = prefs.textScale.toFloat(),
             onChange = { text ->
                 latestText = text
                 persist(text, immediate = false)

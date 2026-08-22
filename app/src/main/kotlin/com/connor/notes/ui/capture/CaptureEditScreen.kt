@@ -88,9 +88,11 @@ fun CaptureEditScreen(
     // guard — back/close routes straight to [commit], which is the "exit to
     // save" capture semantics. The buffer itself is ephemeral (in memory); we
     // only persist on exit.
+    val prefs by app.preferences.flow.collectAsState(initial = com.connor.notes.data.PreferencesData())
     OrgEditor(
         initialText = "* ",
         title = "Capture → $displayName",
+        textScale = prefs.textScale.toFloat(),
         onChange = { latestText = it },
         onClose = ::commit,
     )

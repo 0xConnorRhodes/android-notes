@@ -97,7 +97,10 @@ import java.util.Calendar
  *
  *  [autoFocus] requests focus + shows the IME once on open — reserved for
  *  notes just created in-app. [initialCaret] places the caret (e.g. after a
- *  task seed's `- `); `-1` leaves the default (start of buffer). */
+ *  task seed's `- `); `-1` leaves the default (start of buffer).
+ *  [textScale] applies the settings' text-size multiplier to the editor text
+ *  (same as the viewer), keeping the transparent field and colored overlay
+ *  metrically identical. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrgEditor(
@@ -107,6 +110,7 @@ fun OrgEditor(
     onChange: (String) -> Unit,
     autoFocus: Boolean = false,
     initialCaret: Int = -1,
+    textScale: Float = 1f,
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
@@ -217,8 +221,8 @@ fun OrgEditor(
 
     val baseStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
-        fontSize = 16.sp,
-        lineHeight = 22.sp,
+        fontSize = (16 * textScale).sp,
+        lineHeight = (22 * textScale).sp,
         color = MaterialTheme.colorScheme.onSurface,
     )
     val highlighted = remember(fieldValue.text, colors) { highlightOrg(fieldValue.text, colors) }

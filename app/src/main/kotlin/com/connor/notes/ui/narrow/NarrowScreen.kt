@@ -71,6 +71,7 @@ fun NarrowScreen(
         OrgEditor(
             initialText = draft,
             title = state.title.ifBlank { "Edit section" },
+            textScale = prefs.textScale.toFloat(),
             onChange = { text ->
                 draft = text
                 draftDirty = true
