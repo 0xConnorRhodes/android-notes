@@ -57,6 +57,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.compose.AsyncImagePainter
+import coil.compose.rememberAsyncImagePainter
+import coil.request.ImageRequest
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
 import com.connor.notes.org.CheckboxState
 import com.connor.notes.org.OrgBlock
@@ -695,16 +699,7 @@ private fun ParagraphComposable(
 ) {
     val single = para.content.singleOrNull()
     if (single is OrgLink && single.isImage) {
-        if (settings.remoteImages) {
-            AsyncImage(
-                model = single.target,
-                contentDescription = single.description?.joinToString("") { it.toPlainText() },
-                modifier = Modifier
-                    .padding(vertical = 4.dp)
-                    .widthIn(max = 700.dp)
-                    .clickable { ix.onImageTap(single.target) },
-            )
-        }
+        ImageParagraph(single, settings, colors, ix)
         return
     }
     val annotated = renderInline(para.content, settings, searchQuery, colors, settings.readerMode)
@@ -713,6 +708,42 @@ private fun ParagraphComposable(
         style = baseTextStyle(settings).copy(lineHeight = lineHeightSp(settings, 1.4)),
         onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
         modifier = Modifier.fillMaxWidth().padding(start = (depth * 4).dp, top = 2.dp, bottom = 2.dp),
+    )
+}
+
+/** Standalone image link paragraph (`[[url.png]]` on its own line).
+ *  Renders inline when remote images are enabled; falls back to a tappable
+ *  link (the original's _ImageError behavior) when disabled or when the fetch fails,
+ *  so a gated/offline image is visible as a link instead of a silent blank. */
+@Composable
+private fun ImageParagraph(
+    link: OrgLink,
+    settings: OrgRenderSettings,
+    colors: OrgColors,
+    ix: RowInteractions,
+) {
+    if (settings.remoteImages) {
+        val painter = rememberAsyncImagePainter(
+            ImageRequest.Builder(LocalContext.current).data(link.target).crossfade(true).build(),
+        )
+        if (painter.state !is AsyncImagePainter.State.Error) {
+            AsyncImage(
+                painter = painter,
+                contentDescription = link.description?.joinToString("") { it.toPlainText() },
+                modifier = Modifier
+                    .padding(vertical = 4.dp)
+                    .widthIn(max = 700.dp)
+                    .clickable { ix.onImageTap(link.target) },
+            )
+            return
+        }
+    }
+    val annotated = renderInline(listOf(link), settings, null, colors, settings.readerMode)
+    SelectableAnnotatedText(
+        text = annotated,
+        style = baseTextStyle(settings).copy(lineHeight = lineHeightSp(settings, 1.4)),
+        onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
+        modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp),
     )
 }
 

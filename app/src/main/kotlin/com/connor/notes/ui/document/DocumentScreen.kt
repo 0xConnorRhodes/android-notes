@@ -221,7 +221,18 @@ fun DocumentScreen(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             text = { Text(if (remoteImages) "Hide remote images" else "Show remote images") },
-                            onClick = { remoteImages = !remoteImages; menuOpen = false },
+                            onClick = {
+                                remoteImages = !remoteImages; menuOpen = false
+                                // Persist so a one-time choice (banner or menu)
+                                // sticks across sessions instead of resetting
+                                // to the stale policy on next open.
+                                scope.launch {
+                                    com.connor.notes.NotesApp.get(context).preferences
+                                        .setRemoteImagesPolicy(
+                                            if (remoteImages) Policy.Allow else Policy.Deny
+                                        )
+                                }
+                            },
                             leadingIcon = { Icon(Icons.Filled.Check, null) },
                         )
                         if (state.canUndo) DropdownMenuItem(
