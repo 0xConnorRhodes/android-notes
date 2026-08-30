@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -57,8 +56,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImagePainter
-import coil.compose.rememberAsyncImagePainter
+import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.launch
@@ -714,7 +712,14 @@ private fun ParagraphComposable(
 /** Standalone image link paragraph (`[[url.png]]` on its own line).
  *  Renders inline when remote images are enabled; falls back to a tappable
  *  link (the original's _ImageError behavior) when disabled or when the fetch fails,
- *  so a gated/offline image is visible as a link instead of a silent blank. */
+ *  so a gated/offline image is visible as a link instead of a silent blank.
+ *
+ *  MUST use coil's `AsyncImage(model=...)`, NOT a bare
+ *  `Image(rememberAsyncImagePainter(...))`: the painter-only form never
+ *  attaches coil's ConstraintsSizeResolver, so in a LazyColumn (unbounded
+ *  height, no intrinsic size while loading) it measures 0x0, never draws,
+ *  and never even launches the request ($home_repo/apps/android/learnings/
+ *  remote-images-authelia-gate-blank.md). */
 @Composable
 private fun ImageParagraph(
     link: OrgLink,
@@ -722,21 +727,21 @@ private fun ImageParagraph(
     colors: OrgColors,
     ix: RowInteractions,
 ) {
-    if (settings.remoteImages) {
-        val painter = rememberAsyncImagePainter(
-            ImageRequest.Builder(LocalContext.current).data(link.target).crossfade(true).build(),
+    var failed by remember(link.target) { mutableStateOf(false) }
+    if (settings.remoteImages && !failed) {
+        AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current)
+                .data(link.target)
+                .crossfade(true)
+                .build(),
+            contentDescription = link.description?.joinToString("") { it.toPlainText() },
+            onError = { failed = true },
+            modifier = Modifier
+                .padding(vertical = 4.dp)
+                .widthIn(max = 700.dp)
+                .clickable { ix.onImageTap(link.target) },
         )
-        if (painter.state !is AsyncImagePainter.State.Error) {
-            Image(
-                painter = painter,
-                contentDescription = link.description?.joinToString("") { it.toPlainText() },
-                modifier = Modifier
-                    .padding(vertical = 4.dp)
-                    .widthIn(max = 700.dp)
-                    .clickable { ix.onImageTap(link.target) },
-            )
-            return
-        }
+        return
     }
     val annotated = renderInline(listOf(link), settings, null, colors, settings.readerMode)
     SelectableAnnotatedText(
