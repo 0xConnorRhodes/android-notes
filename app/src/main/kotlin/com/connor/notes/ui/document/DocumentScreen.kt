@@ -271,11 +271,18 @@ fun DocumentScreen(
                 state.error != null -> Text("Error: ${state.error}", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
                 state.doc != null -> Column(Modifier.fillMaxSize()) {
                     // First-run prompt for remote images (mirrors the original's banner).
-                    if (!remoteAsked && prefs.remoteImagesPolicy == Policy.Ask &&
-                        analysis?.hasRemoteImages == true && !remoteImages
+                    // Also re-offers once per session when the policy is Deny:
+                    // a one-time banner dismissal used to hide images forever
+                    // with no visible recovery (see
+                    // $home_repo/apps/android/learnings/remote-images-authelia-gate-blank.md).
+                    if (!remoteAsked && analysis?.hasRemoteImages == true && !remoteImages &&
+                        prefs.remoteImagesPolicy != Policy.Allow
                     ) {
                         InlineBanner(
-                            message = "This document references remote images. Load them?",
+                            message = if (prefs.remoteImagesPolicy == Policy.Deny)
+                                "Remote images are hidden for this app. Load them?"
+                            else
+                                "This document references remote images. Load them?",
                             actionLabel = "Allow",
                             onAction = {
                                 remoteImages = true; remoteAsked = true
