@@ -1,9 +1,9 @@
 # notes (Android, Kotlin)
 
-Native Kotlin / Jetpack Compose port of the Flutter **the original app** app
-A private Org Mode notes app with CouchDB sync to
-the same `notes` database as the Flutter the original app and the `apps/the desktop sync daemon`
-daemon. This supersedes the old Room-based `notes` app (removed); it is now
+Native Kotlin / Jetpack Compose port of the Flutter **the original app** app (the
+vendored copy under `apps/android/` has since been removed from the
+repo). A private Org Mode file viewer with CouchDB sync to the same `notes`
+database as the `apps/the desktop sync daemon` daemon. This supersedes the old Room-based `notes` app (removed); it is now
 the canonical Android `notes` client (`applicationId com.connor.notes`).
 
 Unlike the Flutter the original app (which depends on the Dart `the upstream Flutter package` package for
