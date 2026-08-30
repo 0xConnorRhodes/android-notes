@@ -1,15 +1,15 @@
 # notes (Android, Kotlin)
 
-Native Kotlin / Jetpack Compose port of the Flutter **the original app** app (the
-vendored copy under `apps/android/` has since been removed from the
-repo). A private Org Mode file viewer with CouchDB sync to the same `notes`
-database as the `apps/the desktop sync daemon` daemon. This supersedes the old Room-based `notes` app (removed); it is now
-the canonical Android `notes` client (`applicationId com.connor.notes`).
+Native Kotlin / Jetpack Compose port of the Flutter **the original app** app
+([the original app.org](https://the original app.org); the vendored copy once at
+A private Org Mode file viewer with
+CouchDB sync to the same `notes` database as the `apps/the desktop sync daemon` daemon.
+This supersedes the old Room-based `notes` app (removed); it is now the
+canonical Android `notes` client (`applicationId com.connor.notes`).
 
-Unlike the Flutter the original app (which depends on the Dart `the upstream Flutter package` package for
-parsing + rendering), this app implements its own Org Mode parser and Compose
-renderer from scratch — there is no Kotlin/Compose equivalent of
-`the upstream Flutter package`.
+The app implements its own Org Mode parser and Compose renderer from
+scratch — there is no Kotlin/Compose equivalent of the Dart `the upstream Flutter package`
+package the original app used for parsing + rendering.
 
 ## Layout
 
@@ -47,9 +47,8 @@ app/src/test/kotlin/   # JVM unit tests (parser, merge, note listing, engine rob
 Same as the other clients — baked into `BuildConfig` via
 `app/build.gradle.kts` (`COUCH_URL`, `COUCH_DB`, `COUCH_USER`,
 `COUCH_PASSWORD`, `COUCH_DEVICE`). `app/build.gradle.kts` is gitignored
-(secrets); rotate the password in lockstep with the Flutter original's
-`lib/src/couchdb_sync/config.dart`, `apps/the desktop sync daemon`, and `secrets.yaml`
-(`couchdb/adminPassword`). The device id is `phone-1`.
+(secrets); rotate the password in lockstep with `apps/the desktop sync daemon` and
+`secrets.yaml` (`couchdb/adminPassword`). The device id is `phone-1`.
 
 ## Building
 

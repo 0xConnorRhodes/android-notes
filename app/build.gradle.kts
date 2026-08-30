@@ -28,8 +28,8 @@ android {
         versionName = versionProps.getProperty("versionName") ?: "1.0"
         vectorDrawables { useSupportLibrary = true }
 
-        // CouchDB sync credentials — same `notes` database as the Flutter the original app
-        // and the the desktop sync daemon daemon. Rotate in lockstep with secrets.yaml.
+        // CouchDB sync credentials — same `notes` database as the the desktop sync daemon
+        // daemon. Rotate in lockstep with secrets.yaml.
         buildConfigField("String", "COUCH_URL", "\"https://db.example.com\"")
         buildConfigField("String", "COUCH_DB", "\"notes\"")
         buildConfigField("String", "COUCH_USER", "\"connor\"")

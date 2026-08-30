@@ -17,9 +17,8 @@ import java.util.concurrent.TimeUnit
 /**
  * Low-level CouchDB REST client for the `notes` database.
  *
- * Mirrors apps/android/lib/src/couchdb_sync/couch_client.dart and the
- * Kotlin `notes` app's NotesApi.kt. All three clients speak the same
- * plaintext-`content` document schema:
+ * Speaks the same plaintext-`content` document schema as the other `notes`
+ * database clients (the desktop sync daemon, the web client):
  *
  *   {
  *     "_id", "_rev", "type":"note", "path", "content",

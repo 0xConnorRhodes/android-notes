@@ -22,7 +22,7 @@ any JVM:
 
 ## Sync
 
-Replicates against the same `notes` CouchDB database used by the Flutter
-the original app and the `the desktop sync daemon` daemon (`device: phone-1`). Telemetry/crash
+Replicates against the same `notes` CouchDB database used by the
+`the desktop sync daemon` daemon (`device: phone-1`). Telemetry/crash
 reports go to a separate `the_diagnostics_record` DB. Credentials are
 injected via `BuildConfig` (see `app/build.gradle.kts`, gitignored).
