@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -56,7 +57,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import coil.compose.AsyncImagePainter
 import coil.compose.rememberAsyncImagePainter
 import coil.request.ImageRequest
@@ -727,7 +727,7 @@ private fun ImageParagraph(
             ImageRequest.Builder(LocalContext.current).data(link.target).crossfade(true).build(),
         )
         if (painter.state !is AsyncImagePainter.State.Error) {
-            AsyncImage(
+            Image(
                 painter = painter,
                 contentDescription = link.description?.joinToString("") { it.toPlainText() },
                 modifier = Modifier
