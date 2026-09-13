@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -390,10 +391,12 @@ fun OrgEditor(
             EditorToolbar(
                 canUndo = canUndo,
                 canRedo = canRedo,
+                canRecapitalize = !fieldValue.selection.collapsed,
                 onUndo = ::undo,
                 onRedo = ::redo,
                 onTransform = ::transform,
                 onInsertDate = { active -> dateActive = active },
+                onRecapitalize = { recapitalizeSelection() },
             )
         }
     }
@@ -443,15 +446,20 @@ private fun LaunchedEffectForDate(
 /** the Flutter original's editor toolbar — same buttons, same order, same functions.
  *  Undo/Redo, insert headline, lists, indent/outdent, bold/italic/underline/
  *  strikethrough/code(`~`), link, date (long-press → active timestamp),
- *  subscript/superscript, encrypt section (`:crypt:`). */
+ *  subscript/superscript, encrypt section (`:crypt:`), plus an Aa case-cycle
+ *  button (Gboard performs shift-tap recapitalization itself over the IME
+ *  protocol, which Compose's field breaks — the button works with any
+ *  keyboard; the keyboard's request-key path shares the same rotation). */
 @Composable
 private fun EditorToolbar(
     canUndo: Boolean,
     canRedo: Boolean,
+    canRecapitalize: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onTransform: ((TextFieldValue) -> TextFieldValue) -> Unit,
     onInsertDate: (Boolean) -> Unit,
+    onRecapitalize: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -485,6 +493,7 @@ private fun EditorToolbar(
             ToolbarBtn(Icons.Filled.Subscript, "Subscript") { onTransform { wrapSelection(it, "_{", "}") } }
             ToolbarBtn(Icons.Filled.Superscript, "Superscript") { onTransform { wrapSelection(it, "^{", "}") } }
             ToolbarBtn(Icons.Filled.Lock, "Encrypt section") { onTransform { encryptSection(it) } }
+            ToolbarTextBtn("Aa", "Cycle case of selection", enabled = canRecapitalize, onClick = onRecapitalize)
         }
     }
 }
@@ -506,6 +515,28 @@ private fun ToolbarBtn(
         ) { Icon(icon, desc, tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) }
     } else {
         IconButton(onClick = onClick, enabled = enabled) { Icon(icon, desc) }
+    }
+}
+
+/** Text button (the case-cycle "Aa") matching [ToolbarBtn] sizing. */
+@Composable
+private fun ToolbarTextBtn(
+    label: String,
+    desc: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .clickable(enabled = enabled, onClickLabel = desc, onClick = onClick),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
