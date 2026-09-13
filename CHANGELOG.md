@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-09-13 — shift-tap case cycling works in the editor again
+
+Selecting text in the notes editor and tapping the keyboard's shift key did
+nothing (in other apps it cycles all lower → Capitalized Words → UPPER).
+Root cause: the keyboard recapitalizes selections through four
+InputConnection edits, and Compose's legacy text field (the editor is a
+transparent `BasicTextField` under a colored overlay) can hide its selection
+from the IC and drop mid-sequence edits — every failure mode is silent.
+Full write-up: `$home_repo/apps/android/learnings/shift-recapitalization-request-key.md`.
+
+### What changed
+
+- Keyboard (`my_keyboard_l`): on every recapitalization attempt the IME now
+  sends a synthetic `KEYCODE_PICTSYMBOLS` tap as a "recapitalize selection"
+  request before its IC edits. Editors that ignore it are unaffected.
+- Notes editor: `OrgEditor` intercepts that key and rotates the selection's
+  case itself (`ui/editor/Recapitalize.kt` mirrors the keyboard's
+  RecapitalizeStatus carousel), so repeated taps cycle exactly like in other
+  apps. Rotation survives only while the selection stays where the last
+  rotation left it; any other text change resets it. Covered by
+  `RecapitalizeTest.kt` (pure JVM, no gradle needed).
+
 ## 2026-09-13 — narrow editor can never silently drop typed text
 
 Session: `recover-conscience-note` (devsession mh8but). Root incident: the

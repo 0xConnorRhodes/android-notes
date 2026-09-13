@@ -2,6 +2,7 @@ package com.connor.notes.ui.editor
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -65,6 +66,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -148,8 +150,19 @@ fun OrgEditor(
         redoStack.clear()
     }
 
+    // --- Shift-tap case cycling on the selection (recapitalization) --------
+    // The keyboard recapitalizes selections itself in normal editors, but
+    // Compose fields hide their selection from the InputConnection, so the
+    // keyboard instead sends a KEYCODE_PICTSYMBOLS tap as a "recapitalize
+    // selection" request (see its InputLogic.performRecapitalization). Rotate
+    // the selection here with the same carousel as the keyboard's
+    // RecapitalizeStatus so repeated taps cycle exactly like in other apps.
+    var recapState by remember { mutableStateOf<RecapState?>(null) }
+
     fun onType(tv: TextFieldValue) {
         if (tv.text != fieldValue.text) {
+            // Any content change ends an in-progress shift-tap case rotation.
+            recapState = null
             // List continuation: pressing Enter at the end of a list item
             // carries the indentation + bullet (and checkbox, if any) onto
             // the new line. Gboard / voice dictation often does not report
@@ -192,6 +205,35 @@ fun OrgEditor(
         undoStack.add(fieldValue)
         fieldValue = redoStack.removeAt(redoStack.lastIndex)
         lastPushMs = 0L
+    }
+
+    fun recapitalizeSelection() {
+        val sel = fieldValue.selection
+        if (sel.collapsed) {
+            recapState = null
+            return
+        }
+        val (s, e) = minOf(sel.start, sel.end) to maxOf(sel.start, sel.end)
+        val selected = fieldValue.text.substring(s, e)
+        // Keep rotating the same original while the selection is exactly where
+        // the previous rotation left it; otherwise start fresh (mirrors the
+        // keyboard's RecapitalizeStatus.isSetAt check).
+        val prior = recapState
+        val (original, fromMode) = if (
+            prior != null && prior.start == s && prior.end == e &&
+            applyRecapMode(prior.original, prior.mode) == selected
+        ) {
+            prior.original to prior.mode
+        } else {
+            selected to detectRecapMode(selected)
+        }
+        val (mode, replacement) = advanceRecapitalization(original, fromMode) ?: return
+        recapState = RecapState(original, s, e, mode)
+        pushHistory()
+        val newText = fieldValue.text.substring(0, s) + replacement + fieldValue.text.substring(e)
+        fieldValue = TextFieldValue(newText, TextRange(s, s + replacement.length))
+        lastPushMs = 0L
+        onChange(newText.withTrailingLineBreak())
     }
 
     // --- Date insertion (date + optional time pickers) -------------------
@@ -269,6 +311,15 @@ fun OrgEditor(
                     Key.Y -> { redo(); true }
                     else -> false
                 }
+            } else if (
+                e.type == KeyEventType.KeyUp &&
+                e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_PICTSYMBOLS
+            ) {
+                // Keyboard's "recapitalize selection" request (shift tap with
+                // a selection in editors that hide their selection from the
+                // IME). Consume the tap either way so it does nothing else.
+                recapitalizeSelection()
+                true
             } else false
         },
         topBar = {
