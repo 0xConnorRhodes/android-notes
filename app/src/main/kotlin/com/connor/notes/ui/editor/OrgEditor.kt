@@ -2,9 +2,7 @@ package com.connor.notes.ui.editor
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
-import android.view.KeyEvent
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -67,7 +65,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
@@ -151,19 +148,8 @@ fun OrgEditor(
         redoStack.clear()
     }
 
-    // --- Shift-tap case cycling on the selection (recapitalization) --------
-    // The keyboard recapitalizes selections itself in normal editors, but
-    // Compose fields hide their selection from the InputConnection, so the
-    // keyboard instead sends a KEYCODE_PICTSYMBOLS tap as a "recapitalize
-    // selection" request (see its InputLogic.performRecapitalization). Rotate
-    // the selection here with the same carousel as the keyboard's
-    // RecapitalizeStatus so repeated taps cycle exactly like in other apps.
-    var recapState by remember { mutableStateOf<RecapState?>(null) }
-
     fun onType(tv: TextFieldValue) {
         if (tv.text != fieldValue.text) {
-            // Any content change ends an in-progress shift-tap case rotation.
-            recapState = null
             // List continuation: pressing Enter at the end of a list item
             // carries the indentation + bullet (and checkbox, if any) onto
             // the new line. Gboard / voice dictation often does not report
@@ -206,35 +192,6 @@ fun OrgEditor(
         undoStack.add(fieldValue)
         fieldValue = redoStack.removeAt(redoStack.lastIndex)
         lastPushMs = 0L
-    }
-
-    fun recapitalizeSelection() {
-        val sel = fieldValue.selection
-        if (sel.collapsed) {
-            recapState = null
-            return
-        }
-        val (s, e) = minOf(sel.start, sel.end) to maxOf(sel.start, sel.end)
-        val selected = fieldValue.text.substring(s, e)
-        // Keep rotating the same original while the selection is exactly where
-        // the previous rotation left it; otherwise start fresh (mirrors the
-        // keyboard's RecapitalizeStatus.isSetAt check).
-        val prior = recapState
-        val (original, fromMode) = if (
-            prior != null && prior.start == s && prior.end == e &&
-            applyRecapMode(prior.original, prior.mode) == selected
-        ) {
-            prior.original to prior.mode
-        } else {
-            selected to detectRecapMode(selected)
-        }
-        val (mode, replacement) = advanceRecapitalization(original, fromMode) ?: return
-        recapState = RecapState(original, s, e, mode)
-        pushHistory()
-        val newText = fieldValue.text.substring(0, s) + replacement + fieldValue.text.substring(e)
-        fieldValue = TextFieldValue(newText, TextRange(s, s + replacement.length))
-        lastPushMs = 0L
-        onChange(newText.withTrailingLineBreak())
     }
 
     // --- Date insertion (date + optional time pickers) -------------------
@@ -312,15 +269,6 @@ fun OrgEditor(
                     Key.Y -> { redo(); true }
                     else -> false
                 }
-            } else if (
-                e.type == KeyEventType.KeyUp &&
-                e.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_PICTSYMBOLS
-            ) {
-                // Keyboard's "recapitalize selection" request (shift tap with
-                // a selection in editors that hide their selection from the
-                // IME). Consume the tap either way so it does nothing else.
-                recapitalizeSelection()
-                true
             } else false
         },
         topBar = {
@@ -391,12 +339,10 @@ fun OrgEditor(
             EditorToolbar(
                 canUndo = canUndo,
                 canRedo = canRedo,
-                canRecapitalize = !fieldValue.selection.collapsed,
                 onUndo = ::undo,
                 onRedo = ::redo,
                 onTransform = ::transform,
                 onInsertDate = { active -> dateActive = active },
-                onRecapitalize = { recapitalizeSelection() },
             )
         }
     }
@@ -446,20 +392,15 @@ private fun LaunchedEffectForDate(
 /** the Flutter original's editor toolbar — same buttons, same order, same functions.
  *  Undo/Redo, insert headline, lists, indent/outdent, bold/italic/underline/
  *  strikethrough/code(`~`), link, date (long-press → active timestamp),
- *  subscript/superscript, encrypt section (`:crypt:`), plus an Aa case-cycle
- *  button (Gboard performs shift-tap recapitalization itself over the IME
- *  protocol, which Compose's field breaks — the button works with any
- *  keyboard; the keyboard's request-key path shares the same rotation). */
+ *  subscript/superscript, encrypt section (`:crypt:`). */
 @Composable
 private fun EditorToolbar(
     canUndo: Boolean,
     canRedo: Boolean,
-    canRecapitalize: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onTransform: ((TextFieldValue) -> TextFieldValue) -> Unit,
     onInsertDate: (Boolean) -> Unit,
-    onRecapitalize: () -> Unit,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -493,7 +434,6 @@ private fun EditorToolbar(
             ToolbarBtn(Icons.Filled.Subscript, "Subscript") { onTransform { wrapSelection(it, "_{", "}") } }
             ToolbarBtn(Icons.Filled.Superscript, "Superscript") { onTransform { wrapSelection(it, "^{", "}") } }
             ToolbarBtn(Icons.Filled.Lock, "Encrypt section") { onTransform { encryptSection(it) } }
-            ToolbarTextBtn("Aa", "Cycle case of selection", enabled = canRecapitalize, onClick = onRecapitalize)
         }
     }
 }
@@ -515,28 +455,6 @@ private fun ToolbarBtn(
         ) { Icon(icon, desc, tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) }
     } else {
         IconButton(onClick = onClick, enabled = enabled) { Icon(icon, desc) }
-    }
-}
-
-/** Text button (the case-cycle "Aa") matching [ToolbarBtn] sizing. */
-@Composable
-private fun ToolbarTextBtn(
-    label: String,
-    desc: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(48.dp)
-            .clickable(enabled = enabled, onClickLabel = desc, onClick = onClick),
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.titleMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

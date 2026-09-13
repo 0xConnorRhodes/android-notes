@@ -1,30 +1,5 @@
 # Changelog
 
-## 2026-09-13 — case cycling for selections: toolbar "Aa" button
-
-Selecting text in the notes editor and tapping the keyboard's shift key did
-nothing (in other apps it cycles all lower → Capitalized Words → UPPER).
-Root cause: the keyboard recapitalizes selections through four
-InputConnection edits, and Compose's legacy text field (the editor is a
-transparent `BasicTextField` under a colored overlay) can hide its selection
-from the IC and drop mid-sequence edits — every failure mode is silent.
-Full write-up: `$home_repo/apps/android/learnings/shift-recapitalization-request-key.md`.
-
-### What changed
-
-- **Toolbar "Aa" button** in the editor: cycles the selection's case
-  (lower → Capitalized Words → UPPER) with any keyboard, Gboard included.
-  This is the Gboard-compatible affordance — Gboard does shift-tap
-  recapitalization itself over the IME protocol, which Compose's field breaks
-  silently, and an editor that receives nothing cannot react to the shift
-  tap.
-- Keyboard (`my_keyboard_l`, fork users only): on every recapitalization
-  attempt the IME also sends a synthetic `KEYCODE_PICTSYMBOLS` tap as a
-  "recapitalize selection" request before its IC edits. Editors that ignore
-  it are unaffected; `OrgEditor` consumes it so shift-tap works there too.
-- `ui/editor/Recapitalize.kt` mirrors the keyboard's RecapitalizeStatus
-  carousel; covered by `RecapitalizeTest.kt` (pure JVM, no gradle needed).
-
 ## 2026-09-13 — narrow editor can never silently drop typed text
 
 Session: `recover-conscience-note` (devsession mh8but). Root incident: the
