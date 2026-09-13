@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.connor.notes.NotesApp
 import com.connor.notes.data.WritableDataSource
 import com.connor.notes.org.CheckboxState
+import com.connor.notes.org.NarrowSlot
 import com.connor.notes.org.OrgDocument
 import com.connor.notes.org.OrgListItem
 import com.connor.notes.org.OrgParser
@@ -14,11 +15,13 @@ import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.applyDefaultVisibility
 import com.connor.notes.org.cycleVisibilityOf
 import com.connor.notes.org.expandAll
+import com.connor.notes.org.pathTo
 import com.connor.notes.org.recalculateHeadlineStats
 import com.connor.notes.org.recalculateListStats
 import com.connor.notes.org.replaceNode
 import com.connor.notes.org.sectionForTarget
 import com.connor.notes.org.shouldRefreshNarrowSection
+import com.connor.notes.org.spliceSectionEdit
 import com.connor.notes.org.toPlainText
 import com.connor.notes.org.withCycledTodo
 import com.connor.notes.ui.bindEngine
@@ -63,6 +66,12 @@ class NarrowViewModel(
     val state = _state.asStateFlow()
     val source = resolveSource(app, app, sourceType, sourceArg)
     private var autosaveJob: Job? = null
+    /** The narrow editor's splice anchor: a path-addressed slot (see
+     *  [spliceSectionEdit]) captured on the first autosave. Path-addressed so
+     *  it survives every-save tree rebuilds and buffer edits that change the
+     *  section's own shape. Cleared when a remote reload re-resolves the
+     *  section underneath us. */
+    private var slot: NarrowSlot? = null
 
     init {
         load()
@@ -117,6 +126,7 @@ class NarrowViewModel(
             // is not a 3-way merge against the original load. Sibling-only
             // skips return above and keep the stale base on purpose.
             if (src is com.connor.notes.sync.FileDataSource) src.adoptDisk(text)
+            slot = null
             _state.value = _state.value.copy(
                 doc = doc,
                 section = section,
@@ -137,10 +147,15 @@ class NarrowViewModel(
     fun sectionMarkup(): String? =
         state.value.section?.let { OrgSerializer.serializeSection(it) }
 
-    /** Splice an edited section back into the parent doc and persist, debounced
+    /** Splice the edited buffer back into the parent doc and persist, debounced
      *  (immediate on editor close). No onResult callback — callers never toast
      *  from here: this runs on appScope (Dispatchers.IO), and Toast off the
      *  main thread crashes the app (see $home_repo/apps/android/learnings/narrow-save-toast-crash.md).
+     *
+     *  The buffer REPLACES its slot's span wholesale (extra top-level
+     *  headlines become siblings, a deleted headline degrades the section to
+     *  slot text, a blank buffer deletes it) — nothing typed is ever refused,
+     *  so the editor is never the only copy of the text.
      *
      *  Runs on the durable app scope (not viewModelScope) so a save can't be
      *  dropped if this ViewModel is cleared mid-splice — same fix as the
@@ -151,31 +166,35 @@ class NarrowViewModel(
         autosaveJob = app.appScope.launch {
             if (!immediate) delay(NARROW_AUTOSAVE_DEBOUNCE_MS)
             try {
-                val original = state.value.section ?: return@launch
                 val doc = state.value.doc ?: return@launch
                 val src = source as? WritableDataSource ?: return@launch
+                if (slot == null) {
+                    val anchor = state.value.section ?: return@launch
+                    val path = doc.pathTo(anchor) ?: return@launch
+                    slot = NarrowSlot(path.dropLast(1), path.last(), anchor.headline?.level ?: 1)
+                }
                 val spliced = withContext(Dispatchers.Default) {
-                    spliceSectionEdit(doc, original, editedMarkup)
+                    spliceSectionEdit(doc, slot!!, editedMarkup)
                 }
                 if (spliced == null) {
-                    // Blank buffer or a hand-crafted multi-top-level edit — refuse
-                    // rather than splice a wrong section over the subtree. Never
-                    // silent: an unseen refusal loses the buffer when the editor
-                    // closes (2026-09-12 penance notes lost this way; see
-                    // $home_repo/apps/android/learnings/silent-narrow-refusal-data-loss.md).
-                    Telemetry.event(
-                        "note_narrow_save_refused",
-                        mapOf("target" to target, "immediate" to immediate),
-                    )
+                    // Stale slot (the file was restructured elsewhere). Never
+                    // drop the buffer silently — keep it in the editor, say so.
+                    Telemetry.event("note_narrow_save_stale_slot", mapOf("target" to target))
                     _state.value = _state.value.copy(
-                        error = "NOT SAVED — keep exactly one section and keep its " +
-                            "headline line (extra top-level * lines block saving). " +
-                            "Fix the text and it will save; copy it out before closing.",
+                        error = "Not saved: this section moved in the file. Copy the text out, close, and re-narrow.",
                     )
                     return@launch
                 }
                 withContext(Dispatchers.IO) { src.write(OrgSerializer.serialize(spliced.doc)) }
-                _state.value = _state.value.copy(section = spliced.section, doc = spliced.doc, error = null)
+                _state.value = _state.value.copy(
+                    section = spliced.section,
+                    doc = spliced.doc,
+                    error = when {
+                        spliced.section != null -> null
+                        editedMarkup.isBlank() -> "Section deleted."
+                        else -> "Saved without a headline — the text now belongs to the section above."
+                    },
+                )
                 if (immediate) {
                     Telemetry.event("note_narrow_save", mapOf("target" to target))
                 }
@@ -184,6 +203,9 @@ class NarrowViewModel(
                 throw e
             } catch (e: Exception) {
                 Telemetry.event("note_narrow_save_error", mapOf("error" to (e.message ?: e.toString())))
+                _state.value = _state.value.copy(
+                    error = "Save failed: ${e.message ?: e}. Text is still in the editor — retry or copy it out.",
+                )
             }
         }
     }
@@ -244,35 +266,4 @@ class NarrowViewModel(
         fun factory(app: NotesApp, type: String, arg: String, target: String): ViewModelProvider.Factory =
             com.connor.notes.ui.viewModelFactory { NarrowViewModel(app, type, arg, target) }
     }
-}
-
-/** A successful splice: the rewritten parent doc plus the spliced-in node
- *  (already re-leveled), so callers can keep pointing at the section without
- *  re-resolving a possibly-renamed target. */
-internal data class SplicedSection(val doc: OrgDocument, val section: OrgSection)
-
-/** Pure splice of an edited section back into its parent doc — the heart of
- *  the narrow editor's autosave. Null when the edit must be refused: a
- *  blank/section-less buffer, or a hand-crafted edit with more than one
- *  top-level section (splicing only the first would silently drop the rest
- *  of the buffer, or worse, replace the whole subtree with it). */
-internal fun spliceSectionEdit(doc: OrgDocument, original: OrgSection, editedMarkup: String): SplicedSection? {
-    val editedDoc = OrgParser.parse(editedMarkup)
-    // A root section with a null headline is the prologue before the first
-    // `* ` line — i.e. the edit deleted the headline. Refuse: splicing a
-    // headline-less node back would dissolve the subtree into its parent.
-    if (editedDoc.sections.size != 1) return null
-    val editedSection = editedDoc.sections.first()
-    if (editedSection.headline == null) return null
-    // Re-level the edited section to match the original's depth so the splice
-    // doesn't change the tree structure.
-    val relabeled = relabelSection(editedSection, original.headline?.level ?: 1)
-    val newDoc = doc.replaceNode(original, relabeled) as OrgDocument
-    return SplicedSection(newDoc, relabeled)
-}
-
-private fun relabelSection(section: OrgSection, level: Int): OrgSection {
-    val h = section.headline ?: return section
-    val newH = h.copy(level = level)
-    return OrgSection(newH, section.body)
 }
