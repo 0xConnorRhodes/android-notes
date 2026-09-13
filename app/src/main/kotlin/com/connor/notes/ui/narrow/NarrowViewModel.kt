@@ -159,15 +159,23 @@ class NarrowViewModel(
                 }
                 if (spliced == null) {
                     // Blank buffer or a hand-crafted multi-top-level edit — refuse
-                    // rather than splice a wrong section over the subtree.
+                    // rather than splice a wrong section over the subtree. Never
+                    // silent: an unseen refusal loses the buffer when the editor
+                    // closes (2026-09-12 penance notes lost this way; see
+                    // $home_repo/apps/android/learnings/silent-narrow-refusal-data-loss.md).
                     Telemetry.event(
                         "note_narrow_save_refused",
                         mapOf("target" to target, "immediate" to immediate),
                     )
+                    _state.value = _state.value.copy(
+                        error = "NOT SAVED — keep exactly one section and keep its " +
+                            "headline line (extra top-level * lines block saving). " +
+                            "Fix the text and it will save; copy it out before closing.",
+                    )
                     return@launch
                 }
                 withContext(Dispatchers.IO) { src.write(OrgSerializer.serialize(spliced.doc)) }
-                _state.value = _state.value.copy(section = spliced.section, doc = spliced.doc)
+                _state.value = _state.value.copy(section = spliced.section, doc = spliced.doc, error = null)
                 if (immediate) {
                     Telemetry.event("note_narrow_save", mapOf("target" to target))
                 }

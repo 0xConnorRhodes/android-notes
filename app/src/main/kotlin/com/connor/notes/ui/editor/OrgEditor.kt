@@ -111,6 +111,9 @@ fun OrgEditor(
     autoFocus: Boolean = false,
     initialCaret: Int = -1,
     textScale: Float = 1f,
+    /** Persistent warning line above the text (e.g. save-refused notice).
+     *  Null hides it. */
+    banner: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
@@ -282,6 +285,14 @@ fun OrgEditor(
         // imePadding lifts the toolbar above the keyboard; weight(1f) keeps the
         // text area and toolbar from ever overlapping.
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
+            banner?.let {
+                Text(
+                    it,
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             // BoxWithConstraints so an empty buffer still fills the viewport —
             // otherwise the BasicTextField only spans one line of text and taps
             // below the first line do nothing.

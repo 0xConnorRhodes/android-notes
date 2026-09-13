@@ -72,6 +72,7 @@ fun NarrowScreen(
             initialText = draft,
             title = state.title.ifBlank { "Edit section" },
             textScale = prefs.textScale.toFloat(),
+            banner = state.error,
             onChange = { text ->
                 draft = text
                 draftDirty = true
