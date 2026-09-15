@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-09-15 — speed tool row: center-on-activate with ±0.05x arrows
+
+Session: `audiobook-speed-toolbar` (devsession 3zmiyr). Reworked the
+playback-speed control below the cover art into a proper tool row
+(`ToolRow.kt`). Tapping the speed button now collapses the row to just that
+tool centered, grows chevron-left/right companion buttons in on either side
+(± 0.05x, clamped 0.5x–3.5x), and keeps the full-width slider underneath.
+Deactivating reverses it. Non-selected tools shrink to nothing while the
+selected one glides to center (row is always centered between two equal
+weighted spacers), so future tools added to the row get the same
+activate/deactivate behavior for free.
+
 ## 2026-09-13 — narrow editor can never silently drop typed text
 
 Session: `recover-conscience-note` (devsession mh8but). Root incident: the
