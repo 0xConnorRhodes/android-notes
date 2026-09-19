@@ -22,24 +22,6 @@ is now a single newline with only horizontal ws after it) and
 +1, so normal typing never diffs. Multi-line pastes are still rejected.
 
 
-## 2026-09-18 — movie_player: fix progress not syncing to Jellyfin (dup couch docs)
-
-v73 dropped the `if (shouldPush)` gate in `saveCurrent` (commit 8065d370d),
-so every 5s tick pushed. During `play(newFile)` Media3 reports the new
-mediaId while `currentPosition` still returns the previous video's position,
-so listener callbacks in that window pushed cross-wired `(newUri,
-oldPosition)` tuples. With no couch doc yet for the new file, each racing
-push did `_find` → miss → POST, minting duplicate `media-playback_history`
-docs per relpath. The app kept updating one doc while jellyfin-syncd (last
-`_id` wins in `_all_docs`) watched a stale stray holding the previous
-video's position — Jellyfin agreed with the garbage once and skipped
-forever, so progress never synced.
-
-Fixes: gate restored around `sync.push`; new docs get a deterministic
-`_id` (`rp-`+md5(relpath)) so races can't mint duplicates;
-`findByRelpath` picks newest `updatedAt` when strays exist.
-See `$home_repo/apps/android/learnings/movie-player-duplicate-couch-docs-break-jellyfin-sync.md`.
-
 ## 2026-09-15 — speed tool row: center-on-activate with ±0.05x arrows
 
 Session: `audiobook-speed-toolbar` (devsession 3zmiyr). Reworked the
