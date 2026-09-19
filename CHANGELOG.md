@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-09-19 — notes: autocorrect-on-Enter no longer breaks list continuation
+
+Gboard delivers Enter-with-autocorrect as one edit that rewrites the last
+word ("ipad" → "iPad") and appends the newline, with the composing span
+already cleared. `parseEnterInsertion` rejected any pre-newline text that
+differed from the deleted text, so the bullet/checkbox prefix was never
+spliced onto the new line (telemetry `list_cont_miss`: `pad`→`Pad\n`,
+`viuld`→`could\n`). The pre-newline-equality check is gone (Enter evidence
+is now a single newline with only horizontal ws after it) and
+`detectNewlineInsert` gained a diff-hunk fallback guarded to newline-count
++1, so normal typing never diffs. Multi-line pastes are still rejected.
+
 ## 2026-09-18 — movie_player: fix progress not syncing to Jellyfin (dup couch docs)
 
 v73 dropped the `if (shouldPush)` gate in `saveCurrent` (commit 8065d370d),

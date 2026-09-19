@@ -694,13 +694,24 @@ internal fun detectNewlineInsert(prev: TextFieldValue, next: TextFieldValue): Ne
         if (!seen.add(range)) continue
         interpretReplaceAsEnter(t, next.text, range.first, range.second)?.let { return it }
     }
+    // Autocorrect-on-Enter: the IME recommits the last word fixed AND adds
+    // the newline in one edit, composing span already cleared (telemetry
+    // list_cont_miss: "ipad" → "iPad\n", "viuld" → "could\n"). No range
+    // above can match — the word before the caret changed — so diff the
+    // strings and validate that hunk as Enter. Guarded to newline-count +1
+    // so ordinary typing never diffs.
+    if (next.text.count { isNewlineChar(it) } == t.count { isNewlineChar(it) } + 1) {
+        val h = firstDiffRange(t, next.text)
+        if (h.start < h.prevEnd) {
+            interpretReplaceAsEnter(t, next.text, h.start, h.prevEnd)?.let { return it }
+        }
+    }
     return null
 }
 
 /** [start, end) in [prev] was replaced by some [inserted] in [next]. Parse
- *  that as a single newline (optionally eating trailing horizontal ws, and
- *  optionally replaying the non-ws prefix of the replaced span — the
- *  composing-span `"milk "` → `"milk\n"` shape). */
+ *  that as a single newline (optionally eating/adding trailing horizontal
+ *  ws, with the pre-newline text rewritten by autocorrect). */
 internal fun interpretReplaceAsEnter(
     prev: String,
     next: String,
@@ -715,9 +726,8 @@ internal fun interpretReplaceAsEnter(
     val suffixAt = next.length - suffix.length
     if (suffixAt < prefix.length) return null
     if (next.substring(suffixAt) != suffix) return null
-    val deleted = prev.substring(start, end)
     val inserted = next.substring(prefix.length, suffixAt)
-    val parsed = parseEnterInsertion(deleted, inserted) ?: return null
+    val parsed = parseEnterInsertion(inserted) ?: return null
     return NewlineInsert(
         newlineAt = prefix.length + parsed.nlIndex,
         spliceAt = prefix.length + parsed.spliceIndex,
@@ -733,20 +743,16 @@ internal data class ParsedEnter(
 /** [inserted] is a single newline (optionally `\r\n` / U+2028 / U+2029).
  *  Horizontal ws may be added or dropped on either side of that newline —
  *  Gboard voice typing commits auto-space *and* Enter together as `" \n"`
- *  (telemetry `inserted_cp=[32,10]`), which is not a prefix of [deleted].
- *  The non-ws core of the text before the newline must equal the non-ws
- *  core of [deleted]; anything else (a pasted word, a capitalization
- *  change) is not Enter. */
-internal fun parseEnterInsertion(deleted: String, inserted: String): ParsedEnter? {
+ *  (telemetry `inserted_cp=[32,10]`). The text before the newline may also
+ *  be an autocorrect rewrite of what was deleted ("ipad" → "iPad\n") —
+ *  the Enter evidence is the single newline with only horizontal ws
+ *  after it. */
+internal fun parseEnterInsertion(inserted: String): ParsedEnter? {
     val nl = inserted.indexOfFirst { isNewlineChar(it) }
     if (nl < 0) return null
     if (inserted.indexOfFirst(nl + 1) { isNewlineChar(it) } >= 0) return null
-    val before = inserted.substring(0, nl).removeSuffix("\r")
     val after = inserted.substring(nl + 1)
     if (after.any { !isHorizontalWs(it) }) return null
-    val beforeCore = before.trimEnd(::isHorizontalWs)
-    val deletedCore = deleted.trimEnd(::isHorizontalWs)
-    if (beforeCore != deletedCore) return null
     return ParsedEnter(
         nlIndex = nl,
         spliceIndex = inserted.length,
@@ -830,10 +836,12 @@ internal fun listContinuationMissPayload(
     )
 }
 
-/** First differing interior hunk. Overlapping identical `\n`s can pin the
- *  split on the *pre-existing* newline; that's fine for telemetry (the
- *  hunks still show what the IME changed). */
-internal fun diffHunks(prev: String, next: String): Pair<String, String> {
+/** Range of the first differing interior hunk: [start, prevEnd) in prev,
+ *  [start, nextEnd) in next. Overlapping identical `\n`s can pin the split
+ *  on the *pre-existing* newline. */
+internal data class DiffRange(val start: Int, val prevEnd: Int, val nextEnd: Int)
+
+internal fun firstDiffRange(prev: String, next: String): DiffRange {
     var i = 0
     val minLen = minOf(prev.length, next.length)
     while (i < minLen && prev[i] == next[i]) i++
@@ -843,7 +851,15 @@ internal fun diffHunks(prev: String, next: String): Pair<String, String> {
         pe--
         ne--
     }
-    return prev.substring(i, pe) to next.substring(i, ne)
+    return DiffRange(i, pe, ne)
+}
+
+/** First differing interior hunk. Overlapping identical `\n`s can pin the
+ *  split on the *pre-existing* newline; that's fine for telemetry (the
+ *  hunks still show what the IME changed). */
+internal fun diffHunks(prev: String, next: String): Pair<String, String> {
+    val h = firstDiffRange(prev, next)
+    return prev.substring(h.start, h.prevEnd) to next.substring(h.start, h.nextEnd)
 }
 
 private fun lineRangeFor(text: String, a: Int, b: Int): Pair<Int, Int> {

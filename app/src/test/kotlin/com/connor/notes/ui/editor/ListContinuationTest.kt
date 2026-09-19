@@ -3,7 +3,6 @@ package com.connor.notes.ui.editor
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -378,19 +377,38 @@ class ListContinuationTest {
         assertNull(listContinuationMissPayload(prev, enter(prev)))
     }
 
-    @Test fun missPayloadOnCapitalizeAndNewline() {
-        // IME recommitted the last word with different casing *and* a newline
-        // — not a shape we rewrite, but it *is* a missed list-Enter we want
-        // in telemetry (codepoints of the hunk, not the rest of the note).
+    // Autocorrect-on-Enter (telemetry list_cont_miss v61 2026-09-19):
+    // IME recommits the last word capitalized *and* adds the newline in one
+    // edit — "ipad" → "iPad\n". Must continue, not miss.
+    @Test fun continueListAutocorrectCapitalizeAndNewline() {
         val prev = tf("- item", 6)
         val next = tf("- Item\n", 7)
-        val payload = listContinuationMissPayload(prev, next)
-        assertNotNull(payload)
-        assertEquals("list", payload!!["kind"])
-        assertEquals("detect_null", payload["reason"])
-        @Suppress("UNCHECKED_CAST")
-        val inserted = payload["inserted_cp"] as List<Int>
-        assertEquals(true, inserted.contains('\n'.code))
+        val out = continueList(prev, next)
+        assertEquals("- Item\n- ", out?.text)
+        assertEquals(9, out?.selection?.start)
+        assertNull(listContinuationMissPayload(prev, next))
+    }
+
+    // Real telemetry miss: "ipad" → "iPad\n" on a checkbox item.
+    @Test fun continueListAutocorrectIpadOnCheckbox() {
+        val prev = tf("- [ ] ipad", 10)
+        val out = continueList(prev, tf("- [ ] iPad\n", 11))
+        assertEquals("- [ ] iPad\n- [ ] ", out?.text)
+        assertEquals(19, out?.selection?.start)
+    }
+
+    // Real telemetry miss: spelling fix "folloowing" → "following\n".
+    @Test fun continueListAutocorrectSpellingFix() {
+        val prev = tf("- folloowing", 12)
+        val out = continueList(prev, tf("- following\n", 13))
+        assertEquals("- following\n- ", out?.text)
+    }
+
+    // Multi-line paste (two newlines in one edit) is not Enter.
+    @Test fun continueListNoOpOnMultiLinePaste() {
+        val prev = tf("- item", 6)
+        assertNull(continueList(prev, tf("- item\nfoo\n", 11)))
+        assertNull(listContinuationMissPayload(prev, tf("- item\nfoo\n", 11)))
     }
 
     /** Simulate the IME replacing trailing horizontal ws before the caret
