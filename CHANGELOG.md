@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-19 — audiobook_player: volume boost up to 25 dB
+
+Session: `audiobook-volume-boost` (devsession ead74j). Raised
+`VolumeGain.MAX_GAIN` from 9 dB to 25 dB. The boost dialog slider on the
+playback screen (⋮ → Volume boost) reads its range from `MAX_GAIN`, so the
+new ceiling flows through with no other changes. Note: values this far
+above the 9 dB upstream default can clip/distort on quiet speakers pushed
+loud — that's inherent to amplification, not a bug.
+
 ## 2026-09-19 — notes: autocorrect-on-Enter no longer breaks list continuation
 
 Gboard delivers Enter-with-autocorrect as one edit that rewrites the last
@@ -11,6 +20,7 @@ spliced onto the new line (telemetry `list_cont_miss`: `pad`→`Pad\n`,
 is now a single newline with only horizontal ws after it) and
 `detectNewlineInsert` gained a diff-hunk fallback guarded to newline-count
 +1, so normal typing never diffs. Multi-line pastes are still rejected.
+
 
 ## 2026-09-18 — movie_player: fix progress not syncing to Jellyfin (dup couch docs)
 
