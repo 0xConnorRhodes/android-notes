@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-09-20 — audiobook_player: v90 release build fixes
+
+Release build was failing on three unrelated spots, all fixed to get
+v90 compiled and deployed: `CouchSync.kt` was missing its
+`kotlinx.coroutines` imports (CoroutineScope/SupervisorJob/launch/
+Channel) for the fire-and-forget progress push channel;
+`PlaybackService.release()` discarded the `runCatching` result, which
+the `-Werror` build treats as an error (now logs via `Logger.w`);
+`RemotePositionDialog` relied on a smart cast of a cross-module
+nullable property (hoisted to a local).
+
 ## 2026-09-19 — audiobook_player: volume boost up to 25 dB
 
 Session: `audiobook-volume-boost` (devsession ead74j). Raised
