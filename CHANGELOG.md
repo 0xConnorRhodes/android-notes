@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-09-23 — agent_messenger: send follow-ups while the agent is thinking
+
+Session: `messenger-queue-while-thinking` (devsession vmd9ke). The
+composer's send button used to disable while a reply was generating and
+`sendMessage` silently dropped taps, so a follow-up had to wait for the
+current turn to finish. Now the button stays active: a follow-up send is
+accepted immediately (the server records and queues it — same change landed
+in the backend) and the agent answers it after the current turn settles.
+Long-press dictation works while generating too.
+
 ## 2026-09-20 — audiobook_player: v90 release build fixes
 
 Release build was failing on three unrelated spots, all fixed to get
