@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-24 — podcast_player: fix build, release v59
+
+`PlaybackApi.tryPut` declared `: Boolean` but its last expression
+(`client.newCall(req).execute().use { it.isSuccessful }`) was a statement,
+not a `return`, so `:app:compileDebugKotlin` failed with "Missing return
+statement" and the release script died before shipping. Added the explicit
+`return`; `android-release podcast_player` then built and deployed v59 to
+the phone sync folder.
+
 ## 2026-09-24 — podcast_player: optional cleanup of played episode files
 
 New Settings → Storage toggle "Remove played episode files" (default off).
