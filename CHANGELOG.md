@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-09-24 — podcast_player: optional cleanup of played episode files
+
+New Settings → Storage toggle "Remove played episode files" (default off).
+When on, an app-open cleanup deletes a local file once its episode has been
+played to the end more than 24h ago (relpath doc finished=true, updatedAt
+older than a day; currently-playing file skipped, replay flips the flag back
+within 30s). New `PlaybackApi.allRelpathStates()` feeds it; the walk reuses
+`FolderListing.listMediaRecursive`. Manual mark-listened keeps its existing
+immediate delete. Telemetry: `played_cleanup`.
+
 ## 2026-09-24 — podcast_player: finishing an episode now marks it played
 
 Two bugs kept played-to-end episodes from showing "Listened":
