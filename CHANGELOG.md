@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-09-20 — podcast_player: finishing an episode now marks it played
+## 2026-09-24 — podcast_player: finishing an episode now marks it played
 
 Two bugs kept played-to-end episodes from showing "Listened":
 
@@ -14,6 +14,13 @@ Two bugs kept played-to-end episodes from showing "Listened":
   only) between the explicit guid doc and the relpath-doc fallback, so its
   non-null `false` masked playback-derived Listened on every feed row. The
   chain is now guid doc → relpath doc, both read straight from Couch.
+
+Follow-up (same day, diagnosed via telemetry after v51): the server side
+was correct (`finished=true`, pos 0) but the badge still didn't appear —
+BrowserScreen stays composed under the player sheet and its listened
+fetch never re-ran while the folder stayed open. The effect is now also
+keyed on nowPlaying uri/isPlaying, so finishing an episode refetches the
+flags immediately.
 
 ## 2026-09-20 — audiobook_player: v90 release build fixes
 
