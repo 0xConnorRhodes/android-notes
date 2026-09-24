@@ -1,15 +1,5 @@
 # Changelog
 
-## 2026-09-24 — devsession: v20 release build fix
-
-`DevsessionViewModel.answerQuestionnaire` required its `answers`
-parameter while the questionnaire card's onCancel call site passed only
-`cancelled = true`, so `compileDebugKotlin` failed ("No value passed for
-parameter 'answers'"). The underlying `ApiClient.answerQuestionnaire`
-already defaulted `answers` to `emptyList()`; mirrored that default in
-the VM so cancel sends an empty answer list. v20 built, hash-verified,
-and deployed to the phone sync folder.
-
 ## 2026-09-20 — audiobook_player: v90 release build fixes
 
 Release build was failing on three unrelated spots, all fixed to get
