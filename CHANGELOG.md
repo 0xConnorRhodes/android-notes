@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-09-20 — podcast_player: finishing an episode now marks it played
+
+Two bugs kept played-to-end episodes from showing "Listened":
+
+- `PlayerConnection.saveCurrent()` kept its periodic push running while the
+  finished episode stayed loaded, writing `finished=false` to the Couch
+  relpath doc every 30s and clobbering the end-of-episode `finished=true`
+  within a minute. It also re-saved `position=duration` right after
+  `positions.clear()`, so a replay would have started at the very end. Now
+  STATE_ENDED pushes `finished=true` with position 0.
+- `mergeBacklog` put `remoteEp.listened` (API value, computed from guid docs
+  only) between the explicit guid doc and the relpath-doc fallback, so its
+  non-null `false` masked playback-derived Listened on every feed row. The
+  chain is now guid doc → relpath doc, both read straight from Couch.
+
 ## 2026-09-20 — audiobook_player: v90 release build fixes
 
 Release build was failing on three unrelated spots, all fixed to get
