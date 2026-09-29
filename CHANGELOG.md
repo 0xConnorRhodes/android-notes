@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-09-29 — audiobook_player: keep live prepare on redundant setBook
+
+Press-play-to-audio hit 9.5s (2026-09-29 18:05Z): the shipped v95 (built
+before the @SingleIn prewarm-churn fix) re-set the playlist 3× at app open,
+each set tearing down the in-flight m4b prepare, and the user pressed play
+into the last restart. `VoicePlayer.setBook` now no-ops when the same book
+is already BUFFERING/READY, so prewarm races, session resumption, and
+widget playCurrent reuse the live prepare instead of restarting it. Guard
++ regression test; needs a v96 build to reach the phone.
+
 ## 2026-09-24 — podcast_player: fix build, release v59
 
 `PlaybackApi.tryPut` declared `: Boolean` but its last expression
