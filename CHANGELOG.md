@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-09-30 — clock: API + offline-first sync + ntfy fan-out (needs build)
+
+Finished the clock-fork sync work: server `/clock/*` module (CouchDB-backed,
+LWW sync feed, Python recurrence port with shared golden vectors, scheduler
+with ntfy.sh fan-out and signed action buttons, UnifiedPush wake) is tested
+and live; the Android side (Room-persisted timers/stopwatch/presets,
+`sync/` package with SyncWorker + ClockPushService + apply engine, missed
+notifications, settings UI, `RecurrenceVectorsTest`) is written but NOT yet
+built to the phone — run `./gradlew test` + release on the build machine.
+Also fixed `scripts/bin/clock` hitting a 307 on the overview call (httpx
+`base_url` + empty path resolves to `/clock/`).
+
 ## 2026-09-29 — audiobook_player: keep live prepare on redundant setBook
 
 Press-play-to-audio hit 9.5s (2026-09-29 18:05Z): the shipped v95 (built
