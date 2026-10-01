@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-09-30 — clock: fix sync never arming + settings tap crash
+
+Two bugs found by inspecting the shipped v6 APK: (1) the app never declared
+`android.permission.INTERNET` (upstream clock apps don't use the network), so
+every sync/telemetry call failed before leaving the phone — "never synced",
+zero HTTP, zero telemetry; (2) `SyncWorker.request()` combined
+`setExpedited` with `setInitialDelay`, which throws
+"Expedited jobs cannot be delayed" — swallowed at app open (so sync was
+never armed) and fatal on the settings Sync-status tap. "Expedited" now just
+skips the debounce delay. See
+`apps/android/clock/$home_repo/apps/android/learnings/sync-fork-internet-permission-and-expedited-delay.md`.
+Needs a rebuild.
+
 ## 2026-09-30 — clock: fix launch crash (network on main thread in Telemetry.init)
 
 `Telemetry.init` did a synchronous HttpURLConnection PUT (ensureDb) inside
