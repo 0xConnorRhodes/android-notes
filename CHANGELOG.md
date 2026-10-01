@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-30 — clock: fix launch crash (network on main thread in Telemetry.init)
+
+`Telemetry.init` did a synchronous HttpURLConnection PUT (ensureDb) inside
+`App.onCreate` → NetworkOnMainThreadException → the app crashed before the
+first frame. DB creation is now lazy on the telemetry thread (ensureDb runs
+on the first 404). Also wrapped the async init block (Room open + migration,
+preset migration, first sync) in runCatching so a migration failure logs
++ reports instead of crash-looping. Needs a rebuild.
+
 ## 2026-09-30 — clock: API + offline-first sync + ntfy fan-out (needs build)
 
 Finished the clock-fork sync work: server `/clock/*` module (CouchDB-backed,
