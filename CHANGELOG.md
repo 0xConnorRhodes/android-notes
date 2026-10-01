@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-01 — clock: ack push-applied docs (sync status stuck pending)
+
+ClockPushService dropped the ack list SyncEngine.apply returns, so docs
+applied from a push payload were never acked to the server — API responses
+kept reporting `sync: pending` after the phone had already applied them.
+Acks now persist to sync_acks and go out on the next /sync. E2E verified
+before this fix: API timer reached the phone via UnifiedPush in ~3 s and
+rang on time.
+
 ## 2026-10-01 — clock: UnifiedPush registration never ran (silent no-op)
 
 Connector 3.x `UnifiedPush.register` returns silently when no distributor
