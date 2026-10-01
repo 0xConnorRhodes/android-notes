@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-01 — clock: UnifiedPush registration never ran (silent no-op)
+
+Connector 3.x `UnifiedPush.register` returns silently when no distributor
+has been saved for the app yet (`getDistributor(...) ?: return`), so the
+clock app never got a push endpoint — API changes only reached the phone on
+periodic/app-open sync, minutes late (the 2m E2E timer expired unseen and
+became a missed-timer notice). Registration now goes through
+`tryUseCurrentOrDefaultDistributor` first, the same pattern as
+agent_messenger/devsession/health. Verified the distributor pipeline itself
+is alive by pushing to devsession's ntfy.sh endpoint (delivered in 20 s).
+Needs a rebuild.
+
 ## 2026-09-30 — clock: fix sync never arming + settings tap crash
 
 Two bugs found by inspecting the shipped v6 APK: (1) the app never declared
