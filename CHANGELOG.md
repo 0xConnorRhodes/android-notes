@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-04 — audiobook_player: volume boost → volume adjust (-25..+25 dB)
+
+Renamed the playback "Volume boost" option to "Volume adjust" and
+extended the gain slider from 0..+25 dB to -25..+25 dB so books can be
+attenuated too. LoudnessEnhancer handles negative target gain (it's a
+gain multiplier), so playback-side changes are just the MIN_GAIN
+constant, the slider range, and a signed "±0.0 dB" label format.
+
 ## 2026-10-01 — clock: ack push-applied docs (sync status stuck pending)
 
 ClockPushService dropped the ack list SyncEngine.apply returns, so docs
