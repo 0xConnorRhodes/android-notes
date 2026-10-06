@@ -1,5 +1,21 @@
 #+title: notes changelog
 
+* 2026-10-06 s2 URLs are capability names (token in the filename)
+<2026-10-06 Tue>
+
+Server-side change: =POST /upload= now names files
+==<yymmdd>-<slug>.<32-hex-token>.<ext>== with a 128-bit CSPRNG token,
+instead of a sha256 content hash. The URL is the only secret — Authelia is
+removed from s2 entirely, so images (and every other file) fetch with no
+auth and always render inline; the Coil/Authelia gating saga in
+=$home_repo/apps/android/learnings/remote-images-authelia-gate-blank.md= is over. Uploads are no
+longer idempotent: a retry writes a second file with a fresh token (harmless
+orphan, different URL). App-side this is doc/comment/test-only — the
+upload URL and flow are unchanged; the KDoc in =attach/AttachmentUploader.kt=, the
+=OrgEditor.kt= / =build.gradle.kts= comments, and the =ImageInsertTest=
+fixture now describe the new URL shape. Version bump lands with the next
+=android-release= build.
+
 * 2026-10-06 Image attachments upload to s2 root, not agent/
 <2026-10-06 Tue>
 

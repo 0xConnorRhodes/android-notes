@@ -8,7 +8,7 @@ import org.junit.Test
 /** [insertImageLink]: an uploaded S2 image lands as `[[url]]` on its own
  *  line, with the caret right after the link. */
 class ImageInsertTest {
-    private val url = "https://files.example.com/agent/abc123.png"
+    private val url = "https://files.example.com/260216-abc123.0123456789abcdef0123456789abcdef.png"
 
     private fun tv(text: String, caret: Int = text.length) =
         TextFieldValue(text, TextRange(caret.coerceIn(0, text.length), caret.coerceIn(0, text.length)))

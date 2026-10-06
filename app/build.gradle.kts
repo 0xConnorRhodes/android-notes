@@ -39,9 +39,9 @@ android {
         )
         buildConfigField("String", "COUCH_DEVICE", "\"phone-1\"")
         // S2 attachment uploads (editor "attach image" → files.example.com).
-        // Same api key as the s2-storage skill / secrets.yaml api key. Root
-        // route stores at the s2 root (not agent/) — note attachments are
-        // personal files, and root images hit the Authelia image bypass.
+        // Same api key as the s2-storage skill / secrets.yaml api key. The
+        // server names the file <yymmdd>-<slug>.<32-hex-token>.<ext> at the
+        // s2 root — the URL's token is the only secret (no auth on s2).
         buildConfigField(
             "String",
             "ATTACH_URL",

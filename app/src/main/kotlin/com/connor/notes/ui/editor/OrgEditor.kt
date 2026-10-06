@@ -240,10 +240,10 @@ fun OrgEditor(
 
     // --- Image attachments (upload to S2, insert [[url]]) ------------------
     // Photo picker → multipart POST the configured upload endpoint →
-    // insert the returned content-addressed URL as an org image link. Runs on
-    // [attachScope] when given so closing the editor mid-upload can't drop
-    // the link: the late onChange still flows through the caller's
-    // app-scoped persist path.
+    // insert the returned capability URL (slug + random token, no auth on
+    // s2) as an org image link. Runs on [attachScope] when given so closing
+    // the editor mid-upload can't drop the link: the late onChange still
+    // flows through the caller's app-scoped persist path.
     val uploadScope = attachScope ?: rememberCoroutineScope()
     var uploading by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }

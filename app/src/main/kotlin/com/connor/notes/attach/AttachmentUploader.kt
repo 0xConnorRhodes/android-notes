@@ -19,23 +19,24 @@ class UploadException(message: String) : Exception(message)
 
 /**
  * Uploads an attachment to S2 storage (`files.example.com`) via the
- * api.example.com upload endpoint — same convention as the s2-storage
- * skill:
+ * api.example.com upload endpoint:
  *
  *   POST <ATTACH_URL>  (https://the configured upload endpoint)
  *   x-api-key: <ATTACH_KEY>
  *   multipart/form-data, field "file" — filename must carry the extension,
- *   because S2 preserves it in the content-addressed name.
+ *   because the server preserves it in the capability name.
  *
  * The response body is a quoted JSON string:
- *   "https://files.example.com/<sha256>.<ext>"
+ *   "https://files.example.com/<slug>.<32-hex-token>.<ext>"
  *
- * Files land at the s2 root (not agent/) — note attachments are personal
- * files, and root images are public via the Authelia image-extension bypass.
- * Files are content-addressed and permanent, so retrying a failed upload
- * is always safe (same bytes → same URL). Returned URLs end in a real
- * image extension, which is what the org renderer's [isImageLink] check
- * keys on, so a bare `[[url]]` link renders inline in view mode.
+ * The 128-bit token in the filename is the only secret — s2 has no auth,
+ * no listing; only the exact URL can fetch the file. The server picks the
+ * name (date + sanitized original stem + token), so a retried upload is
+ * NOT idempotent: it writes a second file with a fresh token and returns
+ * a different URL. A stray duplicate is harmless (orphaned file, no auth
+ * surface). Returned URLs end in a real image extension, which is what
+ * the org renderer's [isImageLink] check keys on, so a bare `[[url]]`
+ * link renders inline in view mode.
  */
 object AttachmentUploader{
     private val httpClient = OkHttpClient.Builder()
