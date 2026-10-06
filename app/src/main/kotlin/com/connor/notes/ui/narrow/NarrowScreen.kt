@@ -33,6 +33,7 @@ import com.connor.notes.org.OrgSection
 import com.connor.notes.org.rawTitle
 import com.connor.notes.org.targetString
 import com.connor.notes.ui.document.ImageViewerOverlay
+import androidx.lifecycle.viewModelScope
 import com.connor.notes.ui.document.OrgRenderSettings
 import com.connor.notes.ui.document.OrgSubtreeView
 import com.connor.notes.ui.editor.OrgEditor
