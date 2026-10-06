@@ -1,5 +1,17 @@
 #+title: notes changelog
 
+* 2026-10-06 Image attachments upload to s2 root, not agent/
+<2026-10-06 Tue>
+
+"Attach image" now POSTs to =the configured upload endpoint= (new root
+route on the api app) instead of =/agent/upload=. Returned URLs are
+=[[https://files.example.com/<sha256>.<ext>]]=. Note attachments are
+personal files, not agent uploads, and root images are public via the
+Authelia image-extension bypass, so the Coil renderer needs no SSO. Only
+the upload URL changed (=build.gradle.kts=); =attach/AttachmentUploader.kt= behavior is
+otherwise identical. Existing notes with =/agent/= URLs keep rendering —
+that route and folder are unchanged.
+
 * 2026-10-06 Attach images to notes via S2 uploads
 <2026-10-06 Tue>
 

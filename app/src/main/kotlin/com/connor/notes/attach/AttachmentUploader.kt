@@ -19,7 +19,7 @@ class UploadException(message: String) : Exception(message)
 
 /**
  * Uploads an attachment to S2 storage (`files.example.com`) via the
- * api.example.com agent endpoint — same convention as the s2-storage
+ * api.example.com upload endpoint — same convention as the s2-storage
  * skill:
  *
  *   POST <ATTACH_URL>  (https://the configured upload endpoint)
@@ -28,8 +28,10 @@ class UploadException(message: String) : Exception(message)
  *   because S2 preserves it in the content-addressed name.
  *
  * The response body is a quoted JSON string:
- *   "https://files.example.com/agent/<sha256>.<ext>"
+ *   "https://files.example.com/<sha256>.<ext>"
  *
+ * Files land at the s2 root (not agent/) — note attachments are personal
+ * files, and root images are public via the Authelia image-extension bypass.
  * Files are content-addressed and permanent, so retrying a failed upload
  * is always safe (same bytes → same URL). Returned URLs end in a real
  * image extension, which is what the org renderer's [isImageLink] check

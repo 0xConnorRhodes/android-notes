@@ -98,7 +98,7 @@ family; first-run remote-image prompt; an About dialog; text selection within
 rows; an editor toolbar (bold/italic/underline/strike/code/link/date/list/
 indent) with Ctrl-S/Ctrl-W shortcuts and a discard-changes guard; and **image
 attachments via S2** (editor toolbar photo-picker → `api.example.com/
-agent/upload` → `[[s2 url]]` inserted at the caret; see `attach/AttachmentUploader.kt`).
+upload` → `[[s2 url]]` inserted at the caret; see `attach/AttachmentUploader.kt`).
 
 **Still deferred (by request):** OpenPGP section encryption, in-app purchases
 (store monetization only). **Localization is intentionally absent — the app is
