@@ -114,6 +114,7 @@ fun EditorScreen(
             autoFocus = autoFocus,
             initialCaret = caret,
             textScale = prefs.textScale.toFloat(),
+            attachScope = app.appScope,
             onChange = { text ->
                 latestText = text
                 persist(text, immediate = false)

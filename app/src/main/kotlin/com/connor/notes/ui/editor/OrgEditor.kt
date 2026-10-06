@@ -2,6 +2,10 @@ package com.connor.notes.ui.editor
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -36,6 +40,7 @@ import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.FormatListNumbered
 import androidx.compose.material.icons.filled.FormatStrikethrough
 import androidx.compose.material.icons.filled.FormatUnderlined
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Subscript
@@ -53,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,9 +86,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.connor.notes.attach.AttachmentUploader
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.document.OrgColors
 import com.connor.notes.ui.document.orgColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 /** A reusable, full-screen org plain-text editor with a Flutter-parity
@@ -114,6 +125,11 @@ fun OrgEditor(
     /** Persistent warning line above the text (e.g. save-refused notice).
      *  Null hides it. */
     banner: String? = null,
+    /** Scope that outlives this screen for image-attachment uploads, so an
+     *  upload in flight when the editor closes still lands its `[[url]]` in
+     *  the note via [onChange] (the caller's persist path is app-scoped).
+     *  Null falls back to a composition scope. */
+    attachScope: CoroutineScope? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
@@ -222,6 +238,47 @@ fun OrgEditor(
         onCancelTime = { pickedCal?.let { finalizeDate(it, null, null) } },
     )
 
+    // --- Image attachments (upload to S2, insert [[url]]) ------------------
+    // Photo picker → multipart POST the configured upload endpoint →
+    // insert the returned content-addressed URL as an org image link. Runs on
+    // [attachScope] when given so closing the editor mid-upload can't drop
+    // the link: the late onChange still flows through the caller's
+    // app-scoped persist path.
+    val uploadScope = attachScope ?: rememberCoroutineScope()
+    var uploading by remember { mutableStateOf(false) }
+    var uploadError by remember { mutableStateOf<String?>(null) }
+    val pickImage = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            uploading = true
+            uploadError = null
+            uploadScope.launch {
+                val result = runCatching { AttachmentUploader.upload(context, uri) }
+                // appScope is IO-dispatched; mutate editor state on main so the
+                // transform never races concurrent typing.
+                withContext(Dispatchers.Main) {
+                    result
+                        .onSuccess { url ->
+                            uploading = false
+                            transform { tv -> insertImageLink(tv, url) }
+                            Telemetry.event("image_attach_ok", mapOf("url" to url))
+                        }
+                        .onFailure { e ->
+                            uploading = false
+                            uploadError = "Image upload failed: ${e.message ?: e.javaClass.simpleName}"
+                            Telemetry.event(
+                                "image_attach_fail",
+                                mapOf("error" to (e.message ?: e.javaClass.simpleName).take(200)),
+                            )
+                        }
+                }
+            }
+        }
+    }
+    // Status line: caller banner takes precedence, then upload state.
+    val statusLine = banner ?: uploadError ?: if (uploading) "Uploading image…" else null
+
     val baseStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontSize = (16 * textScale).sp,
@@ -285,7 +342,7 @@ fun OrgEditor(
         // imePadding lifts the toolbar above the keyboard; weight(1f) keeps the
         // text area and toolbar from ever overlapping.
         Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-            banner?.let {
+            statusLine?.let {
                 Text(
                     it,
                     Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -343,6 +400,12 @@ fun OrgEditor(
                 onRedo = ::redo,
                 onTransform = ::transform,
                 onInsertDate = { active -> dateActive = active },
+                onAttachImage = {
+                    pickImage.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                attachBusy = uploading,
             )
         }
     }
@@ -401,6 +464,8 @@ private fun EditorToolbar(
     onRedo: () -> Unit,
     onTransform: ((TextFieldValue) -> TextFieldValue) -> Unit,
     onInsertDate: (Boolean) -> Unit,
+    onAttachImage: (() -> Unit)? = null,
+    attachBusy: Boolean = false,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -430,6 +495,9 @@ private fun EditorToolbar(
             ToolbarBtn(Icons.Filled.FormatStrikethrough, "Strikethrough") { onTransform { wrapSelection(it, "+", "+") } }
             ToolbarBtn(Icons.Filled.Code, "Code") { onTransform { wrapSelection(it, "~", "~") } }
             ToolbarBtn(Icons.Filled.Link, "Link") { onTransform { insertLink(it) } }
+            if (onAttachImage != null) {
+                ToolbarBtn(Icons.Filled.Image, "Attach image (uploads to S2)", enabled = !attachBusy) { onAttachImage() }
+            }
             ToolbarBtn(Icons.Filled.CalendarToday, "Insert date", onLongClick = { onInsertDate(true) }) { onInsertDate(false) }
             ToolbarBtn(Icons.Filled.Subscript, "Subscript") { onTransform { wrapSelection(it, "_{", "}") } }
             ToolbarBtn(Icons.Filled.Superscript, "Superscript") { onTransform { wrapSelection(it, "^{", "}") } }
@@ -497,6 +565,22 @@ private fun insertLink(tv: TextFieldValue): TextFieldValue {
 private fun looksLikeUrl(s: String): Boolean {
     val i = s.indexOf(':')
     return i in 1..s.length - 3 && s.substring(0, i).all { it.isLetterOrDigit() || it == '-' || it == '+' || it == '.' }
+}
+
+/** Insert an org image link (`[[url]]`) for an attached/uploaded image.
+ *  The link goes on its own line (newline padding unless the caret is at a
+ *  line boundary) so view mode renders it as a standalone inline image,
+ *  with the caret left right after the link. */
+internal fun insertImageLink(tv: TextFieldValue, url: String): TextFieldValue {
+    val text = tv.text
+    val s = tv.selection.start.coerceIn(0, text.length)
+    val e = tv.selection.end.coerceIn(0, text.length)
+    val lead = if (s == 0 || text[s - 1] == '\n') "" else "\n"
+    val tail = if (e == text.length || text[e] == '\n') "" else "\n"
+    val insertion = "$lead[[$url]]"
+    val newText = text.substring(0, s) + insertion + tail + text.substring(e)
+    val caret = s + insertion.length
+    return TextFieldValue(newText, TextRange(caret, caret))
 }
 
 /** Insert an org timestamp from a chosen [cal] (+optional [hour]/[minute]). */

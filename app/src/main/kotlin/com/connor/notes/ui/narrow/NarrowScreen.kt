@@ -73,6 +73,7 @@ fun NarrowScreen(
             title = state.title.ifBlank { "Edit section" },
             textScale = prefs.textScale.toFloat(),
             banner = state.error,
+            attachScope = vm.viewModelScope,
             onChange = { text ->
                 draft = text
                 draftDirty = true

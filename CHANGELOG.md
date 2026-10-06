@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-06 — notes: attach images to notes via S2 uploads
+
+The editor toolbar gained an "Attach image" button (image icon, next to
+Link). It opens the Android photo picker, uploads the picked file to S2
+storage (`POST the configured upload endpoint` with the agent API
+key, multipart field `file` — the same convention as the s2-storage
+skill), and splices the returned content-addressed URL into the note as a
+`[[https://files.example.com/agent/<sha256>.<ext>]]` org link on its own
+line, so the existing Coil renderer shows it inline. Uploads run on a
+caller-supplied scope that outlives the editor (app scope for the document
+editor, viewModelScope for narrow), so closing the editor mid-upload still
+lands the link through the app-scoped persist path; failures surface in
+the banner line plus `image_attach_fail` telemetry. New `attach/AttachmentUploader.kt`
+owns the upload (filename/extension resolution so S2 keeps a real image
+extension, quoted-JSON response parsing). Unit tests:
+`ui/editor/ImageInsertTest.kt`.
+
+
 ## 2026-09-19 — notes: autocorrect-on-Enter no longer breaks list continuation
 
 Gboard delivers Enter-with-autocorrect as one edit that rewrites the last

@@ -38,6 +38,18 @@ android {
             REDACTEDREDACTED=\""
         )
         buildConfigField("String", "COUCH_DEVICE", "\"phone-1\"")
+        // S2 attachment uploads (editor "attach image" → files.example.com).
+        // Same api key as the s2-storage skill / secrets.yaml api key.
+        buildConfigField(
+            "String",
+            "ATTACH_URL",
+            "\"https://the configured upload endpoint\""
+        )
+        buildConfigField(
+            "String",
+            "ATTACH_KEY",
+            "\"5AyCpUaoNIdrNfX8Zq6cnsj2rtjD8k4UKHo36p30PcEBeCvc22V8gWOMBi26qZw\""
+        )
         // Content hash of the app source, passed by scripts/android-release as
         // -Papp.sourceHash. Baked into the APK so the release script can verify
         // the built APK matches the source it was invoked against (see
