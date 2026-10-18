@@ -91,6 +91,17 @@ done
 adb_e shell screenrecord --time-limit 45 /sdcard/e2e-pullsearch.mp4 &
 REC_PID=$!
 
+# --- files screen: pull down → same search affordance + search opens ------
+adb_e shell input swipe $W 700 $W 1900 1600 &
+sleep 0.8
+e2e_screenshot 00-files-pull-pill
+wait $! 2>/dev/null || true
+e2e_wait_text "Search notes" 15 || e2e_wait_text "Close search" 5
+e2e_screenshot 00b-files-search-open
+e2e_tap_text "Close search"
+sleep 1
+e2e_wait_text "New note" 15   # back on the files list
+
 # --- open note A (first visible note; descend folders if the root has none) --
 A=""
 for _ in 1 2 3 4; do

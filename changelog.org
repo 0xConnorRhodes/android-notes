@@ -1,5 +1,15 @@
 #+title: notes changelog
 
+* 2026-10-17 Files screen pull-to-search gets the same pill + content offset
+<2026-10-17 Sat>
+
+The main notes list's pull-down-to-search now shows the same search-pill
+affordance and 64dp content-follows-pull offset as the note views — one
+shared gesture implementation (=ui/PullToSearch.kt=) everywhere instead of
+material3's =PullToRefreshBox= with a blank indicator (which also carried
+the stranded-distanceFraction latent bug). e2e scenario extended to cover
+the files-screen pull (pill screenshot + search opens + close).
+
 * 2026-10-17 Pull down at the top of a note opens the note-switcher search
 <2026-10-17 Sat>
 

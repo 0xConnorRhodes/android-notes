@@ -4,6 +4,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -40,8 +41,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -55,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +66,10 @@ import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.sync.listOrgFiles
 import com.connor.notes.ui.NoteRow
+import com.connor.notes.ui.PullSearchPill
 import com.connor.notes.ui.QuickActions
+import com.connor.notes.ui.pullToSearch
+import com.connor.notes.ui.rememberPullToSearchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -326,74 +329,77 @@ private fun NotesList(
             .sortedByDescending { lastOpened[it.path] ?: it.modified }
     } else emptyList()
 
-    // Pulling down at the top of the list opens the search field (no spinner —
-    // the field + keyboard appearing is the feedback).
-    val pullState = rememberPullToRefreshState()
-    PullToRefreshBox(
-        isRefreshing = false,
-        onRefresh = onPullToSearch,
-        state = pullState,
-        indicator = {},
-        modifier = modifier,
-    ) {
-        if ((searching && searchMatches.isEmpty()) ||
-            (!searching && folders.isEmpty() && hereNotes.isEmpty())
+    // Pulling down at the top of the list opens the search field — same
+    // gesture + search-pill affordance as the note views (ui/PullToSearch).
+    val pullSearch = rememberPullToSearchState { onPullToSearch() }
+    Box(modifier.pullToSearch(pullSearch)) {
+        // Content follows the pull (with resistance) so the pill sits in the
+        // opened gap instead of over rows.
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                translationY = pullSearch.fraction * 64.dp.toPx()
+            },
         ) {
-            Column(
-                modifier = Modifier.fillMaxSize().padding(24.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
+            if ((searching && searchMatches.isEmpty()) ||
+                (!searching && folders.isEmpty() && hereNotes.isEmpty())
             ) {
-                val msg = when {
-                    notes.isEmpty() -> "No synced notes yet."
-                    searching -> "No notes match \"${q}\"."
-                    else -> "This folder is empty."
-                }
-                Text(msg, color = MaterialTheme.colorScheme.outline)
-                if (notes.isEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "Tap + to create one.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.outline,
-                    )
-                }
-            }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                if (searching) {
-                    items(searchMatches, key = { it.path }) { entry ->
-                        NoteRow(entry, df, onOpenNote)
+                Column(
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    val msg = when {
+                        notes.isEmpty() -> "No synced notes yet."
+                        searching -> "No notes match \"${q}\"."
+                        else -> "This folder is empty."
                     }
-                } else {
-                    items(folders, key = { "dir:$it" }) { folder ->
-                        val count = notes.count { it.path.startsWith("$folder/") }
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    folder.substringAfterLast('/'),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            supportingContent = {
-                                Text(
-                                    "$count note" + if (count == 1) "" else "s",
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            },
-                            leadingContent = { Icon(Icons.Filled.Folder, null) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onFolderChange("$folder/") },
+                    Text(msg, color = MaterialTheme.colorScheme.outline)
+                    if (notes.isEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "Tap + to create one.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.outline,
                         )
                     }
-                    items(hereNotes, key = { it.path }) { entry ->
-                        NoteRow(entry, df, onOpenNote)
+                }
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    if (searching) {
+                        items(searchMatches, key = { it.path }) { entry ->
+                            NoteRow(entry, df, onOpenNote)
+                        }
+                    } else {
+                        items(folders, key = { "dir:$it" }) { folder ->
+                            val count = notes.count { it.path.startsWith("$folder/") }
+                            ListItem(
+                                headlineContent = {
+                                    Text(
+                                        folder.substringAfterLast('/'),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                supportingContent = {
+                                    Text(
+                                        "$count note" + if (count == 1) "" else "s",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                },
+                                leadingContent = { Icon(Icons.Filled.Folder, null) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onFolderChange("$folder/") },
+                            )
+                        }
+                        items(hereNotes, key = { it.path }) { entry ->
+                            NoteRow(entry, df, onOpenNote)
+                        }
                     }
                 }
             }
         }
+        PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
     }
 }
 
