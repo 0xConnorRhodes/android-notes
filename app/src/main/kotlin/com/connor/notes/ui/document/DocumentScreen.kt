@@ -51,6 +51,9 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import com.connor.notes.ui.PullToSearchState
+import com.connor.notes.ui.pullToSearch
+import com.connor.notes.ui.rememberPullToSearchState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,7 +65,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -81,6 +86,8 @@ import com.connor.notes.org.relativeFileTarget
 import com.connor.notes.org.toPlainText
 import com.connor.notes.ui.DocumentViewModel
 import com.connor.notes.ui.FilterData
+import com.connor.notes.ui.NoteSearchOverlay
+import com.connor.notes.ui.PullSearchPill
 import com.connor.notes.ui.QueryType
 import com.connor.notes.ui.SearchQuery
 import kotlinx.coroutines.Dispatchers
@@ -96,6 +103,7 @@ fun DocumentScreen(
     onEdit: () -> Unit,
     onNarrow: (target: String) -> Unit,
     onOpenDocument: (type: String, arg: String) -> Unit,
+    onOpenNote: (path: String) -> Unit,
     onBack: () -> Unit,
 ) {
     val state by vm.state.collectAsState()
@@ -127,6 +135,10 @@ fun DocumentScreen(
     var imageViewer by remember { mutableStateOf<String?>(null) }
     var pendingTimestamp by remember { mutableStateOf<OrgTimestamp?>(null) }
     var pendingCitation by remember { mutableStateOf<List<String>?>(null) }
+    // Pull down at the top of the note → the note-switcher search overlay
+    // (same gesture as the files screen's pull-to-search).
+    var noteSearchOpen by remember { mutableStateOf(false) }
+    val pullSearch = rememberPullToSearchState { noteSearchOpen = true }
 
     LaunchedEffect(state.savedMessage) {
         state.savedMessage?.let { snackbar.showSnackbar(it); vm.showSaved(null) }
@@ -269,60 +281,81 @@ fun DocumentScreen(
                     color = MaterialTheme.colorScheme.error,
                 )
                 state.error != null -> Text("Error: ${state.error}", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-                state.doc != null -> Column(Modifier.fillMaxSize()) {
-                    // First-run prompt for remote images (mirrors the original's banner).
-                    // Also re-offers once per session when the policy is Deny:
-                    // a one-time banner dismissal used to hide images forever
-                    // with no visible recovery (see
-                    // $home_repo/apps/android/learnings/remote-images-authelia-gate-blank.md).
-                    if (!remoteAsked && analysis?.hasRemoteImages == true && !remoteImages &&
-                        prefs.remoteImagesPolicy != Policy.Allow
-                    ) {
-                        InlineBanner(
-                            message = if (prefs.remoteImagesPolicy == Policy.Deny)
-                                "Remote images are hidden for this app. Load them?"
-                            else
-                                "This document references remote images. Load them?",
-                            actionLabel = "Allow",
-                            onAction = {
-                                remoteImages = true; remoteAsked = true
-                                scope.launch { com.connor.notes.NotesApp.get(context).preferences.setRemoteImagesPolicy(Policy.Allow) }
+                state.doc != null -> {
+                    Box(Modifier.fillMaxSize().pullToSearch(pullSearch)) {
+                        // Content follows the pull (with resistance) so the
+                        // pill sits in the opened gap instead of over text.
+                        Column(
+                            Modifier.fillMaxSize().graphicsLayer {
+                                translationY = pullSearch.fraction * 64.dp.toPx()
                             },
-                            onDismiss = {
-                                remoteImages = false; remoteAsked = true
-                                scope.launch { com.connor.notes.NotesApp.get(context).preferences.setRemoteImagesPolicy(Policy.Deny) }
-                            },
-                        )
+                        ) {
+                            // First-run prompt for remote images (mirrors the original's banner).
+                            // Also re-offers once per session when the policy is Deny:
+                            // a one-time banner dismissal used to hide images forever
+                            // with no visible recovery (see
+                            // $home_repo/apps/android/learnings/remote-images-authelia-gate-blank.md).
+                            if (!remoteAsked && analysis?.hasRemoteImages == true && !remoteImages &&
+                                prefs.remoteImagesPolicy != Policy.Allow
+                            ) {
+                                InlineBanner(
+                                    message = if (prefs.remoteImagesPolicy == Policy.Deny)
+                                        "Remote images are hidden for this app. Load them?"
+                                    else
+                                        "This document references remote images. Load them?",
+                                    actionLabel = "Allow",
+                                    onAction = {
+                                        remoteImages = true; remoteAsked = true
+                                        scope.launch { com.connor.notes.NotesApp.get(context).preferences.setRemoteImagesPolicy(Policy.Allow) }
+                                    },
+                                    onDismiss = {
+                                        remoteImages = false; remoteAsked = true
+                                        scope.launch { com.connor.notes.NotesApp.get(context).preferences.setRemoteImagesPolicy(Policy.Deny) }
+                                    },
+                                )
+                            }
+                            if (state.searchMode || !state.filter.isEmpty) {
+                                FilterChipBar(
+                                    analysis = analysis,
+                                    current = state.filter,
+                                    onFilter = { vm.setFilter(it) },
+                                )
+                            }
+                            OrgDocumentView(
+                                doc = state.doc!!,
+                                settings = OrgRenderSettings(textScale, readerMode, remoteImages, fontFamily, lineSpacing),
+                                searchQuery = state.searchQuery,
+                                filter = state.filter,
+                                onToggleSection = { vm.toggleSection(it) },
+                                onLongPressSection = { section -> onNarrow(sectionTarget(section)) },
+                                onLinkTap = { target ->
+                                    scope.launch { openLink(context, vm, target, onNarrow, onOpenDocument) { imageViewer = it } }
+                                },
+                                onCheckboxToggle = { vm.toggleCheckbox(it) },
+                                onTimestampTap = { pendingTimestamp = it },
+                                onCitationTap = { pendingCitation = it },
+                                onImageTap = { imageViewer = it },
+                                onCycleTodo = { vm.cycleTodo(it) },
+                                revision = state.revision,
+                                modifier = Modifier.weight(1f),
+                                listState = listState,
+                            )
+                        }
+                        PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
                     }
-                    if (state.searchMode || !state.filter.isEmpty) {
-                        FilterChipBar(
-                            analysis = analysis,
-                            current = state.filter,
-                            onFilter = { vm.setFilter(it) },
-                        )
-                    }
-                    OrgDocumentView(
-                        doc = state.doc!!,
-                        settings = OrgRenderSettings(textScale, readerMode, remoteImages, fontFamily, lineSpacing),
-                        searchQuery = state.searchQuery,
-                        filter = state.filter,
-                        onToggleSection = { vm.toggleSection(it) },
-                        onLongPressSection = { section -> onNarrow(sectionTarget(section)) },
-                        onLinkTap = { target ->
-                            scope.launch { openLink(context, vm, target, onNarrow, onOpenDocument) { imageViewer = it } }
-                        },
-                        onCheckboxToggle = { vm.toggleCheckbox(it) },
-                        onTimestampTap = { pendingTimestamp = it },
-                        onCitationTap = { pendingCitation = it },
-                        onImageTap = { imageViewer = it },
-                        onCycleTodo = { vm.cycleTodo(it) },
-                        revision = state.revision,
-                        modifier = Modifier.weight(1f),
-                        listState = listState,
-                    )
                 }
             }
         }
+    }
+
+    // Composed after the Scaffold's own back handling so the overlay's inner
+    // BackHandler wins while it is up: gesture back closes the search first.
+    if (noteSearchOpen) {
+        NoteSearchOverlay(
+            app = com.connor.notes.NotesApp.get(context),
+            onOpenNote = { path -> noteSearchOpen = false; onOpenNote(path) },
+            onDismiss = { noteSearchOpen = false },
+        )
     }
 
     imageViewer?.let { ImageViewerOverlay(it) { imageViewer = null } }

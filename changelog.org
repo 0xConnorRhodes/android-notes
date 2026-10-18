@@ -1,5 +1,24 @@
 #+title: notes changelog
 
+* 2026-10-17 Pull down at the top of a note opens the note-switcher search
+<2026-10-17 Sat>
+
+Viewing a note (or a narrowed subtree) and pulling down past the threshold
+while already scrolled to the top now opens a full-screen search overlay —
+the files screen's search as an overlay twin: type to filter every synced
+note by path (sorted by last-opened), tap or IME-search to jump. Back / the
+arrow dismisses and returns to the exact reading position; opening a note
+replaces the current document back-stack entry so note-hops don't stack.
+Implemented as a hand-rolled =NestedScrollConnection= (=ui/PullToSearch.kt=)
+instead of material3's =PullToRefreshBox= — with =isRefreshing= pinned false
+its =distanceFraction= never settles back to 0, which stranded the new
+search-pill affordance on screen (see
+=$home_repo/apps/android/learnings/pull-to-search-nestedscroll.md=). Content follows the pull with
+a 64dp resistance offset; the pill and offset are =graphicsLayer= -only so
+there is no per-frame recomposition. Verified end-to-end on the tp emulator:
+=scripts/bin/android-e2e notes pull-down-search= (open → pull → search →
+switch → recency → dismiss) + vision pass.
+
 * 2026-10-06 s2 URLs are capability names (token in the filename)
 <2026-10-06 Tue>
 

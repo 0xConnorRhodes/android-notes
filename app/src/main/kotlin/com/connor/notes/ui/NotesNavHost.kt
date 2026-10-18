@@ -154,6 +154,15 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 onEdit = { nav.navigate(Routes.editor(vm.sourceType, vm.sourceArg)) },
                 onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
                 onOpenDocument = { type, arg -> nav.navigate(Routes.document(type, arg)) },
+                // Opened from the pull-down search overlay: replace the current
+                // document entry so Back doesn't stack note-hops — back from
+                // the new note returns to whatever preceded the one the search
+                // was opened from.
+                onOpenNote = { path ->
+                    nav.navigate(Routes.document("couch", path)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                    }
+                },
                 onBack = { nav.popBackStack() },
             )
         }
@@ -198,6 +207,13 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 vm = vm,
                 prefs = prefs,
                 onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
+                // Pull-down search from the narrow view: pop the narrow entry
+                // and open the note above the underlying document.
+                onOpenNote = { path ->
+                    nav.navigate(Routes.document("couch", path)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                    }
+                },
                 // Pop the entire narrow stack back to the document view.
                 onBack = {
                     val documentRoute = Routes.document(vm.sourceType, vm.sourceArg)

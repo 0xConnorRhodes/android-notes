@@ -20,7 +20,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
@@ -66,12 +65,12 @@ import com.connor.notes.data.PreferencesData
 import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.sync.listOrgFiles
+import com.connor.notes.ui.NoteRow
 import com.connor.notes.ui.QuickActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /** The app home: the list of CouchDB-synced notes (the same `notes` database
@@ -364,7 +363,7 @@ private fun NotesList(
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 if (searching) {
                     items(searchMatches, key = { it.path }) { entry ->
-                        NoteRow(entry, currentFolder, df, onOpenNote)
+                        NoteRow(entry, df, onOpenNote)
                     }
                 } else {
                     items(folders, key = { "dir:$it" }) { folder ->
@@ -390,38 +389,12 @@ private fun NotesList(
                         )
                     }
                     items(hereNotes, key = { it.path }) { entry ->
-                        NoteRow(entry, currentFolder, df, onOpenNote)
+                        NoteRow(entry, df, onOpenNote)
                     }
                 }
             }
         }
     }
-}
-
-@Composable
-private fun NoteRow(
-    entry: NoteEntry,
-    currentFolder: String,
-    df: SimpleDateFormat,
-    onOpenNote: (String) -> Unit,
-) {
-    ListItem(
-        headlineContent = {
-            Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        supportingContent = {
-            Text(
-                entry.path + " · " + df.format(Date(entry.modified)),
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingContent = { Icon(Icons.Filled.Description, null) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onOpenNote(entry.path) },
-    )
 }
 
 @Composable

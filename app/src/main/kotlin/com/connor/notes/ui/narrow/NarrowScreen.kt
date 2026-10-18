@@ -17,6 +17,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import com.connor.notes.ui.NoteSearchOverlay
+import com.connor.notes.ui.PullSearchPill
+import com.connor.notes.ui.PullToSearchState
+import com.connor.notes.ui.pullToSearch
+import com.connor.notes.ui.rememberPullToSearchState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -24,7 +29,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.connor.notes.data.Policy
@@ -36,6 +43,7 @@ import com.connor.notes.ui.document.ImageViewerOverlay
 import androidx.lifecycle.viewModelScope
 import com.connor.notes.ui.document.OrgRenderSettings
 import com.connor.notes.ui.document.OrgSubtreeView
+import com.connor.notes.ui.NoteSearchOverlay
 import com.connor.notes.ui.editor.OrgEditor
 import kotlinx.coroutines.launch
 
@@ -54,6 +62,7 @@ fun NarrowScreen(
     vm: NarrowViewModel,
     prefs: PreferencesData,
     onNarrow: (String) -> Unit,
+    onOpenNote: (path: String) -> Unit,
     onBack: () -> Unit,
 ) {
     val state by vm.state.collectAsState()
@@ -63,6 +72,10 @@ fun NarrowScreen(
     var draft by remember { mutableStateOf("") }
     var draftDirty by remember { mutableStateOf(false) }
     var imageViewer by remember { mutableStateOf<String?>(null) }
+    // Pull down at the top of the narrowed subtree → note-switcher overlay
+    // (same gesture as the files screen and the full note view).
+    var noteSearchOpen by remember { mutableStateOf(false) }
+    val pullSearch = rememberPullToSearchState { noteSearchOpen = true }
 
     // While the full editor is open it owns back; otherwise back exits the
     // whole narrow stack to the document.
@@ -118,7 +131,12 @@ fun NarrowScreen(
             when {
                 state.loading -> {}
                 state.error != null -> Text("Error: ${state.error}", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-                section != null && doc != null -> OrgSubtreeView(
+                section != null && doc != null -> {
+                    Box(Modifier.fillMaxSize().pullToSearch(pullSearch)) {
+                        OrgSubtreeView(
+                    modifier = Modifier.graphicsLayer {
+                        translationY = pullSearch.fraction * 64.dp.toPx()
+                    },
                     section = section,
                     doc = doc,
                     settings = settings,
@@ -134,11 +152,22 @@ fun NarrowScreen(
                     onImageTap = { imageViewer = it },
                     revision = state.revision,
                 )
+                        PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
+                    }
+                }
             }
         }
     }
     // Composed after the Scaffold's own back handling so the overlay's inner
-    // BackHandler wins while it is up: gesture back closes the image first.
+    // BackHandler wins while it is up: gesture back closes the search first.
+    if (noteSearchOpen) {
+        NoteSearchOverlay(
+            app = com.connor.notes.NotesApp.get(context),
+            onOpenNote = { path -> noteSearchOpen = false; onOpenNote(path) },
+            onDismiss = { noteSearchOpen = false },
+        )
+    }
+
     imageViewer?.let { ImageViewerOverlay(it) { imageViewer = null } }
     }
 }
