@@ -92,11 +92,20 @@ if [ -z "$disk_ms" ] || [ "$disk_ms" -gt 1500 ]; then
     note_on_disk >&2 || true
     exit 1
 fi
+# Stay in view mode long enough for a snackbar to appear. Checkbox toggles
+# must not post "Saved".
+sleep 0.8
+if e2e_text_on_screen "Saved"; then
+    echo "e2e: checkbox toggle showed a Saved toast" >&2
+    e2e_dump > "$E2E_OUT/fail-toast.xml" || true
+    exit 1
+fi
+e2e_screenshot 02-view-checked-no-toast
 e2e_tap_text "Edit"
 e2e_wait_text "Insert headline" 15
 e2e_wait_text "[X]" 10
 e2e_wait_text "$MARKER" 10
-e2e_screenshot 02-editor-checked
+e2e_screenshot 03-editor-checked
 
 disk=$(note_on_disk)
 printf '%s\n' "$disk"

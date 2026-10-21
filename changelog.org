@@ -1,5 +1,13 @@
 #+title: notes changelog
 
+* 2026-10-21 View-mode checkbox toggles no longer toast "Saved"
+<2026-10-21 Wed>
+
+The checkbox itself is the confirmation. Once the write happens on the
+tap, a "Saved" snackbar over the note was just noise. Checkbox toggles
+still persist immediately and still emit =note_save=; they no longer set
+the document snackbar. Other saves (editor close, TODO, undo) still toast.
+
 * 2026-10-21 View-mode checkbox toggles save immediately
 <2026-10-21 Wed>
 

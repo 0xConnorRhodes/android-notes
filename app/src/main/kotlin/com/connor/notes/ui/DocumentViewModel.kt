@@ -272,7 +272,9 @@ class DocumentViewModel(
         // disk read) must see it immediately — the 3s coalesce window used
         // to leave the pre-tap file on disk, so Edit opened the old box and
         // its close-flush wrote that stale text back over the toggle.
-        commitEdit(recalc, immediate = true)
+        // No "Saved" toast: the box itself is the confirmation, and a snackbar
+        // over the note was noise once the write stopped being delayed.
+        commitEdit(recalc, immediate = true, announce = false)
     }
 
     /** Cycle a section's TODO keyword forward, recalc headline cookie, persist. */
@@ -348,6 +350,7 @@ class DocumentViewModel(
         serialize: Boolean = true,
         scrollLine: Int = -1,
         immediate: Boolean = false,
+        announce: Boolean = true,
     ) {
         val old = _state.value.doc
         if (old != null) {
@@ -361,7 +364,13 @@ class DocumentViewModel(
             canRedo = false,
             pendingScrollLine = if (scrollLine >= 0) scrollLine else _state.value.pendingScrollLine,
         )
-        if (serialize) scheduleSave(OrgSerializer.serialize(newDoc), debounce = !immediate)
+        if (serialize) {
+            scheduleSave(
+                OrgSerializer.serialize(newDoc),
+                debounce = !immediate,
+                announce = announce,
+            )
+        }
     }
 
     /** Block until the newest immediate save (a checkbox toggle) is on disk.
@@ -407,7 +416,7 @@ class DocumentViewModel(
         scheduleSave(OrgSerializer.serialize(next))
     }
 
-    private fun scheduleSave(markup: String, debounce: Boolean = true) {
+    private fun scheduleSave(markup: String, debounce: Boolean = true, announce: Boolean = true) {
         val src = source as? WritableDataSource ?: return
         val generation = ++saveGeneration
         saveWaitingToCoalesce = debounce
@@ -449,7 +458,9 @@ class DocumentViewModel(
                     withContext(Dispatchers.IO) { src.write(markup) }
                 }
                 if (generation != saveGeneration) return@launch
-                _state.value = _state.value.copy(savedMessage = "Saved")
+                // Checkbox toggles pass announce=false. The rendered box is
+                // the feedback; a "Saved" snackbar on this path is noise.
+                if (announce) _state.value = _state.value.copy(savedMessage = "Saved")
                 com.connor.notes.telemetry.Telemetry.event(
                     "note_save",
                     mapOf("path" to sourceArg, "bytes" to markup.length, "debounced" to debounce),
