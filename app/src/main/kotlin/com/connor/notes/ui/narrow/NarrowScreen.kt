@@ -22,6 +22,7 @@ import com.connor.notes.ui.PullSearchPill
 import com.connor.notes.ui.PullToSearchState
 import com.connor.notes.ui.pullToSearch
 import com.connor.notes.ui.rememberPullToSearchState
+import com.connor.notes.ui.titlePullToSearch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -115,6 +116,10 @@ fun NarrowScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                // Pull down on the title bar → same search trigger and pill
+                // animation as the at-top overscroll pull, from anywhere in
+                // the narrowed subtree.
+                modifier = Modifier.titlePullToSearch(pullSearch),
                 title = { Text(state.title.ifBlank { "Narrow" }, maxLines = 1) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {

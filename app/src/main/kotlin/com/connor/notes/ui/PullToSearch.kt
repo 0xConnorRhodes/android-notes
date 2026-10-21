@@ -1,5 +1,6 @@
 package com.connor.notes.ui
 
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -101,6 +103,30 @@ class PullToSearchState internal constructor(
         settle?.cancel()
     }
 
+    /** Direct drag input for non-scrollable surfaces (the title pull,
+     *  below): feed raw vertical drag deltas in px (positive = down) into
+     *  the same [fraction] the overscroll path fills, so the pill and
+     *  content offset animate identically. Dragging up collapses the pull,
+     *  like the nested-scroll path does. */
+    fun dragBy(deltaPx: Float) {
+        if (deltaPx == 0f) return
+        settleIfNeeded()
+        fraction = (fraction + deltaPx / thresholdPx).coerceIn(0f, 1f)
+    }
+
+    /** Release of a direct drag: same semantics as [onPostFling] — trigger
+     *  past the threshold, then always settle back to 0. */
+    fun dragRelease() {
+        if (fraction >= 1f) onTrigger()
+        animateSettle()
+    }
+
+    /** Cancelled drag (gesture stolen by the system): settle without
+     *  triggering. */
+    fun dragCancel() {
+        animateSettle()
+    }
+
     internal fun animateSettle() {
         settle?.cancel()
         settle = scope.launch {
@@ -131,6 +157,22 @@ fun rememberPullToSearchState(
 /** Install the pull-to-search gesture on an ancestor of the scrollable. */
 fun Modifier.pullToSearch(state: PullToSearchState): Modifier =
     nestedScroll(state.connection)
+
+/** Install pull-to-search on a non-scrollable surface — the note title in
+ *  the top bar. Dragging down fills the same [PullToSearchState.fraction]
+ *  the overscroll path uses (identical pill + content-shift animation) and
+ *  releasing past the threshold fires [PullToSearchState.onTrigger]. This
+ *  works from anywhere in the note: no need to scroll to the top first. */
+fun Modifier.titlePullToSearch(state: PullToSearchState): Modifier =
+    pointerInput(state) {
+        detectVerticalDragGestures(
+            onDragEnd = { state.dragRelease() },
+            onDragCancel = { state.dragCancel() },
+        ) { change, dragAmount ->
+            change.consume()
+            state.dragBy(dragAmount)
+        }
+    }
 
 /** Affordance shown while pulling down at the top of a note: a small search
  *  pill that scales/fades in with [PullToSearchState.fraction], hinting that

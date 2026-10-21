@@ -66,6 +66,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -88,8 +89,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connor.notes.attach.AttachmentUploader
 import com.connor.notes.telemetry.Telemetry
+import com.connor.notes.ui.NoteSearchOverlay
+import com.connor.notes.ui.PullSearchPill
 import com.connor.notes.ui.document.OrgColors
 import com.connor.notes.ui.document.orgColors
+import com.connor.notes.ui.pullToSearch
+import com.connor.notes.ui.rememberPullToSearchState
+import com.connor.notes.ui.titlePullToSearch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -130,9 +136,20 @@ fun OrgEditor(
      *  the note via [onChange] (the caller's persist path is app-scoped).
      *  Null falls back to a composition scope. */
     attachScope: CoroutineScope? = null,
+    /** Note-switcher search: pull down at the top of the text (or on the
+     *  title bar) opens the same overlay as the viewer; picking a note calls
+     *  this with the note's path (the caller navigates — the editor flushes
+     *  its autosave first). Null (section/capture editors) disables the
+     *  gesture entirely. */
+    onOpenNote: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
+    // Pull-to-search, same state machine + affordance as the note views
+    // (ui/PullToSearch.kt): at-top overscroll of the text area and a drag
+    // on the title bar both fill it.
+    var noteSearchOpen by remember { mutableStateOf(false) }
+    val pullSearch = rememberPullToSearchState { noteSearchOpen = true }
     val startCaret = remember(initialText, initialCaret) {
         if (initialCaret < 0) 0 else initialCaret.coerceIn(0, initialText.length)
     }
@@ -317,8 +334,9 @@ fun OrgEditor(
         }
     }
 
+    Box(modifier.fillMaxSize()) {
     Scaffold(
-        modifier = modifier.onPreviewKeyEvent { e ->
+        modifier = Modifier.onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyUp && e.isCtrlPressed) {
                 when (e.key) {
                     Key.W -> { onClose(); true }
@@ -330,6 +348,9 @@ fun OrgEditor(
         },
         topBar = {
             TopAppBar(
+                // Pull down on the title bar → note-switcher search (viewer
+                // parity). Drag-only detector: close/taps untouched.
+                modifier = if (onOpenNote != null) Modifier.titlePullToSearch(pullSearch) else Modifier,
                 title = { Text(title, maxLines = 1) },
                 navigationIcon = {
                     IconButton(onClick = onClose) {
@@ -352,12 +373,21 @@ fun OrgEditor(
             }
             // BoxWithConstraints so an empty buffer still fills the viewport —
             // otherwise the BasicTextField only spans one line of text and taps
-            // below the first line do nothing.
-            BoxWithConstraints(
+            // below the first line do nothing. Outer Box carries the
+            // pull-to-search nestedScroll connection (ancestor of the
+            // verticalScroll) and the pill; the text area follows the pull
+            // with the same 64dp offset as the viewer.
+            Box(
                 Modifier
                     .weight(1f)
-                    .fillMaxWidth(),
+                    .fillMaxWidth()
+                    .then(if (onOpenNote != null) Modifier.pullToSearch(pullSearch) else Modifier),
             ) {
+                BoxWithConstraints(
+                    Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { translationY = pullSearch.fraction * 64.dp.toPx() },
+                ) {
                 val minEditorHeight = maxHeight
                 Box(
                     Modifier
@@ -392,6 +422,10 @@ fun OrgEditor(
                         decorationBox = { it() },
                     )
                 }
+                }
+                if (onOpenNote != null) {
+                    PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
+                }
             }
             EditorToolbar(
                 canUndo = canUndo,
@@ -408,6 +442,20 @@ fun OrgEditor(
                 attachBusy = uploading,
             )
         }
+    }
+    }
+
+    // Composed after the Scaffold so its BackHandler wins while up: gesture
+    // back closes the search overlay first (the editor keeps its state).
+    if (onOpenNote != null && noteSearchOpen) {
+        NoteSearchOverlay(
+            app = com.connor.notes.NotesApp.get(context),
+            onOpenNote = { path ->
+                noteSearchOpen = false
+                onOpenNote?.invoke(path)
+            },
+            onDismiss = { noteSearchOpen = false },
+        )
     }
 }
 

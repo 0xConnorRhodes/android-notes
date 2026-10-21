@@ -99,8 +99,13 @@ class EngineRobustnessTest {
 
     @Test
     fun analyzeReflectsDocumentContents() {
+        // "NEXT" is only a keyword when the doc declares it: the parser's
+        // default sequence is TODO|DONE, so without the #+TODO: line the
+        // "** NEXT" headline parses as a plain title (this test asserted
+        // NEXT unconditionally before and could never pass).
         val doc = openLike(
-            "* TODO [#A] Work on X    :urgent:\n" +
+            "#+TODO: TODO NEXT | DONE\n" +
+                "* TODO [#A] Work on X    :urgent:\n" +
                 "** NEXT nested\n" +
                 "[[https://img.example.com/a.png]]\n"
         )

@@ -185,6 +185,16 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
                     nav.popBackStack()
                 },
+                // Pull-down search from the editor: the picked note opens in
+                // VIEW mode, replacing the editor entry (Back from it goes to
+                // the document the editor was opened from — with the edited
+                // text spliced back, same as closing the editor).
+                onOpenNote = { path, text ->
+                    nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
+                    nav.navigate(Routes.document("couch", path)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                    }
+                },
             )
         }
         composable(

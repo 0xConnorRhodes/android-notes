@@ -1,5 +1,38 @@
 #+title: notes changelog
 
+* 2026-10-20 Pull-to-search works in the note editor; results open in view mode
+<2026-10-20 Mon>
+
+The full-note editor gets the same note-switcher triggers as the viewer:
+pull down at the top of the text, or drag down the title bar (from any
+scroll position in the buffer) — same =PullToSearchState=, same pill and
+64dp offset animation. Picking a note from the overlay flushes the
+editor's autosave, splices the buffer back into the document entry below
+(identical to closing the editor), and opens the picked note in view mode,
+replacing the editor entry so Back doesn't stack an editor under the new
+note. =OrgEditor= takes an optional =onOpenNote=; the narrow-section and
+capture editors pass nothing and keep the old gesture-free behaviour.
+Covered by =scripts/bin/android-e2e notes editor-pull-search= (both
+triggers + view-mode open + back to the edited note's view).
+
+* 2026-10-20 Pull down on the note title opens the note-switcher search
+<2026-10-20 Mon>
+
+New trigger for the note-switcher search: drag down anywhere on the top bar
+(title included) while viewing a note or a narrowed subtree — works from any
+scroll position, so a long note no longer forces a swipe back to the top
+first. Same =PullToSearchState= drives it, so the pill affordance, the 64dp
+content-follow offset, the threshold, and the settle animation are identical
+to the at-top overscroll pull; taps on back/icons are untouched (drag
+detector only claims past touch slop). The detector sits on the whole
+=TopAppBar= rather than the title =Text=: M3's title slot hands the text
+loose constraints, so =fillMaxWidth= measures to content width and short
+titles leave dead zones. Existing triggers (at-top pull on note views and
+the files/note list) unchanged — regression-covered by
+=scripts/bin/android-e2e notes pull-down-search=; the new path by
+=title-pull-search= (opens the longest note, scrolls deep, asserts the
+top line moved, pulls on the bar, and that the scroll position survives).
+
 * 2026-10-17 Files screen pull-to-search gets the same pill + content offset
 <2026-10-17 Sat>
 

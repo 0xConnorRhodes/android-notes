@@ -394,7 +394,9 @@ class ListContinuationTest {
         val prev = tf("- [ ] ipad", 10)
         val out = continueList(prev, tf("- [ ] iPad\n", 11))
         assertEquals("- [ ] iPad\n- [ ] ", out?.text)
-        assertEquals(19, out?.selection?.start)
+        // Cursor at the end: "- [ ] iPad\n- [ ] " is 17 chars (the original
+        // 19 was a hand-count that pointed past the asserted text).
+        assertEquals(17, out?.selection?.start)
     }
 
     // Real telemetry miss: spelling fix "folloowing" → "following\n".

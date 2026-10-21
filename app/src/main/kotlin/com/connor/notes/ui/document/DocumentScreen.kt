@@ -54,6 +54,7 @@ import androidx.compose.material3.TopAppBar
 import com.connor.notes.ui.PullToSearchState
 import com.connor.notes.ui.pullToSearch
 import com.connor.notes.ui.rememberPullToSearchState
+import com.connor.notes.ui.titlePullToSearch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -185,6 +186,11 @@ fun DocumentScreen(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
+                // Pull down on the title bar → same search trigger and pill
+                // animation as the at-top overscroll pull, so a deep scroll
+                // position doesn't force a swipe back to the top first.
+                // Drag-detector only: taps (back, icons) are untouched.
+                modifier = Modifier.titlePullToSearch(pullSearch),
                 title = {
                     if (state.searchMode) {
                         SearchField(

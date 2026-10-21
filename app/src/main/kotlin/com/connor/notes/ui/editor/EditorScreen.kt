@@ -46,6 +46,10 @@ fun EditorScreen(
     onClose: (String) -> Unit,
     autoFocus: Boolean = false,
     caret: Int = -1,
+    /** Note-switcher search result: open [path] in view mode. [text] is the
+     *  flushed buffer (already persisted) for the splice-back into the
+     *  document below. Null disables the pull-to-search gesture. */
+    onOpenNote: ((path: String, text: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val prefs by app.preferences.flow.collectAsState(initial = com.connor.notes.data.PreferencesData())
@@ -122,6 +126,14 @@ fun EditorScreen(
             onClose = {
                 persist(latestText, immediate = true) // flush so nothing is lost
                 onClose(latestText)
+            },
+            onOpenNote = onOpenNote?.let { open ->
+                { path ->
+                    // Leaving via note-switch: flush the autosave so the
+                    // picked note (and any Back to this one) sees the edits.
+                    persist(latestText, immediate = true)
+                    open(path, latestText)
+                }
             },
         )
     } else {
