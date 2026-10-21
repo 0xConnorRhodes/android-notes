@@ -71,9 +71,11 @@ object OrgParser {
         else TodoSettings(todoSettingsList + TodoSettings.default.sequences.distinctBy { it.keywords })
         val startup = StartupOptions.parse(startupTokens)
 
-        // Body from where we stopped.
+        // Body from where we stopped. [i] is the 0-based line the body starts
+        // on; ParseContext adds it so sourceLine is a file line, not an index
+        // into the body slice.
         val bodyLines = raw.subList(i, raw.size)
-        val sections = parseSections(bodyLines, todoSettings, startup)
+        val sections = parseSections(bodyLines, todoSettings, startup, lineBase = i)
 
         return OrgDocument(sections, keywords, todoSettings, startup)
     }
@@ -84,9 +86,10 @@ object OrgParser {
         lines: List<String>,
         todo: TodoSettings,
         startup: StartupOptions,
+        lineBase: Int,
     ): List<OrgSection> {
         val result = mutableListOf<OrgSection>()
-        val ctx = ParseContext(lines, todo, startup)
+        val ctx = ParseContext(lines, todo, startup, lineBase)
         // Prologue: everything before the first headline becomes a single
         // null-headline section. parseBodyUntilHeadline never recurses into
         // headlines, so the first `* ` terminates it cleanly.
@@ -103,11 +106,16 @@ object OrgParser {
         val lines: List<String>,
         val todo: TodoSettings,
         val startup: StartupOptions,
+        /** 0-based file line that [lines] index 0 corresponds to. */
+        val lineBase: Int,
     ) {
         var i = 0
         fun hasNext(): Boolean = i < lines.size
         fun peek(): String? = lines.getOrNull(i)
         fun next(): String = lines[i++]
+        /** 0-based file line of the line [peek] would return. */
+        fun here(): Int = lineBase + i
+        fun <T : OrgNode> T.at(line: Int): T = apply { sourceLine = line }
 
         /** Parse the document prologue: body nodes up to (not including) the
          *  first headline. Never recurses into headlines. */
@@ -124,6 +132,7 @@ object OrgParser {
             val hm = headlineRe.matchEntire(first) ?: return null
             val level = hm.groupValues[1].length
             if (level <= parentLevel) return null
+            val start = here()
             val headline = parseHeadlineLine(hm)
             next()
             // Consume a single blank line after the headline (org convention).
@@ -131,7 +140,7 @@ object OrgParser {
             // Body: collect nodes until a headline of level <= thisLevel.
             var body = parseBody(stopLevel = level)
             val (h2, body2) = liftPlanningAndDrawer(headline, body)
-            return OrgSection(h2, body2)
+            return OrgSection(h2, body2).at(start)
         }
 
         /** Parse body nodes until a headline at level <= [stopLevel].
@@ -140,11 +149,13 @@ object OrgParser {
         private fun parseBody(stopLevel: Int, stopAtAnyHeadline: Boolean = false): List<OrgNode> {
             val nodes = mutableListOf<OrgNode>()
             val para = mutableListOf<String>()
+            var paraStart = -1
 
             fun flushPara() {
                 if (para.isNotEmpty()) {
-                    nodes += OrgParagraph(OrgInline.parse(para.joinToString("\n")))
+                    nodes += OrgParagraph(OrgInline.parse(para.joinToString("\n"))).at(paraStart)
                     para.clear()
+                    paraStart = -1
                 }
             }
 
@@ -181,27 +192,27 @@ object OrgParser {
                 }
                 if (ruleRe.matches(line)) {
                     flushPara()
-                    nodes += OrgRule
+                    nodes += OrgRule().at(here())
                     next()
                     continue
                 }
                 if (keywordRe.matches(line)) {
                     flushPara()
                     val km = keywordRe.matchEntire(line)!!
-                    nodes += OrgKeyword(km.groupValues[1].uppercase(), km.groupValues[2].trim())
+                    nodes += OrgKeyword(km.groupValues[1].uppercase(), km.groupValues[2].trim()).at(here())
                     next()
                     continue
                 }
                 if (commentRe.matches(line)) {
                     flushPara()
-                    nodes += OrgComment(line.removePrefix("#"))
+                    nodes += OrgComment(line.removePrefix("#")).at(here())
                     next()
                     continue
                 }
                 if (fixedWidthRe.matches(line)) {
                     flushPara()
                     val fm = fixedWidthRe.matchEntire(line)!!
-                    nodes += OrgFixedWidth(fm.groupValues[1])
+                    nodes += OrgFixedWidth(fm.groupValues[1]).at(here())
                     next()
                     continue
                 }
@@ -224,6 +235,7 @@ object OrgParser {
                     continue
                 }
                 // Default: accumulate paragraph text.
+                if (paraStart < 0) paraStart = here()
                 para += line
                 next()
             }
@@ -279,6 +291,7 @@ object OrgParser {
         private fun tryParseBlock(firstLine: String): OrgBlock? {
             val begin = Regex("^\\s*#\\+BEGIN_([A-Z0-9_]*)(?::(\\S+))?\\s?(.*)$", RegexOption.IGNORE_CASE)
                 .matchEntire(firstLine) ?: return null
+            val start = here()
             val blockType = begin.groupValues[1].lowercase()
             val lang = begin.groupValues[2]
             val rest = begin.groupValues[3]
@@ -298,13 +311,14 @@ object OrgParser {
                 body.append(l)
                 next()
             }
-            return OrgBlock(blockType.ifEmpty { "src" }, params, body.toString())
+            return OrgBlock(blockType.ifEmpty { "src" }, params, body.toString()).at(start)
         }
 
         // --- Tables -------------------------------------------------------
 
         private fun tryParseTable(firstLine: String): OrgTable? {
             if (!tableRowRe.matches(firstLine)) return null
+            val start = here()
             val rows = mutableListOf<OrgTableRow>()
             while (hasNext()) {
                 val line = peek()!!
@@ -320,7 +334,7 @@ object OrgParser {
                 }
                 next()
             }
-            return OrgTable(rows)
+            return OrgTable(rows).at(start)
         }
 
         // --- Lists --------------------------------------------------------
@@ -329,6 +343,7 @@ object OrgParser {
             val ordered = orderedItemRe.matchEntire(firstLine)
             val unordered = unorderedItemRe.matchEntire(firstLine)
             if (ordered == null && unordered == null) return null
+            val start = here()
             // Reject the ambiguous `* ` bullet inside the body if it could be a
             // headline — but headlineRe is checked first in parseBody, so any
             // `* ` reaching here with leading indentation is a list.
@@ -400,14 +415,14 @@ object OrgParser {
                     tag = tag,
                 )
             }
-            return OrgList(items, ordered = isOrdered)
+            return OrgList(items, ordered = isOrdered).at(start)
         }
 
         private fun parseSubBody(lines: List<String>): List<OrgNode> {
             // Parse the de-indented item body with a fresh block-level parser,
             // collecting paragraphs, nested lists, blocks, and tables.
             if (lines.all { it.isBlank() }) return emptyList()
-            val sub = ParseContext(lines, todo, startup)
+            val sub = ParseContext(lines, todo, startup, lineBase = 0)
             return sub.parseBody(stopLevel = Int.MAX_VALUE)
         }
 
@@ -439,6 +454,7 @@ object OrgParser {
 
         private fun tryParseDrawer(firstLine: String): OrgPropertyDrawer? {
             val m = drawerBeginRe.matchEntire(firstLine) ?: return null
+            val start = here()
             if (!m.groupValues[1].equals("PROPERTIES", ignoreCase = true)) {
                 // CLOCK/LOGBOOK drawers: consume until :END: and drop (not rendered).
                 next()
@@ -446,7 +462,7 @@ object OrgParser {
                     val l = next()
                     if (Regex("^\\s*:END:\\s*$", RegexOption.IGNORE_CASE).matches(l)) break
                 }
-                return OrgPropertyDrawer(emptyList())
+                return OrgPropertyDrawer(emptyList()).at(start)
             }
             next()
             val props = mutableListOf<Pair<String, String>>()
@@ -456,13 +472,14 @@ object OrgParser {
                 val pm = Regex("^\\s*:(\\S+):\\s?(.*)$").matchEntire(l)
                 if (pm != null) props += pm.groupValues[1] to pm.groupValues[2].trim()
             }
-            return OrgPropertyDrawer(props)
+            return OrgPropertyDrawer(props).at(start)
         }
 
         // --- Footnotes ----------------------------------------------------
 
         private fun tryParseFootnote(firstLine: String): OrgFootnote? {
             val m = footnoteDefRe.matchEntire(firstLine) ?: return null
+            val start = here()
             val label = m.groupValues[1]
             val firstContent = m.groupValues[2]
             val bodyLines = mutableListOf(firstContent)
@@ -487,7 +504,7 @@ object OrgParser {
                     next()
                 } else break
             }
-            return OrgFootnote(label, listOf(OrgParagraph(OrgInline.parse(bodyLines.joinToString("\n").trim()))))
+            return OrgFootnote(label, listOf(OrgParagraph(OrgInline.parse(bodyLines.joinToString("\n").trim())))).at(start)
         }
     }
 

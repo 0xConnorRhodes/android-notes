@@ -94,6 +94,6 @@ fun CaptureEditScreen(
         title = "Capture → $displayName",
         textScale = prefs.textScale.toFloat(),
         onChange = { latestText = it },
-        onClose = ::commit,
+        onClose = { commit() },
     )
 }

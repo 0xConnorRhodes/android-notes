@@ -1,5 +1,20 @@
 #+title: notes changelog
 
+* 2026-10-20 Edit and view keep the same place in a long note
+<2026-10-20 Tue>
+
+Toggling between the plain-text editor and the rendered note used to jump
+back to the top: each screen owned its own scroll state, and closing the
+editor re-parsed the doc without telling the list where you had been.
+Both sides now share a 0-based source line for whatever text is at the top
+of the viewport. Opening Edit scrolls the buffer to the line view mode was
+showing; closing it scrolls the rendered list (including part-way through a
+tall paragraph or list) to the line the editor was showing. The narrow
+section editor does the same, relative to that section. Caret-follow stays
+off until you tap or type, so it cannot yank a restored scroll back to
+offset 0. Covered by =SourceAnchorTest= and
+=scripts/bin/android-e2e notes edit-view-scroll=.
+
 * 2026-10-20 Pull-to-search works in the note editor; results open in view mode
 <2026-10-20 Mon>
 

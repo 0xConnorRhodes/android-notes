@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,7 +61,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.connor.notes.org.CheckboxState
 import com.connor.notes.org.OrgBlock
 import com.connor.notes.org.OrgDocument
@@ -74,6 +78,9 @@ import com.connor.notes.org.OrgNode
 import com.connor.notes.org.OrgParagraph
 import com.connor.notes.org.OrgRule
 import com.connor.notes.org.OrgSection
+import com.connor.notes.org.SourceScrollTarget
+import com.connor.notes.org.scrollTargetForLine
+import com.connor.notes.org.sourceLineAtViewport
 import com.connor.notes.org.OrgTable
 import com.connor.notes.org.OrgText
 import com.connor.notes.org.OrgTimestamp
@@ -142,11 +149,11 @@ private class ListRow(val list: OrgList, val depth: Int) : RenderRow() {
     override val key get() = list
     override fun searchText() = list.toPlainText()
 }
-private class RuleRow : RenderRow() {
-    override val key get() = "rule"
+private class RuleRow(val rule: OrgRule) : RenderRow() {
+    override val key get() = rule
     override fun searchText() = ""
 }
-private class FixedWidthRow(val fw: FixedWidthRowData, val depth: Int) : RenderRow() {
+private class FixedWidthRow(val fw: com.connor.notes.org.OrgFixedWidth, val depth: Int) : RenderRow() {
     override val key get() = fw
     override fun searchText() = fw.text
 }
@@ -162,7 +169,76 @@ private class CommentRow(val comment: com.connor.notes.org.OrgComment, val depth
     override val key get() = comment
     override fun searchText() = comment.text
 }
-private class FixedWidthRowData(val text: String)
+/** 0-based source line where this row's block begins, or -1 if unknown. */
+private fun RenderRow.sourceLine(): Int = when (this) {
+    is HeadlineRow -> section.sourceLine
+    is ParagraphRow -> para.sourceLine
+    is BlockRow -> block.sourceLine
+    is TableRow -> table.sourceLine
+    is ListRow -> list.sourceLine
+    is RuleRow -> rule.sourceLine
+    is FixedWidthRow -> fw.sourceLine
+    is FootnoteRow -> fn.sourceLine
+    is KeywordRow -> kw.sourceLine
+    is CommentRow -> comment.sourceLine
+}
+
+private fun rowStartLines(rows: List<RenderRow>): List<Int> = rows.map { it.sourceLine() }
+
+/** Source line at the top of the document viewport. See [sourceLineAtViewport]. */
+fun documentSourceLineAt(
+    doc: OrgDocument,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    firstVisibleItemSizePx: Int,
+    filter: FilterData = FilterData(),
+): Int = sourceLineAtViewport(
+    rowStartLines(flattenDocument(doc, filter)),
+    firstVisibleItemIndex,
+    firstVisibleItemScrollOffset,
+    firstVisibleItemSizePx,
+)
+
+/** LazyColumn target that puts [line] (0-based source line) at the top. */
+fun documentScrollTarget(
+    doc: OrgDocument,
+    line: Int,
+    filter: FilterData = FilterData(),
+): SourceScrollTarget = scrollTargetForLine(rowStartLines(flattenDocument(doc, filter)), line)
+
+/** Same as [documentSourceLineAt] for a narrowed subtree. */
+fun subtreeSourceLineAt(
+    section: OrgSection,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    firstVisibleItemSizePx: Int,
+): Int = sourceLineAtViewport(
+    rowStartLines(flattenSubtreeLive(section)),
+    firstVisibleItemIndex,
+    firstVisibleItemScrollOffset,
+    firstVisibleItemSizePx,
+)
+
+/** Same as [documentScrollTarget] for a narrowed subtree. */
+fun subtreeScrollTarget(section: OrgSection, line: Int): SourceScrollTarget =
+    scrollTargetForLine(rowStartLines(flattenSubtreeLive(section)), line)
+
+/** Scroll so [target] sits at the top of this list. A non-zero fraction
+ *  waits until the row has been measured (it may be taller than the
+ *  viewport — a long list or paragraph is one row) and then offsets into it. */
+suspend fun LazyListState.alignToSource(target: SourceScrollTarget) {
+    if (target.fraction <= 0.01f) {
+        scrollToItem(target.itemIndex)
+        return
+    }
+    scrollToItem(target.itemIndex)
+    val size = withTimeoutOrNull(400) {
+        snapshotFlow {
+            layoutInfo.visibleItemsInfo.firstOrNull { it.index == target.itemIndex }?.size ?: 0
+        }.first { it > 0 }
+    } ?: return
+    scrollToItem(target.itemIndex, (target.fraction * size).toInt())
+}
 
 /** Flatten the document into display rows, applying visibility + filter.
  *
@@ -273,8 +349,8 @@ private fun flattenNode(node: OrgNode, depth: Int, filter: FilterData, out: Muta
         is OrgList -> out += ListRow(node, depth)
         is OrgBlock -> out += BlockRow(node, depth)
         is OrgTable -> out += TableRow(node, depth)
-        is OrgRule -> out += RuleRow()
-        is com.connor.notes.org.OrgFixedWidth -> out += FixedWidthRow(FixedWidthRowData(node.text), depth)
+        is OrgRule -> out += RuleRow(node)
+        is com.connor.notes.org.OrgFixedWidth -> out += FixedWidthRow(node, depth)
         is com.connor.notes.org.OrgKeyword -> out += KeywordRow(node, depth)
         is com.connor.notes.org.OrgComment -> out += CommentRow(node, depth)
         is OrgFootnote -> out += FootnoteRow(node, depth)

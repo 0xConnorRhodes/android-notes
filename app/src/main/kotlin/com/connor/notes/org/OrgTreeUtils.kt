@@ -17,7 +17,7 @@ import java.util.GregorianCalendar
 /** Replace [target] (matched by identity) with [replacement] in this tree. */
 fun OrgNode.replaceNode(target: OrgNode, replacement: OrgNode): OrgNode {
     if (this === target) return replacement
-    return when (this) {
+    val rebuilt = when (this) {
         is OrgDocument -> {
             val newSections = sections.map { it.replaceNode(target, replacement) as OrgSection }
             OrgDocument(newSections, keywords, todoSettings, startup)
@@ -53,6 +53,9 @@ fun OrgNode.replaceNode(target: OrgNode, replacement: OrgNode): OrgNode {
         is OrgFootnote -> OrgFootnote(label, body.map { it.replaceNode(target, replacement) })
         else -> this
     }
+    // Ancestors are new instances; they still start on the same source line.
+    if (rebuilt !== this) rebuilt.sourceLine = sourceLine
+    return rebuilt
 }
 
 // ===========================================================================
@@ -105,8 +108,10 @@ fun OrgDocument.replaceSlot(parent: List<Int>, index: Int, nodes: List<OrgNode>)
                     @Suppress("UNCHECKED_CAST")
                     val sections = replaced(children as List<OrgSection>, index, nodes as List<OrgSection>) ?: return null
                     OrgDocument(sections, node.keywords, node.todoSettings, node.startup)
+                        .also { it.sourceLine = node.sourceLine }
                 }
                 is OrgSection -> OrgSection(node.headline, replaced(children, index, nodes) ?: return null)
+                    .also { it.sourceLine = node.sourceLine }
                 else -> null
             }
         }
@@ -119,8 +124,9 @@ fun OrgDocument.replaceSlot(parent: List<Int>, index: Int, nodes: List<OrgNode>)
             is OrgDocument -> {
                 @Suppress("UNCHECKED_CAST")
                 OrgDocument(newChildren as List<OrgSection>, node.keywords, node.todoSettings, node.startup)
+                    .also { it.sourceLine = node.sourceLine }
             }
-            is OrgSection -> OrgSection(node.headline, newChildren)
+            is OrgSection -> OrgSection(node.headline, newChildren).also { it.sourceLine = node.sourceLine }
             else -> null
         }
     }

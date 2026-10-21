@@ -101,7 +101,7 @@ import java.util.Calendar
 fun DocumentScreen(
     vm: DocumentViewModel,
     prefs: PreferencesData,
-    onEdit: () -> Unit,
+    onEdit: (scrollLine: Int) -> Unit,
     onNarrow: (target: String) -> Unit,
     onOpenDocument: (type: String, arg: String) -> Unit,
     onOpenNote: (path: String) -> Unit,
@@ -153,6 +153,22 @@ fun DocumentScreen(
         runCatching {
             state.doc?.let { flattenDocument(it, state.filter) } ?: emptyList()
         }.getOrElse { renderError = it.message ?: it.toString(); emptyList() }
+    }
+    // Editor closed: put the source line that was at the top of the editor
+    // at the top of this list. Waits until the re-parsed doc's rows exist
+    // (applyEditText sets pendingScrollLine on the same emission as the doc).
+    LaunchedEffect(state.doc, state.pendingScrollLine, rows) {
+        val line = state.pendingScrollLine ?: return@LaunchedEffect
+        val doc = state.doc ?: return@LaunchedEffect
+        if (rows.isEmpty()) return@LaunchedEffect
+        listState.alignToSource(documentScrollTarget(doc, line, state.filter))
+        vm.consumePendingScroll()
+    }
+    fun viewportSourceLine(): Int {
+        val doc = state.doc ?: return -1
+        val idx = listState.firstVisibleItemIndex
+        val size = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == idx }?.size ?: 0
+        return documentSourceLineAt(doc, idx, listState.firstVisibleItemScrollOffset, size, state.filter)
     }
     // Report a renderer failure once (don't spam telemetry on recomposition).
     LaunchedEffect(renderError) {
@@ -230,7 +246,9 @@ fun DocumentScreen(
                         ) {
                             Icon(Icons.Filled.Repeat, "Cycle visibility")
                         }
-                        IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "Edit") }
+                        IconButton(onClick = { onEdit(viewportSourceLine()) }) {
+                            Icon(Icons.Filled.Edit, "Edit")
+                        }
                         IconButton(onClick = { vm.setSearchMode(true) }) {
                             Icon(Icons.Filled.Search, "Search")
                         }

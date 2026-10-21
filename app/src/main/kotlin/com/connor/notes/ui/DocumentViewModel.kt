@@ -61,6 +61,9 @@ data class DocumentUiState(
      *  value and StateFlow would silently drop it — which is why folding and
      *  the global visibility cycle used to do nothing). */
     val revision: Int = 0,
+    /** 0-based source line view mode should scroll to after the editor
+     *  closes. Cleared once the list has moved. */
+    val pendingScrollLine: Int? = null,
 )
 
 /** Resolves a [sourceType]/[sourceArg] pair into a concrete [DataSource].
@@ -304,13 +307,16 @@ class DocumentViewModel(
         commitEdit(doc.replaceNode(original, replacement) as OrgDocument)
     }
 
-    fun applyEditText(newText: String) {
+    fun applyEditText(newText: String, scrollLine: Int = -1) {
         // Update the rendered doc on the VM scope (UI only)…
         viewModelScope.launch {
             val newDoc = withContext(Dispatchers.Default) {
                 OrgParser.parse(newText).also { applyDefaultVisibility(it); expandAll(it) }
             }
-            commitEdit(newDoc, serialize = false)
+            // Same emission as the new doc, so the list scrolls against the
+            // re-parsed tree (fresh source lines) rather than the one the
+            // editor just replaced.
+            commitEdit(newDoc, serialize = false, scrollLine = scrollLine)
         }
         // …but persist on the durable app scope, outside viewModelScope. The
         // editor's Save is a discrete, user-initiated action — it must reach
@@ -321,15 +327,26 @@ class DocumentViewModel(
         scheduleSave(newText, debounce = false)
     }
 
-    private fun commitEdit(newDoc: OrgDocument, serialize: Boolean = true) {
+    private fun commitEdit(newDoc: OrgDocument, serialize: Boolean = true, scrollLine: Int = -1) {
         val old = _state.value.doc
         if (old != null) {
             undoStack.add(old)
             if (undoStack.size > 50) undoStack.removeAt(0)
             redoStack.clear()
         }
-        _state.value = _state.value.copy(doc = newDoc, canUndo = undoStack.isNotEmpty(), canRedo = false)
+        _state.value = _state.value.copy(
+            doc = newDoc,
+            canUndo = undoStack.isNotEmpty(),
+            canRedo = false,
+            pendingScrollLine = if (scrollLine >= 0) scrollLine else _state.value.pendingScrollLine,
+        )
         if (serialize) scheduleSave(OrgSerializer.serialize(newDoc))
+    }
+
+    fun consumePendingScroll() {
+        if (_state.value.pendingScrollLine != null) {
+            _state.value = _state.value.copy(pendingScrollLine = null)
+        }
     }
 
     fun undo() {

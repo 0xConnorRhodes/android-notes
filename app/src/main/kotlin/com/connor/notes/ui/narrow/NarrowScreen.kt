@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -24,11 +25,14 @@ import com.connor.notes.ui.pullToSearch
 import com.connor.notes.ui.rememberPullToSearchState
 import com.connor.notes.ui.titlePullToSearch
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +45,9 @@ import com.connor.notes.org.OrgSection
 import com.connor.notes.org.rawTitle
 import com.connor.notes.org.targetString
 import com.connor.notes.ui.document.ImageViewerOverlay
+import com.connor.notes.ui.document.alignToSource
+import com.connor.notes.ui.document.subtreeScrollTarget
+import com.connor.notes.ui.document.subtreeSourceLineAt
 import androidx.lifecycle.viewModelScope
 import com.connor.notes.ui.document.OrgRenderSettings
 import com.connor.notes.ui.document.OrgSubtreeView
@@ -72,6 +79,13 @@ fun NarrowScreen(
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
     var draftDirty by remember { mutableStateOf(false) }
+    // Scroll survives the edit/view swap (the subtree leaves composition
+    // while the editor is up). editScrollLine is relative to the section
+    // headline; sectionBase is that headline's file line so we can map back.
+    var editScrollLine by remember { mutableIntStateOf(-1) }
+    var sectionBase by remember { mutableIntStateOf(0) }
+    var returnLine by remember { mutableStateOf<Int?>(null) }
+    val listState = rememberSaveable(saver = LazyListState.Saver) { LazyListState() }
     var imageViewer by remember { mutableStateOf<String?>(null) }
     // Pull down at the top of the narrowed subtree → note-switcher overlay
     // (same gesture as the files screen and the full note view).
@@ -87,6 +101,7 @@ fun NarrowScreen(
             initialText = draft,
             title = state.title.ifBlank { "Edit section" },
             textScale = prefs.textScale.toFloat(),
+            initialScrollLine = editScrollLine,
             banner = state.error,
             attachScope = vm.viewModelScope,
             onChange = { text ->
@@ -94,12 +109,24 @@ fun NarrowScreen(
                 draftDirty = true
                 vm.autosaveSectionEdit(text)
             },
-            onClose = {
+            onClose = { line ->
+                returnLine = line
                 editing = false
                 if (draftDirty) vm.autosaveSectionEdit(draft, immediate = true) // flush so nothing is lost
             },
         )
         return
+    }
+
+    // Map the editor's viewport line back onto the subtree. A freshly spliced
+    // section is re-parsed from the section buffer, so its source lines start
+    // at 0; the pre-splice tree uses file lines and needs sectionBase added.
+    LaunchedEffect(returnLine, state.section, state.revision) {
+        val rel = returnLine ?: return@LaunchedEffect
+        val section = state.section ?: return@LaunchedEffect
+        val line = if (section.sourceLine <= 0 && sectionBase > 0) rel else sectionBase + rel
+        listState.alignToSource(subtreeScrollTarget(section, line))
+        returnLine = null
     }
 
     val settings = remember(prefs) {
@@ -124,7 +151,18 @@ fun NarrowScreen(
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
                     if (state.section != null) IconButton(onClick = {
-                        draft = vm.sectionMarkup().orEmpty(); editing = true; draftDirty = false
+                        val section = state.section!!
+                        val idx = listState.firstVisibleItemIndex
+                        val size = listState.layoutInfo.visibleItemsInfo
+                            .firstOrNull { it.index == idx }?.size ?: 0
+                        val abs = subtreeSourceLineAt(
+                            section, idx, listState.firstVisibleItemScrollOffset, size,
+                        )
+                        sectionBase = section.sourceLine.coerceAtLeast(0)
+                        editScrollLine = (abs - sectionBase).coerceAtLeast(0)
+                        draft = vm.sectionMarkup().orEmpty()
+                        editing = true
+                        draftDirty = false
                     }) { Icon(Icons.Filled.Edit, "Edit section") }
                 },
             )
@@ -156,6 +194,7 @@ fun NarrowScreen(
                     onCycleTodo = { vm.cycleTodo(it) },
                     onImageTap = { imageViewer = it },
                     revision = state.revision,
+                    listState = listState,
                 )
                         PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
                     }

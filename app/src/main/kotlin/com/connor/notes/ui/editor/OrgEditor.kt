@@ -3,6 +3,7 @@ package com.connor.notes.ui.editor
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -62,6 +63,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -88,6 +90,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connor.notes.attach.AttachmentUploader
+import com.connor.notes.org.charOffsetOfSourceLine
+import com.connor.notes.org.sourceLineAtChar
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.NoteSearchOverlay
 import com.connor.notes.ui.PullSearchPill
@@ -115,7 +119,11 @@ import java.util.Calendar
  *  [autoFocus] requests focus + shows the IME once on open — reserved for
  *  notes just created in-app. [initialCaret] places the caret (e.g. after a
  *  task seed's `- `); `-1` leaves the default (start of buffer).
- *  [textScale] applies the settings' text-size multiplier to the editor text
+ *  [initialScrollLine] is the 0-based source line to pin to the top of the
+ *  viewport on open (`-1` stays at the top). Closing reports that same kind
+ *  of line — the source line currently at the top — so view mode can show
+ *  the same text. [textScale] applies the settings' text-size multiplier to
+ *  the editor text
  *  (same as the viewer), keeping the transparent field and colored overlay
  *  metrically identical. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -123,10 +131,13 @@ import java.util.Calendar
 fun OrgEditor(
     initialText: String,
     title: String,
-    onClose: () -> Unit,
+    onClose: (scrollLine: Int) -> Unit,
     onChange: (String) -> Unit,
     autoFocus: Boolean = false,
     initialCaret: Int = -1,
+    /** 0-based source line to align to the top on open. -1 keeps the default
+     *  (top of the buffer, caret-follow enabled immediately). */
+    initialScrollLine: Int = -1,
     textScale: Float = 1f,
     /** Persistent warning line above the text (e.g. save-refused notice).
      *  Null hides it. */
@@ -181,7 +192,13 @@ fun OrgEditor(
         redoStack.clear()
     }
 
+    // Caret-follow stays off until the user actually moves the caret when we
+    // opened already scrolled: otherwise the caret (still at offset 0) would
+    // yank the viewport back to the top the moment layout arrives.
+    var followCaret by remember { mutableStateOf(initialScrollLine < 0) }
+
     fun onType(tv: TextFieldValue) {
+        followCaret = true
         if (tv.text != fieldValue.text) {
             // List continuation: pressing Enter at the end of a list item
             // carries the indentation + bullet (and checkbox, if any) onto
@@ -208,6 +225,7 @@ fun OrgEditor(
 
     /** Apply a discrete (toolbar) transform: always a fresh undo entry. */
     fun transform(fn: (TextFieldValue) -> TextFieldValue) {
+        followCaret = true
         pushHistory()
         fieldValue = fn(fieldValue)
         lastPushMs = 0L
@@ -215,12 +233,14 @@ fun OrgEditor(
     }
 
     fun undo() {
+        followCaret = true
         if (undoStack.isEmpty()) return
         redoStack.add(fieldValue)
         fieldValue = undoStack.removeAt(undoStack.lastIndex)
         lastPushMs = 0L
     }
     fun redo() {
+        followCaret = true
         if (redoStack.isEmpty()) return
         undoStack.add(fieldValue)
         fieldValue = redoStack.removeAt(redoStack.lastIndex)
@@ -305,6 +325,7 @@ fun OrgEditor(
     val highlighted = remember(fieldValue.text, colors) { highlightOrg(fieldValue.text, colors) }
     val scrollState = rememberScrollState()
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var didInitialScroll by remember { mutableStateOf(initialScrollLine < 0) }
 
     // Keep the scrollable text area pinned to the caret so the line being typed
     // stays in view — mirrors how every other editor scrolls with the cursor
@@ -313,7 +334,46 @@ fun OrgEditor(
     // result gives us exact caret line coordinates in the shared scroll space.
     val padTopPx = with(LocalDensity.current) { 8.dp.toPx() }
     val scrollMarginPx = with(LocalDensity.current) { 48.dp.toPx() }
+
+    /** 0-based source line currently at the top of the editor viewport. */
+    fun viewportSourceLine(): Int {
+        val layout = layoutResult
+        if (layout == null) return initialScrollLine.coerceAtLeast(0)
+        val yInText = (scrollState.value - padTopPx).coerceAtLeast(0f)
+        val maxY = (layout.size.height - 1).coerceAtLeast(0).toFloat()
+        val off = layout.getOffsetForPosition(Offset(0f, yInText.coerceAtMost(maxY)))
+        return sourceLineAtChar(fieldValue.text, off)
+    }
+    fun close() = onClose(viewportSourceLine())
+
+    // Open already scrolled to the line view mode was showing. Runs once,
+    // after the text has a layout and the scrollable has a real range, and
+    // parks the viewport there without moving the caret. Caret-follow stays
+    // off, so a caret still sitting at offset 0 cannot pull the view back
+    // to the top. A tap or keystroke arms follow.
+    LaunchedEffect(layoutResult, scrollState.maxValue) {
+        if (didInitialScroll || followCaret) {
+            didInitialScroll = true
+            return@LaunchedEffect
+        }
+        val layout = layoutResult ?: return@LaunchedEffect
+        if (scrollState.viewportSize == 0) return@LaunchedEffect
+        val offset = charOffsetOfSourceLine(fieldValue.text, initialScrollLine)
+            .coerceIn(0, fieldValue.text.length)
+        val visual = layout.getLineForOffset(offset)
+        val y = (padTopPx + layout.getLineTop(visual)).toInt()
+        // maxValue lags the text layout by a frame. Don't lock in a scroll
+        // clamped to a not-yet-real range — wait until the scrollable is at
+        // least as tall as the text.
+        val measured = scrollState.maxValue + scrollState.viewportSize
+        val contentBottom = (padTopPx + layout.size.height).toInt()
+        if (measured + 2 < contentBottom) return@LaunchedEffect
+        scrollState.scrollTo(y.coerceIn(0, scrollState.maxValue))
+        didInitialScroll = true
+    }
+
     LaunchedEffect(fieldValue.selection, layoutResult) {
+        if (!followCaret) return@LaunchedEffect
         val layout = layoutResult ?: return@LaunchedEffect
         val offset = fieldValue.selection.end.coerceIn(0, fieldValue.text.length)
         val line = layout.getLineForOffset(offset)
@@ -339,7 +399,7 @@ fun OrgEditor(
         modifier = Modifier.onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyUp && e.isCtrlPressed) {
                 when (e.key) {
-                    Key.W -> { onClose(); true }
+                    Key.W -> { close(); true }
                     Key.Z -> { undo(); true }
                     Key.Y -> { redo(); true }
                     else -> false
@@ -353,7 +413,7 @@ fun OrgEditor(
                 modifier = if (onOpenNote != null) Modifier.titlePullToSearch(pullSearch) else Modifier,
                 title = { Text(title, maxLines = 1) },
                 navigationIcon = {
-                    IconButton(onClick = onClose) {
+                    IconButton(onClick = { close() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close")
                     }
                 },
@@ -443,6 +503,14 @@ fun OrgEditor(
             )
         }
     }
+    }
+
+    // Gesture/system back leaves the editor the same way the toolbar arrow
+    // does (flush + report the viewport line). While the note-search overlay
+    // is up, its own BackHandler (composed below) wins and only dismisses
+    // the overlay.
+    if (!(onOpenNote != null && noteSearchOpen)) {
+        BackHandler { close() }
     }
 
     // Composed after the Scaffold so its BackHandler wins while up: gesture

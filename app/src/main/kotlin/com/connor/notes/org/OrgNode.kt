@@ -18,6 +18,14 @@ package com.connor.notes.org
 sealed class OrgNode {
     /** All child nodes (for traversal, visibility, stats). */
     open val children: List<OrgNode> get() = emptyList()
+
+    /**
+     * 0-based source line where this node begins, assigned by [OrgParser].
+     * `-1` when unknown (a node built outside the parser). Not serialized;
+     * rebuilt ancestors copy it so a checkbox/TODO edit doesn't forget where
+     * the block sat in the file. Used to keep edit/view scroll aligned.
+     */
+    var sourceLine: Int = -1
 }
 
 /** Root document. */
@@ -129,8 +137,9 @@ class OrgLink(
     val isImage: Boolean = false, // heuristic: file ending in image ext, or http(s) image
 ) : OrgNode()
 
-/** Horizontal rule: a line of 5+ dashes. */
-object OrgRule : OrgNode()
+/** Horizontal rule: a line of 5+ dashes. A class (not a singleton) so each
+ *  rule can carry its own [sourceLine]. */
+class OrgRule : OrgNode()
 
 /** Keyword line `#+KEY: value`. */
 class OrgKeyword(val key: String, val value: String) : OrgNode()

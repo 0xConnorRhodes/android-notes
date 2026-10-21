@@ -26,16 +26,27 @@ import com.connor.notes.ui.settings.SettingsScreen
 object Routes {
     const val syncedNotes = "syncedNotes"
     const val document = "document/{sourceType}/{sourceArg}"
-    const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}"
+    const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}&scrollLine={scrollLine}"
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
     const val settings = "settings"
     const val capture = "capture"
     const val captureEdit = "captureEdit/{path}"
 
     fun document(type: String, arg: String) = "document/$type/${enc(arg)}"
-    fun editor(type: String, arg: String, autoFocus: Boolean = false, caret: Int = -1): String {
+    fun editor(
+        type: String,
+        arg: String,
+        autoFocus: Boolean = false,
+        caret: Int = -1,
+        scrollLine: Int = -1,
+    ): String {
         val base = "editor/$type/${enc(arg)}"
-        return if (autoFocus || caret >= 0) "$base?autoFocus=$autoFocus&caret=$caret" else base
+        val q = buildList {
+            if (autoFocus) add("autoFocus=true")
+            if (caret >= 0) add("caret=$caret")
+            if (scrollLine >= 0) add("scrollLine=$scrollLine")
+        }
+        return if (q.isEmpty()) base else "$base?${q.joinToString("&")}"
     }
     fun narrow(type: String, arg: String, target: String) = "narrow/$type/${enc(arg)}/${enc(target)}"
     fun captureEdit(path: String) = "captureEdit/${enc(path)}"
@@ -145,13 +156,20 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             val handle = entry.savedStateHandle
             LaunchedEffect(handle) {
                 handle.getStateFlow<String?>("editedText", null).collect { t ->
-                    if (t != null) { vm.applyEditText(t); handle.remove<String>("editedText") }
+                    if (t != null) {
+                        val line = handle.get<Int>("scrollLine") ?: -1
+                        vm.applyEditText(t, line)
+                        handle.remove<String>("editedText")
+                        handle.remove<Int>("scrollLine")
+                    }
                 }
             }
             DocumentScreen(
                 vm = vm,
                 prefs = prefs,
-                onEdit = { nav.navigate(Routes.editor(vm.sourceType, vm.sourceArg)) },
+                onEdit = { line ->
+                    nav.navigate(Routes.editor(vm.sourceType, vm.sourceArg, scrollLine = line))
+                },
                 onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
                 onOpenDocument = { type, arg -> nav.navigate(Routes.document(type, arg)) },
                 // Opened from the pull-down search overlay: replace the current
@@ -173,6 +191,7 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 navArgument("sourceArg") { type = NavType.StringType },
                 navArgument("autoFocus") { type = NavType.BoolType; defaultValue = false },
                 navArgument("caret") { type = NavType.IntType; defaultValue = -1 },
+                navArgument("scrollLine") { type = NavType.IntType; defaultValue = -1 },
             ),
         ) { entry ->
             EditorScreen(
@@ -181,8 +200,10 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 sourceArg = entry.arguments?.getString("sourceArg") ?: "manual.org",
                 autoFocus = entry.arguments?.getBoolean("autoFocus") ?: false,
                 caret = entry.arguments?.getInt("caret") ?: -1,
-                onClose = { text ->
+                scrollLine = entry.arguments?.getInt("scrollLine") ?: -1,
+                onClose = { text, line ->
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
+                    nav.previousBackStackEntry?.savedStateHandle?.set("scrollLine", line)
                     nav.popBackStack()
                 },
                 // Pull-down search from the editor: the picked note opens in

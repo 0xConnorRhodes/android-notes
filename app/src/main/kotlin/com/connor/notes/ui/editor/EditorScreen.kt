@@ -43,9 +43,11 @@ fun EditorScreen(
     app: NotesApp,
     sourceType: String,
     sourceArg: String,
-    onClose: (String) -> Unit,
+    onClose: (text: String, scrollLine: Int) -> Unit,
     autoFocus: Boolean = false,
     caret: Int = -1,
+    /** 0-based source line to show at the top. -1 opens at the top of the note. */
+    scrollLine: Int = -1,
     /** Note-switcher search result: open [path] in view mode. [text] is the
      *  flushed buffer (already persisted) for the splice-back into the
      *  document below. Null disables the pull-to-search gesture. */
@@ -117,15 +119,16 @@ fun EditorScreen(
             title = data.first,
             autoFocus = autoFocus,
             initialCaret = caret,
+            initialScrollLine = scrollLine,
             textScale = prefs.textScale.toFloat(),
             attachScope = app.appScope,
             onChange = { text ->
                 latestText = text
                 persist(text, immediate = false)
             },
-            onClose = {
+            onClose = { line ->
                 persist(latestText, immediate = true) // flush so nothing is lost
-                onClose(latestText)
+                onClose(latestText, line)
             },
             onOpenNote = onOpenNote?.let { open ->
                 { path ->
