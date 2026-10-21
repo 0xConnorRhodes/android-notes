@@ -1,5 +1,20 @@
 #+title: notes changelog
 
+* 2026-10-21 View-mode checkbox toggles save immediately
+<2026-10-21 Wed>
+
+Tapping a checkbox in view mode updated the rendered box, then waited 3
+seconds before writing the file. The "Saved" toast is posted from that
+write, and it only showed once you were back on the document screen, so
+it landed several seconds after the tap. Edit mode loads the note from
+disk, so opening it inside that window showed the old checkbox — and
+closing the editor flushed that stale text back over the toggle. Checkbox
+taps now skip the coalesce delay and write on the tap. Edit waits for
+that write to finish before reading the file, so the editor and any
+reload see the new state at once. Other structural edits (TODO swipe,
+undo) still coalesce. Covered by
+=scripts/bin/android-e2e notes checkbox-instant-save=.
+
 * 2026-10-20 Edit and view keep the same place in a long note
 <2026-10-20 Tue>
 

@@ -246,7 +246,17 @@ fun DocumentScreen(
                         ) {
                             Icon(Icons.Filled.Repeat, "Cycle visibility")
                         }
-                        IconButton(onClick = { onEdit(viewportSourceLine()) }) {
+                        IconButton(onClick = {
+                            // EditorScreen loads the file from disk. Wait out
+                            // an in-flight checkbox write so a tap-then-Edit
+                            // cannot open the pre-tap bytes and flush them
+                            // back over the toggle.
+                            val line = viewportSourceLine()
+                            scope.launch {
+                                vm.awaitPersisted()
+                                onEdit(line)
+                            }
+                        }) {
                             Icon(Icons.Filled.Edit, "Edit")
                         }
                         IconButton(onClick = { vm.setSearchMode(true) }) {

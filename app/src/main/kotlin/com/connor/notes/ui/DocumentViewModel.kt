@@ -32,6 +32,7 @@ import com.connor.notes.org.withCycledTodo
 import com.connor.notes.org.BibTeX
 import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.FileDataSource
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +43,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 data class DocumentUiState(
@@ -114,6 +117,15 @@ class DocumentViewModel(
     private val undoStack = mutableListOf<OrgDocument>()
     private val redoStack = mutableListOf<OrgDocument>()
     private var saveJob: Job? = null
+    /** Serializes file writes so a superseded toggle cannot finish last and
+     *  put the pre-tap bytes back on disk. */
+    private val saveMutex = Mutex()
+    /** Bumped on every [scheduleSave]. An in-flight write whose generation
+     *  no longer matches bails out instead of clobbering a newer toggle. */
+    @Volatile private var saveGeneration = 0
+    /** True while [saveJob] is sitting in the coalesce delay, not writing.
+     *  [awaitPersisted] must not freeze the Edit button for that window. */
+    @Volatile private var saveWaitingToCoalesce = false
 
     init {
         load()
@@ -256,7 +268,11 @@ class DocumentViewModel(
         val replacement = OrgListItem(item.bullet, item.counter, next, item.content, item.body, item.tag)
         val afterToggle = doc.replaceNode(item, replacement) as OrgDocument
         val recalc = recalculateListStats(afterToggle, replacement)
-        commitEdit(recalc)
+        // A checkbox tap is one discrete action. The editor (and any other
+        // disk read) must see it immediately — the 3s coalesce window used
+        // to leave the pre-tap file on disk, so Edit opened the old box and
+        // its close-flush wrote that stale text back over the toggle.
+        commitEdit(recalc, immediate = true)
     }
 
     /** Cycle a section's TODO keyword forward, recalc headline cookie, persist. */
@@ -327,7 +343,12 @@ class DocumentViewModel(
         scheduleSave(newText, debounce = false)
     }
 
-    private fun commitEdit(newDoc: OrgDocument, serialize: Boolean = true, scrollLine: Int = -1) {
+    private fun commitEdit(
+        newDoc: OrgDocument,
+        serialize: Boolean = true,
+        scrollLine: Int = -1,
+        immediate: Boolean = false,
+    ) {
         val old = _state.value.doc
         if (old != null) {
             undoStack.add(old)
@@ -340,7 +361,22 @@ class DocumentViewModel(
             canRedo = false,
             pendingScrollLine = if (scrollLine >= 0) scrollLine else _state.value.pendingScrollLine,
         )
-        if (serialize) scheduleSave(OrgSerializer.serialize(newDoc))
+        if (serialize) scheduleSave(OrgSerializer.serialize(newDoc), debounce = !immediate)
+    }
+
+    /** Block until the newest immediate save (a checkbox toggle) is on disk.
+     *  The editor route loads the note by re-reading the file, so opening it
+     *  in the same moment as a toggle must not observe the pre-tap bytes.
+     *  A save still inside the coalesce delay is not waited out — that would
+     *  freeze Edit for the whole window. */
+    suspend fun awaitPersisted() {
+        while (true) {
+            if (saveWaitingToCoalesce) return
+            val job = saveJob ?: return
+            if (!job.isActive) return
+            job.join()
+            if (saveJob === job || saveJob?.isActive != true) return
+        }
     }
 
     fun consumePendingScroll() {
@@ -373,6 +409,8 @@ class DocumentViewModel(
 
     private fun scheduleSave(markup: String, debounce: Boolean = true) {
         val src = source as? WritableDataSource ?: return
+        val generation = ++saveGeneration
+        saveWaitingToCoalesce = debounce
         saveJob?.cancel()
         // Run on the app-lifetime scope, NOT viewModelScope: a cleared
         // ViewModel cancels viewModelScope, which used to silently drop a
@@ -380,32 +418,46 @@ class DocumentViewModel(
         // completes; src.write → CouchSync.pushLocal then enqueues the actual
         // PUT on the sync engine's own durable scope.
         saveJob = app.appScope.launch {
-            // Blank-over-content guard, mirroring EditorScreen.persist. The
-            // editor's no-Save autosave hands the buffer back here on close;
-            // if it loaded empty (a load race), it would hand back "" and
-            // this save would overwrite the local file with empty. FileData-
-            // source.write re-checks (defense in depth), but refusing here
-            // keeps the note_save telemetry honest and avoids a pointless
-            // write + push cycle.
-            if (markup.isBlank()) {
-                val current = withContext(Dispatchers.IO) { runCatching { src.content() }.getOrDefault("") }
-                if (current.isNotBlank()) {
-                    com.connor.notes.telemetry.Telemetry.event(
-                        "note_save_refused_empty",
-                        mapOf("path" to sourceArg, "current_bytes" to current.length, "layer" to "viewmodel"),
-                    )
-                    return@launch
-                }
-            }
-            if (debounce) delay(3000) // coalesce a burst of in-document edits
             try {
-                withContext(Dispatchers.IO) { src.write(markup) }
+                // Blank-over-content guard, mirroring EditorScreen.persist. The
+                // editor's no-Save autosave hands the buffer back here on close;
+                // if it loaded empty (a load race), it would hand back "" and
+                // this save would overwrite the local file with empty. FileData-
+                // source.write re-checks (defense in depth), but refusing here
+                // keeps the note_save telemetry honest and avoids a pointless
+                // write + push cycle.
+                if (markup.isBlank()) {
+                    val current = withContext(Dispatchers.IO) { runCatching { src.content() }.getOrDefault("") }
+                    if (current.isNotBlank()) {
+                        com.connor.notes.telemetry.Telemetry.event(
+                            "note_save_refused_empty",
+                            mapOf("path" to sourceArg, "current_bytes" to current.length, "layer" to "viewmodel"),
+                        )
+                        return@launch
+                    }
+                }
+                // Checkbox toggles pass debounce=false and hit disk now. Other
+                // structural edits (TODO swipe, undo) still coalesce so a burst
+                // becomes one write. The delay is the cancellation point for
+                // that burst; immediate saves skip it.
+                if (debounce) delay(3000)
+                if (generation != saveGeneration) return@launch
+                // Leave saveWaitingToCoalesce to scheduleSave. Clearing it
+                // here races a newer save that has already set the flag.
+                saveMutex.withLock {
+                    if (generation != saveGeneration) return@withLock
+                    withContext(Dispatchers.IO) { src.write(markup) }
+                }
+                if (generation != saveGeneration) return@launch
                 _state.value = _state.value.copy(savedMessage = "Saved")
                 com.connor.notes.telemetry.Telemetry.event(
                     "note_save",
                     mapOf("path" to sourceArg, "bytes" to markup.length, "debounced" to debounce),
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (generation != saveGeneration) return@launch
                 _state.value = _state.value.copy(savedMessage = "Save failed: ${e.message}")
                 com.connor.notes.telemetry.Telemetry.event(
                     "note_save_error",
