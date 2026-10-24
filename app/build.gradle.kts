@@ -15,6 +15,13 @@ val versionProps = Properties().apply {
     if (f.isFile) f.inputStream().use { load(it) }
 }
 
+
+apply(from = rootProject.file("../forge-secrets.gradle"))
+
+fun forgeSecret(property: String, extract: String): String =
+    (extra["forgeSecretLiteral"] as groovy.lang.Closure<*>).call(property, extract) as String
+
+
 android {
     namespace = "com.connor.notes"
     compileSdk = 35
@@ -29,19 +36,21 @@ android {
         vectorDrawables { useSupportLibrary = true }
 
         // CouchDB sync credentials — same `notes` database as the the desktop sync daemon
-        // daemon. Rotate in lockstep with secrets.yaml.
+        // daemon. Password is sops couchdb/adminPassword, baked in at build time.
         buildConfigField("String", "COUCH_URL", "\"https://db.example.com\"")
         buildConfigField("String", "COUCH_DB", "\"notes\"")
         buildConfigField("String", "COUCH_USER", "\"connor\"")
         buildConfigField(
             "String",
-            REDACTEDREDACTED=\""
+            "COUCH_PASSWORD",
+            forgeSecret("couchPassword", """["couchdb"]["adminPassword"]""")
         )
         buildConfigField("String", "COUCH_DEVICE", "\"phone-1\"")
         // S2 attachment uploads (editor "attach image" → files.example.com).
-        // Same api key as the s2-storage skill / secrets.yaml api key. The
-        // server names the file <yymmdd>-<slug>.<32-hex-token>.<ext> at the
-        // s2 root — the URL's token is the only secret (no auth on s2).
+        // ATTACH_KEY is the API master key (sops api/serverKey), not the
+        // low-privilege s2 token. The server names the file
+        // <yymmdd>-<slug>.<32-hex-token>.<ext> at the s2 root — the URL's
+        // token is the only secret on the file itself (no auth on s2).
         buildConfigField(
             "String",
             "ATTACH_URL",
@@ -50,7 +59,7 @@ android {
         buildConfigField(
             "String",
             "ATTACH_KEY",
-            "\"5AyCpUaoNIdrNfX8Zq6cnsj2rtjD8k4UKHo36p30PcEBeCvc22V8gWOMBi26qZw\""
+            forgeSecret("apiServerKey", """["api"]["serverKey"]""")
         )
         // Content hash of the app source, passed by scripts/android-release as
         // -Papp.sourceHash. Baked into the APK so the release script can verify
