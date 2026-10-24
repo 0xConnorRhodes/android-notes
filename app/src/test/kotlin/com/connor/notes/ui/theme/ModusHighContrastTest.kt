@@ -73,19 +73,23 @@ class ModusHighContrastTest {
             "citation" to palette.citationColor,
         )
         for ((name, color) in colors) {
-            // fg-dim (#595959 light / #989898 dark) sits at exactly ~7.0:1 —
-            // allow a hair of float slack for it.
+            // Grayscale-tuned palettes: everything is near-max luminance;
+            // the dimmest role (done) is still well above 9:1.
             assertTrue(
-                "$label $name contrast ${contrast(color, bg)} < 6.9",
-                contrast(color, bg) >= 6.9,
+                "$label $name contrast ${contrast(color, bg)} < 9",
+                contrast(color, bg) >= 9.0,
             )
         }
-        palette.levelColors.forEachIndexed { i, color ->
-            assertTrue(
-                "$label level-${i + 1} contrast ${contrast(color, bg)} < 7",
-                contrast(color, bg) >= 7.0,
-            )
-        }
+        // Per-level headline colors are invisible in grayscale — they must
+        // all be the same pure extreme, not eight different hues.
+        assertEquals("$label level colors must be uniform", 1, palette.levelColors.toSet().size)
+        val extreme = palette.levelColors[0].toArgb()
+        val want = if (label == "vivendi") 0xFFFFFFFF.toInt() else 0xFF000000.toInt()
+        assertEquals("$label level color must be pure", want, extreme)
+        assertTrue(
+            "$label headline contrast ${contrast(palette.levelColors[0], bg)} < 18",
+            contrast(palette.levelColors[0], bg) >= 18.0,
+        )
     }
 
     @Test fun `modus operandi org palette is AAA on white`() {

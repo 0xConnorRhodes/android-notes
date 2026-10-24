@@ -104,65 +104,50 @@ data class OrgColors(
 
         fun forDark(isDark: Boolean): OrgColors = if (isDark) dark else light
 
-        // --- Modus Operandi (light): high-contrast palette from Protesilaos
-        //     Stavrou's modus-operandi theme (Emacs 30 built-in) ---
-        private val modusOperandiLevel = listOf(
-            Color(0xff0031a9), // blue
-            Color(0xff721045), // magenta
-            Color(0xff006800), // green
-            Color(0xff972500), // red-warmer
-            Color(0xff005f5f), // cyan-cooler
-            Color(0xff8f0075), // magenta-warmer
-            Color(0xffa60000), // red
-            Color(0xff005e8b), // cyan
-        )
+        // --- Modus Operandi (light), grayscale-tuned: in grayscale the hue of
+        //     the standard Modus accents is invisible, so per-level headline
+        //     colors are pointless — headers are pure black and all body text
+        //     near-black for maximum luminance contrast (user request). ---
+        private val modusOperandiLevel = List(8) { Color(0xff000000) }
         private val modusOperandi = OrgColors(
             levelColors = modusOperandiLevel,
-            todoColor = Color(0xff006800),     // green
-            doneColor = Color(0xff595959),     // fg-dim
-            priorityColor = Color(0xff8f0075), // magenta-warmer
-            drawerColor = Color(0xff0031a9),   // blue
-            dateColor = Color(0xff005e8b),     // cyan
-            codeColor = Color(0xff595959),     // fg-dim
-            linkColor = Color(0xff0031a9),     // blue
-            metaColor = Color(0xff005077),     // cyan-faint
-            infoColor = Color(0xff005e8b),     // cyan
-            macroColor = Color(0xff721045),    // magenta
-            tableColor = Color(0xffccdfff),    // bg-blue-subtle (table bg)
-            keywordColor = Color(0xff8f0075),  // magenta-warmer
-            highlightColor = Color(0xfffff576), // bg-yellow-subtle (highlight bg)
-            footnoteColor = Color(0xff531ab6), // magenta-cooler
-            citationColor = Color(0xff0031a9), // blue
+            todoColor = Color(0xff000000),  // pure black
+            doneColor = Color(0xff303030),  // near-black, slightly dimmed
+            priorityColor = Color(0xff000000),
+            drawerColor = Color(0xff1a1a1a),
+            dateColor = Color(0xff111111),
+            codeColor = Color(0xff111111),
+            linkColor = Color(0xff000000),
+            metaColor = Color(0xff222222),
+            infoColor = Color(0xff222222),
+            macroColor = Color(0xff222222),
+            tableColor = Color(0xffe8e8e8),    // table bg
+            keywordColor = Color(0xff1a1a1a),
+            highlightColor = Color(0xffdcdcdc), // highlight bg
+            footnoteColor = Color(0xff1a1a1a),
+            citationColor = Color(0xff1a1a1a),
         )
 
-        // --- Modus Vivendi (dark): counterpart of the above ---
-        private val modusVivendiLevel = listOf(
-            Color(0xff2fafff), // blue
-            Color(0xfffeacd0), // magenta
-            Color(0xff44bc44), // green
-            Color(0xffff6b55), // red-warmer
-            Color(0xff00d3d0), // cyan
-            Color(0xfff78fe7), // magenta-warmer
-            Color(0xffff5f59), // red
-            Color(0xff00bcff), // blue-cooler
-        )
+        // --- Modus Vivendi (dark), grayscale-tuned: headers pure white, all
+        //     body text near-white; hue differentiation removed (invisible). ---
+        private val modusVivendiLevel = List(8) { Color(0xffffffff) }
         private val modusVivendi = OrgColors(
             levelColors = modusVivendiLevel,
-            todoColor = Color(0xff44bc44),     // green
-            doneColor = Color(0xff989898),     // fg-dim
-            priorityColor = Color(0xfff78fe7), // magenta-warmer
-            drawerColor = Color(0xff79a8ff),   // blue-warmer
-            dateColor = Color(0xff00bcff),     // blue-cooler
-            codeColor = Color(0xff989898),     // fg-dim
-            linkColor = Color(0xff2fafff),     // blue
-            metaColor = Color(0xff9ac8e0),     // cyan-faint
-            infoColor = Color(0xff4ae2f0),     // cyan-warmer
-            macroColor = Color(0xfffeacd0),    // magenta
-            tableColor = Color(0xff242679),    // bg-blue-subtle (table bg)
-            keywordColor = Color(0xfff78fe7),  // magenta-warmer
-            highlightColor = Color(0xff4a4000), // bg-yellow-subtle (highlight bg)
-            footnoteColor = Color(0xffb6a0ff), // magenta-cooler
-            citationColor = Color(0xff82b0ec), // blue-faint
+            todoColor = Color(0xffffffff),  // pure white
+            doneColor = Color(0xffc8c8c8),  // near-white, slightly dimmed
+            priorityColor = Color(0xffffffff),
+            drawerColor = Color(0xffe8e8e8),
+            dateColor = Color(0xfff0f0f0),
+            codeColor = Color(0xfff0f0f0),
+            linkColor = Color(0xffffffff),
+            metaColor = Color(0xffe0e0e0),
+            infoColor = Color(0xffe0e0e0),
+            macroColor = Color(0xffe0e0e0),
+            tableColor = Color(0xff303030),    // table bg
+            keywordColor = Color(0xffe8e8e8),
+            highlightColor = Color(0xff404040), // highlight bg
+            footnoteColor = Color(0xffe8e8e8),
+            citationColor = Color(0xffe8e8e8),
         )
 
         /** Modus high-contrast palettes (used while the phone is grayscale). */
