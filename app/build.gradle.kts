@@ -135,4 +135,7 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
+    // Modus palette contrast tests use Compose Color on the JVM.
+    testImplementation(composeBom)
+    testImplementation("androidx.compose.ui:ui-graphics")
 }

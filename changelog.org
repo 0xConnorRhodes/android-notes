@@ -1,5 +1,19 @@
 #+title: notes changelog
 
+* 2026-10-24 Grayscale mode switches to Modus high-contrast themes
+<2026-10-24 Fri>
+
+While the phone's grayscale accessibility option (Settings → Accessibility →
+Color and motion → Color correction → Grayscale) is on, the app now renders
+with the high-contrast Modus themes ported from Emacs's built-ins: Modus
+Operandi in light mode, Modus Vivendi in dark mode. Detection reads the two
+Settings.Secure daltonizer keys via a ContentObserver, so the flip happens
+live when the toggle is toggled, and the normal theme returns when grayscale
+is turned off. Palette values are lifted verbatim from the Emacs 30.2 themes;
+since hue is invisible in grayscale, the org-document syntax colors were
+re-mapped to Modus accents that keep ≥7:1 luminance contrast (pinned by unit
+tests). Covered by =scripts/bin/android-e2e notes grayscale-high-contrast=.
+
 * 2026-10-21 View-mode checkbox toggles no longer toast "Saved"
 <2026-10-21 Wed>
 

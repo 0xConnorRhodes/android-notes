@@ -22,6 +22,7 @@ import com.connor.notes.ui.NavRequest
 import com.connor.notes.ui.NotesNavHost
 import com.connor.notes.ui.QuickActions
 import com.connor.notes.ui.theme.NotesTheme
+import com.connor.notes.ui.theme.rememberIsGrayscale
 import com.connor.notes.ui.theme.shouldUseDark
 
 class MainActivity : ComponentActivity() {
@@ -57,7 +58,10 @@ class MainActivity : ComponentActivity() {
             // Publish launcher quick actions once at launch; the synced-notes
             // home re-publishes as the sync engine loads/updates notes.
             LaunchedEffect(Unit) { QuickActions.publish(this@MainActivity) }
-            NotesTheme(darkTheme = shouldUseDark(prefs.themeMode)) {
+            // High-contrast Modus themes while the phone's grayscale accessibility
+            // mode is on — flips live as the toggle flips (ContentObserver).
+            val grayscale by rememberIsGrayscale()
+            NotesTheme(darkTheme = shouldUseDark(prefs.themeMode), highContrast = grayscale) {
                 NotesNavHost(app = app, pendingNav = pendingNav.value, onNavConsumed = { pendingNav.value = NavRequest.None })
             }
         }

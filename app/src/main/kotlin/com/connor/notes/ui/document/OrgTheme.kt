@@ -4,6 +4,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Color
+import com.connor.notes.ui.theme.LocalDarkTheme
+import com.connor.notes.ui.theme.LocalHighContrast
 
 /**
  * The Org Mode document color theme — a faithful Kotlin port of
@@ -101,11 +103,80 @@ data class OrgColors(
         )
 
         fun forDark(isDark: Boolean): OrgColors = if (isDark) dark else light
+
+        // --- Modus Operandi (light): high-contrast palette from Protesilaos
+        //     Stavrou's modus-operandi theme (Emacs 30 built-in) ---
+        private val modusOperandiLevel = listOf(
+            Color(0xff0031a9), // blue
+            Color(0xff721045), // magenta
+            Color(0xff006800), // green
+            Color(0xff972500), // red-warmer
+            Color(0xff005f5f), // cyan-cooler
+            Color(0xff8f0075), // magenta-warmer
+            Color(0xffa60000), // red
+            Color(0xff005e8b), // cyan
+        )
+        private val modusOperandi = OrgColors(
+            levelColors = modusOperandiLevel,
+            todoColor = Color(0xff006800),     // green
+            doneColor = Color(0xff595959),     // fg-dim
+            priorityColor = Color(0xff8f0075), // magenta-warmer
+            drawerColor = Color(0xff0031a9),   // blue
+            dateColor = Color(0xff005e8b),     // cyan
+            codeColor = Color(0xff595959),     // fg-dim
+            linkColor = Color(0xff0031a9),     // blue
+            metaColor = Color(0xff005077),     // cyan-faint
+            infoColor = Color(0xff005e8b),     // cyan
+            macroColor = Color(0xff721045),    // magenta
+            tableColor = Color(0xffccdfff),    // bg-blue-subtle (table bg)
+            keywordColor = Color(0xff8f0075),  // magenta-warmer
+            highlightColor = Color(0xfffff576), // bg-yellow-subtle (highlight bg)
+            footnoteColor = Color(0xff531ab6), // magenta-cooler
+            citationColor = Color(0xff0031a9), // blue
+        )
+
+        // --- Modus Vivendi (dark): counterpart of the above ---
+        private val modusVivendiLevel = listOf(
+            Color(0xff2fafff), // blue
+            Color(0xfffeacd0), // magenta
+            Color(0xff44bc44), // green
+            Color(0xffff6b55), // red-warmer
+            Color(0xff00d3d0), // cyan
+            Color(0xfff78fe7), // magenta-warmer
+            Color(0xffff5f59), // red
+            Color(0xff00bcff), // blue-cooler
+        )
+        private val modusVivendi = OrgColors(
+            levelColors = modusVivendiLevel,
+            todoColor = Color(0xff44bc44),     // green
+            doneColor = Color(0xff989898),     // fg-dim
+            priorityColor = Color(0xfff78fe7), // magenta-warmer
+            drawerColor = Color(0xff79a8ff),   // blue-warmer
+            dateColor = Color(0xff00bcff),     // blue-cooler
+            codeColor = Color(0xff989898),     // fg-dim
+            linkColor = Color(0xff2fafff),     // blue
+            metaColor = Color(0xff9ac8e0),     // cyan-faint
+            infoColor = Color(0xff4ae2f0),     // cyan-warmer
+            macroColor = Color(0xfffeacd0),    // magenta
+            tableColor = Color(0xff242679),    // bg-blue-subtle (table bg)
+            keywordColor = Color(0xfff78fe7),  // magenta-warmer
+            highlightColor = Color(0xff4a4000), // bg-yellow-subtle (highlight bg)
+            footnoteColor = Color(0xffb6a0ff), // magenta-cooler
+            citationColor = Color(0xff82b0ec), // blue-faint
+        )
+
+        /** Modus high-contrast palettes (used while the phone is grayscale). */
+        fun modus(isDark: Boolean): OrgColors = if (isDark) modusVivendi else modusOperandi
     }
 }
 
-/** Resolve the active org color palette from the current Material brightness,
- *  exactly as `OrgTheme.dataOf(context)` does in the upstream Flutter package. */
+/** Resolve the active org color palette: Modus (high contrast) while the
+ *  phone's grayscale accessibility mode is on, otherwise the the original app palette.
+ *  Brightness follows the theme-mode pref as resolved by [NotesTheme]
+ *  (all call sites are inside it; the default local falls back to light). */
 @Composable
 @ReadOnlyComposable
-fun orgColors(): OrgColors = OrgColors.forDark(isSystemInDarkTheme())
+fun orgColors(): OrgColors {
+    val dark = LocalDarkTheme.current
+    return if (LocalHighContrast.current) OrgColors.modus(dark) else OrgColors.forDark(dark)
+}

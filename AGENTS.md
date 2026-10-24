@@ -93,7 +93,10 @@ list of notes tagged `mobile-capture` → empty `* ` buffer → exit appends a n
 headline section at the end of the chosen note);
 **open `.org` files via VIEW intent** (file/content/http, with deep-link
 handling); **launcher-shortcut + intent-driven navigation**; `#+LINK:`
-abbreviation expansion; reader mode (clean view); per-doc text scale + font
+abbreviation expansion; **grayscale-aware high-contrast theming** (while the
+phone's accessibility grayscale mode is on, the app switches to Modus
+Operandi/Vivendi, Emacs's WCAG-AAA themes, live via a Settings.Secure
+ContentObserver); reader mode (clean view); per-doc text scale + font
 family; first-run remote-image prompt; an About dialog; text selection within
 rows; an editor toolbar (bold/italic/underline/strike/code/link/date/list/
 indent) with Ctrl-S/Ctrl-W shortcuts and a discard-changes guard; and **image
