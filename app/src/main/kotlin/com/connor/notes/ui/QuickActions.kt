@@ -132,6 +132,13 @@ object QuickActions {
                 .setIntent(shortcutIntent(context, ACTION_NEW))
                 .build()
 
+            // updateShortcuts refreshes *pinned* copies by id (a home-screen
+            // Daily Note tile keeps its original Intent otherwise, which is
+            // the extras-only VIEW that AMS would still swallow). Then
+            // replace the dynamic set.
+            runCatching {
+                ShortcutManagerCompat.updateShortcuts(context, shortcuts)
+            }
             runCatching {
                 ShortcutManagerCompat.setDynamicShortcuts(context, shortcuts)
             }

@@ -13,7 +13,9 @@ task" and never called =onNewIntent=. Shortcuts now use a unique
 =onNewIntent= calls =setIntent=, and shortcut navigation pops back to the
 notes list before opening the target so a restored last document cannot
 win. Each tap logs =quick_action= / =nav_request= in
-=the_diagnostics_record=. Covered by =QuickActionsTest= and
+=the_diagnostics_record=. A pinned home-screen Daily Note keeps the
+Intent it was pinned with, so =publish()= also =updateShortcuts= by id
+on the next open after install. Covered by =QuickActionsTest= and
 =scripts/bin/android-e2e notes daily-note-shortcut=.
 
 * 2026-10-24 Grayscale mode switches to Modus high-contrast themes
