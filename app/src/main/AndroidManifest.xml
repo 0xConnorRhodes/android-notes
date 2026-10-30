@@ -57,6 +57,14 @@
                 <data android:scheme="https" />
                 <data android:pathPattern=".*\.org" />
             </intent-filter>
+            <!-- Launcher shortcuts (the original app://quick/<action>). Explicit
+                 component is enough to start MainActivity; the filter lets
+                 `am start -d` and implicit VIEW of the same URI resolve. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="the original app" android:host="quick" />
+            </intent-filter>
         </activity>
 
         <!-- org-protocol capture + share-sheet target (headless) -->

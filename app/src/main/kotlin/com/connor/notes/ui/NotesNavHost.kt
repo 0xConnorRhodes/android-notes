@@ -14,6 +14,7 @@ import com.connor.notes.NotesApp
 import com.connor.notes.daily.DailyNote
 import com.connor.notes.note.QuickNote
 import com.connor.notes.note.TaskNote
+import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.capture.CaptureEditScreen
 import com.connor.notes.ui.capture.CaptureScreen
 import com.connor.notes.ui.editor.EditorScreen
@@ -74,11 +75,26 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
     val nav = rememberNavController()
     val prefs by app.preferences.flow.collectAsState(initial = com.connor.notes.data.PreferencesData())
 
-    // Honour an intent-driven nav request exactly once.
+    // Honour an intent-driven nav request exactly once. popUpTo home so a
+    // restored last-document back stack (process death) or the note the user
+    // was looking at (warm resume) is replaced, not stacked under the
+    // shortcut target. Back from the shortcut then returns to the list.
+    fun navigateFromShortcut(route: String) {
+        nav.navigate(route) {
+            launchSingleTop = true
+            restoreState = false
+            popUpTo(Routes.syncedNotes) {
+                inclusive = false
+                saveState = false
+            }
+        }
+    }
+
     LaunchedEffect(pendingNav) {
         when (val r = pendingNav) {
             is NavRequest.OpenDocument -> {
-                nav.navigate(Routes.document(r.type, r.arg)) { launchSingleTop = true }
+                Telemetry.event("nav_request", mapOf("kind" to "document", "arg" to r.arg))
+                navigateFromShortcut(Routes.document(r.type, r.arg))
                 onNavConsumed()
             }
             // Open today's daily note, seeding a templated placeholder if it
@@ -87,16 +103,23 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             // coroutine before navigating.
             NavRequest.OpenDaily -> {
                 val path = DailyNote.ensureToday(app)
-                nav.navigate(Routes.document("couch", path)) { launchSingleTop = true }
+                Telemetry.event("nav_request", mapOf("kind" to "daily", "path" to path))
+                navigateFromShortcut(Routes.document("couch", path))
                 onNavConsumed()
             }
             // SyncedNotesScreen consumes this via its `autoCreate` flag
-            // (createTriggered guard prevents re-triggering).
-            NavRequest.NewNote -> {}
+            // (createTriggered guard prevents re-triggering). Pop any open
+            // document so the home screen is actually visible to show the
+            // create dialog.
+            NavRequest.NewNote -> {
+                Telemetry.event("nav_request", mapOf("kind" to "new"))
+                nav.popBackStack(Routes.syncedNotes, inclusive = false)
+            }
             // Launcher long-press → org capture: pick a mobile-capture note,
             // then type a headline to append.
             NavRequest.Capture -> {
-                nav.navigate(Routes.capture) { launchSingleTop = true }
+                Telemetry.event("nav_request", mapOf("kind" to "capture"))
+                navigateFromShortcut(Routes.capture)
                 onNavConsumed()
             }
             // Quick note / new task: create on disk, then open the editor with
@@ -104,7 +127,8 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             NavRequest.QuickNote -> {
                 runCatching {
                     val path = QuickNote.create(app)
-                    nav.navigate(Routes.document("couch", path))
+                    Telemetry.event("nav_request", mapOf("kind" to "quick", "path" to path))
+                    navigateFromShortcut(Routes.document("couch", path))
                     nav.navigate(Routes.editor("couch", path, autoFocus = true))
                 }
                 onNavConsumed()
@@ -112,7 +136,8 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             NavRequest.NewTask -> {
                 runCatching {
                     val path = TaskNote.create(app)
-                    nav.navigate(Routes.document("couch", path))
+                    Telemetry.event("nav_request", mapOf("kind" to "task", "path" to path))
+                    navigateFromShortcut(Routes.document("couch", path))
                     nav.navigate(
                         Routes.editor("couch", path, autoFocus = true, caret = TaskNote.CARET),
                     )

@@ -1,5 +1,21 @@
 #+title: notes changelog
 
+* 2026-10-30 Daily Note shortcut opens today's note from recents
+<2026-10-30 Fri>
+
+Tapping Daily Note (launcher long-press or a pinned shortcut) while the
+app was already in recents usually brought back whatever note was last on
+screen instead of =dn/<today>.org=. Every shortcut was =ACTION_VIEW= with
+no data URI — extras only — and MainActivity is =singleTask=, so
+=Intent.filterEquals= treated a second Daily Note tap as "just resume this
+task" and never called =onNewIntent=. Shortcuts now use a unique
+=the original app://quick/<action>= URI plus =CLEAR_TOP|SINGLE_TOP|NEW_TASK=,
+=onNewIntent= calls =setIntent=, and shortcut navigation pops back to the
+notes list before opening the target so a restored last document cannot
+win. Each tap logs =quick_action= / =nav_request= in
+=the_diagnostics_record=. Covered by =QuickActionsTest= and
+=scripts/bin/android-e2e notes daily-note-shortcut=.
+
 * 2026-10-24 Grayscale mode switches to Modus high-contrast themes
 <2026-10-24 Fri>
 

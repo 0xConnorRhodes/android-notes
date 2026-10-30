@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import com.connor.notes.capture.CaptureHandler
 import com.connor.notes.data.PreferencesData
+import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.NavRequest
 import com.connor.notes.ui.NotesNavHost
 import com.connor.notes.ui.QuickActions
@@ -38,7 +39,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         val app = NotesApp.get(this)
         // Resolve any ACTION_VIEW / quick-action carried by the launch intent.
-        pendingNav.value = intent?.let(::parseIntent) ?: NavRequest.None
+        applyIntent(intent, via = "onCreate", savedState = savedInstanceState != null)
         setContent {
             val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
             // Wakelock: keep the screen on while a document is open, driven by the pref.
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         // org-protocol capture never reaches here (it's a separate activity),
         // but handle it defensively in case the scheme resolves to MAIN.
         val uri = intent.data
@@ -76,19 +78,47 @@ class MainActivity : ComponentActivity() {
             CaptureHandler.runWithToast(this, NotesApp.get(this), uri)
             return
         }
-        parseIntent(intent)?.let { pendingNav.value = it }
+        applyIntent(intent, via = "onNewIntent")
+    }
+
+    /** Map [intent] to [pendingNav] and emit `quick_action` telemetry so a
+     *  missed Daily Note tap is visible: no event means the system never
+     *  delivered the intent (the old filterEquals resume path). */
+    private fun applyIntent(intent: Intent?, via: String, savedState: Boolean = false) {
+        val req = intent?.let(::parseIntent)
+        if (intent != null) {
+            val action = QuickActions.parseAction(
+                intent.getStringExtra(QuickActions.EXTRA_QUICK_ACTION),
+                intent.dataString,
+            )
+            if (action != null) {
+                Telemetry.event(
+                    "quick_action",
+                    mapOf(
+                        "action" to action,
+                        "via" to via,
+                        "data" to (intent.dataString ?: ""),
+                        "flags" to intent.flags,
+                        "saved_state" to savedState,
+                        "delivered" to (req != null),
+                    ),
+                )
+            }
+        }
+        when {
+            req != null -> pendingNav.value = req
+            via == "onCreate" -> pendingNav.value = NavRequest.None
+        }
     }
 
     /** Map an incoming intent to a [NavRequest]. */
     private fun parseIntent(intent: Intent): NavRequest? {
-        // Quick action shortcuts.
-        when (intent.getStringExtra(QuickActions.EXTRA_QUICK_ACTION)) {
-            QuickActions.ACTION_DAILY -> return NavRequest.OpenDaily
-            QuickActions.ACTION_CAPTURE -> return NavRequest.Capture
-            QuickActions.ACTION_NEW -> return NavRequest.NewNote
-            QuickActions.ACTION_QUICK -> return NavRequest.QuickNote
-            QuickActions.ACTION_TASK -> return NavRequest.NewTask
-        }
+        QuickActions.navRequestFor(
+            QuickActions.parseAction(
+                intent.getStringExtra(QuickActions.EXTRA_QUICK_ACTION),
+                intent.dataString,
+            ),
+        )?.let { return it }
         val uri = intent.data ?: return null
         if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
             val scheme = uri.scheme?.lowercase()
