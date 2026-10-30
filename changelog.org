@@ -9,7 +9,7 @@ screen instead of =dn/<today>.org=. Every shortcut was =ACTION_VIEW= with
 no data URI — extras only — and MainActivity is =singleTask=, so
 =Intent.filterEquals= treated a second Daily Note tap as "just resume this
 task" and never called =onNewIntent=. Shortcuts now use a unique
-=the original app://quick/<action>= URI plus =CLEAR_TOP|SINGLE_TOP|NEW_TASK=,
+=orgnotes://quick/<action>= URI plus =CLEAR_TOP|SINGLE_TOP|NEW_TASK=,
 =onNewIntent= calls =setIntent=, and shortcut navigation pops back to the
 notes list before opening the target so a restored last document cannot
 win. Each tap logs =quick_action= / =nav_request= in

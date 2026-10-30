@@ -6,7 +6,7 @@
 # intent (the shortcut's ACTION_VIEW), open a decoy note, Home, fire the
 # same Daily Note intent again. Pre-fix, AMS brought the task forward
 # without onNewIntent and the decoy stayed up. Post-fix, CLEAR_TOP + a
-# unique the original app://quick/daily data URI delivers the intent and the daily
+# unique orgnotes://quick/daily data URI delivers the intent and the daily
 # note replaces the decoy.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -34,7 +34,7 @@ launch_daily() {
     # Same identity + flags as QuickActions.shortcutIntent(ACTION_DAILY).
     adb_e shell am start -n "$PKG/.MainActivity" \
         -a android.intent.action.VIEW \
-        -d "the original app://quick/daily" \
+        -d "orgnotes://quick/daily" \
         --es notes.quick_action daily \
         --activity-clear-top \
         --activity-single-top >/dev/null

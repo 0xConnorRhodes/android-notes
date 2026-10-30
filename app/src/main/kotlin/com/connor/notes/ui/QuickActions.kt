@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
  *  is `singleTask`, so a second tap of Daily Note (or any shortcut after the
  *  task was started by a shortcut) just brought the existing task forward
  *  without `onNewIntent` — the last viewed note stayed on screen. Each
- *  shortcut now has a unique `the original app://quick/<action>` data URI so they don't
+ *  shortcut now has a unique `orgnotes://quick/<action>` data URI so they don't
  *  collide with each other or MAIN, plus `CLEAR_TOP|SINGLE_TOP|NEW_TASK` so
  *  the *same* shortcut tapped again still delivers the new intent. */
 object QuickActions {
@@ -43,7 +43,7 @@ object QuickActions {
     const val EXTRA_TARGET_TYPE = "notes.target_type"
     const val EXTRA_TARGET_ARG = "notes.target_arg"
 
-    const val SCHEME = "the original app"
+    const val SCHEME = "orgnotes"
     const val HOST = "quick"
 
     /** `NEW_TASK` is required by ShortcutManager; `CLEAR_TOP|SINGLE_TOP` is
@@ -66,7 +66,7 @@ object QuickActions {
 
     fun uriFor(action: String): Uri = Uri.parse("$SCHEME://$HOST/$action")
 
-    /** Extra first; `the original app://quick/<action>` as a fallback if extras were
+    /** Extra first; `orgnotes://quick/<action>` as a fallback if extras were
      *  stripped (filterEquals restore of a task whose root was a shortcut). */
     fun parseAction(extra: String?, dataString: String?): String? {
         if (!extra.isNullOrEmpty()) return extra

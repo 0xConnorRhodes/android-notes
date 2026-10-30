@@ -10,7 +10,7 @@ class QuickActionsTest {
     fun parseActionPrefersExtraOverData() {
         assertEquals(
             QuickActions.ACTION_DAILY,
-            QuickActions.parseAction("daily", "the original app://quick/capture"),
+            QuickActions.parseAction("daily", "orgnotes://quick/capture"),
         )
     }
 
@@ -18,18 +18,18 @@ class QuickActionsTest {
     fun parseActionFallsBackToDataUri() {
         assertEquals(
             QuickActions.ACTION_DAILY,
-            QuickActions.parseAction(null, "the original app://quick/daily"),
+            QuickActions.parseAction(null, "orgnotes://quick/daily"),
         )
         assertEquals(
             QuickActions.ACTION_QUICK,
-            QuickActions.parseAction("", "the original app://quick/quick?x=1"),
+            QuickActions.parseAction("", "orgnotes://quick/quick?x=1"),
         )
     }
 
     @Test
     fun parseActionIgnoresUnrelatedUris() {
         assertNull(QuickActions.parseAction(null, "https://example.com/daily.org"))
-        assertNull(QuickActions.parseAction(null, "the original app://other/daily"))
+        assertNull(QuickActions.parseAction(null, "orgnotes://other/daily"))
         assertNull(QuickActions.parseAction(null, null))
     }
 
