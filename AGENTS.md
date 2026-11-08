@@ -48,7 +48,7 @@ Same as the other clients — baked into `BuildConfig` via
 `app/build.gradle.kts` (`COUCH_URL`, `COUCH_DB`, `COUCH_USER`,
 `COUCH_PASSWORD`, `COUCH_DEVICE`). `app/build.gradle.kts` is gitignored
 (secrets); rotate the password in lockstep with `apps/the desktop sync daemon` and
-`secrets.yaml` (`couchdb/adminPassword`). The device id is `phone-1`.
+`secrets/secrets-main.yaml` (`couchdb/adminPassword`). The device id is `phone-1`.
 
 ## Building
 
