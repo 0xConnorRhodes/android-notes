@@ -8,6 +8,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
+# Seed notes must stay local: disable sync before the first launch.
+e2e_disable_app_sync "$PKG"
 W=540
 NAME=zzscrollanchor
 

@@ -12,6 +12,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
+# The app must never sync while under test: disable sync before the first launch.
+e2e_disable_app_sync "$PKG"
 
 set_gray() { # on|off
     if [ "$1" = on ]; then

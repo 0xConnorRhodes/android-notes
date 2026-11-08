@@ -7,6 +7,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
+# Seed notes must stay local: disable sync before the first launch.
+e2e_disable_app_sync "$PKG"
 NAME=zzcheckinstant
 MARKER="walk one marker"
 
@@ -47,9 +49,9 @@ note_on_disk() {
     adb_e shell "run-as $PKG cat files/notes/${NAME}.org"
 }
 
-# Local file only. Airplane mode so a seeded note is not pushed to the
-# real CouchDB notes database (this app has no e2e sync opt-out).
-adb_e shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || true
+# Local file only: the sync opt-out marker (SyncOptOut) keeps the seeded
+# note from ever being pushed to the real CouchDB notes database.
+e2e_disable_app_sync "$PKG"
 
 # Drop any restored editor task from a previous run. monkey brings the
 # existing task forward, which would skip the notes list.

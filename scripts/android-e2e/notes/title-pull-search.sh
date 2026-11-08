@@ -11,6 +11,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
+# Read-only against the vault, but the app must never bootstrap-push or sync
+# while under test: disable sync before the first launch.
+e2e_disable_app_sync "$PKG"
 W=540   # screen center x (1080x2340 AVD); title-bar y is derived from the
         # Back button's bounds so the swipe lands inside the top bar
 

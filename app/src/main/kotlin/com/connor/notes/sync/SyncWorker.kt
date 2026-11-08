@@ -35,10 +35,14 @@ object BackgroundScheduler {
 
     fun init(context: Context) {
         val wm = WorkManager.getInstance(context)
-        wm.enqueueUniquePeriodicWork(
-            SYNC_WORK, ExistingPeriodicWorkPolicy.KEEP,
-            PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).build(),
-        )
+        // E2E sync opt-out: never enqueue the periodic sync worker. Agenda
+        // reminders are local-only (they read notes on disk) and stay active.
+        if (!SyncOptOut.optedOut(context.filesDir)) {
+            wm.enqueueUniquePeriodicWork(
+                SYNC_WORK, ExistingPeriodicWorkPolicy.KEEP,
+                PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).build(),
+            )
+        }
         wm.enqueueUniquePeriodicWork(
             AGENDA_WORK, ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<AgendaWorker>(1, TimeUnit.HOURS).build(),

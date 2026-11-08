@@ -9,11 +9,15 @@
 # A screenrecord video of the whole flow lands in $E2E_OUT for the
 # smoothness check; screenshots feed the optional --vision pass.
 #
-# The app bootstraps the real CouchDB `notes` DB on first run; the scenario is
-# read-only against it (opening notes only records a local recency pref).
+# The scenario is read-only against the vault (opening notes only records a
+# local recency pref), and sync is disabled entirely via the opt-out marker
+# (e2e_disable_app_sync), so nothing is bootstrap-pushed to the real DB.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
+# Read-only against the vault, but the app must never bootstrap-push or sync
+# while under test: disable sync before the first launch.
+e2e_disable_app_sync "$PKG"
 W=540   # screen center x (1080x2340 AVD)
 
 # Relative paths of every synced note on the device (debug build → run-as).

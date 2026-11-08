@@ -11,6 +11,8 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
+# Seed notes must stay local: disable sync before the first launch.
+e2e_disable_app_sync "$PKG"
 DECOY=zzdecoy
 DAILY_MARKER="E2E-DAILY-MARKER"
 DECOY_MARKER="E2E-DECOY-MARKER"
@@ -40,10 +42,11 @@ launch_daily() {
         --activity-single-top >/dev/null
 }
 
-# Local files only. Airplane mode so a seeded daily note is not pushed to
-# the real CouchDB notes database (this app has no e2e sync opt-out).
+# Local files only: the sync opt-out marker (SyncOptOut) means the app never
+# creates its sync engine, so seeded notes cannot reach the production
+# CouchDB notes database even if connectivity comes back mid-scenario.
+e2e_disable_app_sync "$PKG"
 adb_e shell am force-stop "$PKG"
-adb_e shell cmd connectivity airplane-mode enable >/dev/null 2>&1 || true
 
 write_note "$DAILY_PATH" "#+title: E2E Daily
 * ${DAILY_MARKER}

@@ -1,5 +1,26 @@
 #+title: notes changelog
 
+* 2026-11-08 E2E sync opt-out marker: tests can no longer write to prod CouchDB
+<2026-11-08 Sun>
+
+An android-e2e run on Nov 7 seeded a fake daily note
+(=dn/261107.org= = "E2E Daily" / E2E-DAILY-MARKER) into the app's private
+storage on the emulator and relied on airplane mode to keep it out of the
+production CouchDB =notes= database. Airplane mode failed open, the app's
+queued sync pushed the seed, and the real Nov 7 daily note was overwritten
+on CouchDB and every synced device (=edited_by: phone-1=,
+2026-11-08T03:57Z = 21:57 CST Nov 7). The =zzdecoy= / =zzcheckinstant= /
+=zzscrollanchor= scenario seeds had leaked the same way earlier.
+
+Fix: =SyncOptOut= — when =files/e2e_no_sync= exists, NotesApp never creates
+the CouchSync engine and BackgroundScheduler never enqueues the periodic
+sync worker (agenda reminders stay, they are local-only). Fail-closed and
+per-app, unlike airplane mode. The marker is only creatable via adb
+run-as/root, so a real phone can never opt out by accident. Covered by
+=SyncOptOutTest=; the harness side lands in scripts/android-e2e
+(=e2e_disable_app_sync= in lib.sh, called by every notes scenario; the
+airplane-mode hack is gone).
+
 * 2026-10-30 Daily Note shortcut opens today's note from recents
 <2026-10-30 Fri>
 

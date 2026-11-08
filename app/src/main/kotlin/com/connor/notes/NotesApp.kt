@@ -6,6 +6,7 @@ import android.util.Log
 import com.connor.notes.data.Preferences
 import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.CouchSyncConfig
+import com.connor.notes.sync.SyncOptOut
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.QuickActions
 import kotlinx.coroutines.CoroutineScope
@@ -37,7 +38,8 @@ class NotesApp : Application() {
         private set
 
     /** The CouchDB sync engine. Created eagerly; starts its longpoll loop on
-     *  first foreground. Null only in unit tests. */
+     *  first foreground. Null in unit tests and when the e2e sync opt-out
+     *  marker is present (see [SyncOptOut]). */
     var sync: CouchSync? = null
         private set
 
@@ -70,18 +72,28 @@ class NotesApp : Application() {
         Telemetry.event("app_open")
         installCrashHandler()
 
-        scope.launch {
-            try {
-                val s = CouchSync.create(notesDir, CouchSyncConfig.default)
-                sync = s
-                _syncReady.value = true
-                s.start()
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to create CouchSync", e)
-                Telemetry.event("sync_start_error", mapOf("error" to (e.message ?: e.toString())))
+        if (SyncOptOut.optedOut(filesDir)) {
+            // E2E opt-out (see SyncOptOut): never create the sync engine, so
+            // seeded test notes cannot reach the production CouchDB database.
+            // Everything else (notes dir, quick actions) stays live for the UI
+            // tests. sync stays null; Safe-call readers (FileDataSource,
+            // SyncWorker) no-op on it.
+            Log.i(TAG, "sync disabled by e2e opt-out marker")
+        } else {
+            scope.launch {
+                try {
+                    val s = CouchSync.create(notesDir, CouchSyncConfig.default)
+                    sync = s
+                    _syncReady.value = true
+                    s.start()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to create CouchSync", e)
+                    Telemetry.event("sync_start_error", mapOf("error" to (e.message ?: e.toString())))
+                }
             }
         }
         // Schedule periodic background sync + agenda reminders (idempotent).
+        // BackgroundScheduler itself skips the sync worker under the opt-out.
         runCatching { com.connor.notes.sync.BackgroundScheduler.init(this) }
         // Publish launcher quick actions (New note / top recent).
         runCatching { QuickActions.publish(this) }
