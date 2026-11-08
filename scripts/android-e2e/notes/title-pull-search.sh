@@ -19,14 +19,17 @@ device_notes() {
         tr -d '\r' | sed 's|^files/notes/||' | grep -v '\.conflict\.' | sort -u
 }
 
-# Longest note by file size (paths in this vault have no spaces). No early-
-# exiting `head` upstream of live pipes — under lib.sh's pipefail a slow
-# `adb` write into a closed pipe SIGPIPEs the whole scenario (rc=141).
+# Longest note by file size (paths in this vault have no spaces). The list
+# is buffered in a variable and the first line taken with parameter
+# expansion — piping it into `head -1` SIGPIPEs under lib.sh's pipefail
+# (rc=141) once the listing exceeds the 64K pipe buffer, which it does at
+# ~800 notes.
 longest_note() {
-    local lines
+    local lines first
     lines=$(adb_e shell "run-as $PKG find files/notes -name '*.org' -exec ls -l {} +" 2>/dev/null |
         tr -d '\r' | grep -v '\.conflict\.' | sort -k5 -rn)
-    printf '%s\n' "$lines" | head -1 | sed 's|^.* files/notes/||'
+    first=${lines%%$'\n'*}
+    printf '%s\n' "${first##* files/notes/}"
 }
 
 # Center (x y) of the first dump node whose text equals $1.
