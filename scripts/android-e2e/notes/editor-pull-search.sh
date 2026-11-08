@@ -140,13 +140,30 @@ for cand in "${ALL_NOTES[@]}"; do
 done
 [ -n "$B" ] || { echo "e2e: no second note with a typeable name found" >&2; exit 1; }
 FRAG=$(basename "$B" .org | grep -oE '[A-Za-z0-9]{3,}' | head -1 | tr 'A-Z' 'a-z')
-BDISPLAY=$(basename "$B" .org)
 echo "e2e: searching for note B: $B (query: $FRAG)"
 
 adb_e shell input text "$FRAG"
 sleep 1
-e2e_wait_text "$BDISPLAY" 15
-BC=$(node_center_by_text "$BDISPLAY")
+# Match the row by its full path, not the bare basename: the query text
+# itself sits in the search field, so waiting/tapping on the basename
+# matches the field first (the tap then just refocuses the keyboard and
+# the overlay never closes). The row's supporting text carries the path,
+# which the field never contains — same rule as pull-down-search.sh.
+e2e_wait_text "$B" 15
+BC=$(e2e_dump | E2E_TARGET="$B" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["E2E_TARGET"]
+for node in re.finditer(r"<node [^>]*>", xml):
+    t = re.search(r"text=\"([^\"]*)\"", node.group(0))
+    if t and target in t.group(1):
+        b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node.group(0))
+        if b:
+            x1, y1, x2, y2 = map(int, b.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            sys.exit(0)
+sys.exit(f"result row not found: {target}")
+')
 [ -n "$BC" ] || { echo "e2e: B row vanished between wait and tap" >&2
     e2e_dump > "$E2E_OUT/fail-overlay-results.xml" || true; exit 1; }
 adb_e shell input tap $BC
