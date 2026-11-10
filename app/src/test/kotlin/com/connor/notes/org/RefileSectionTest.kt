@@ -179,6 +179,52 @@ class RefileSectionTest {
     }
 
     @Test
+    fun destinationIndexShiftsAfterCuttingTheMover() {
+        // The e2e-caught bug: mover at sections[0], destination at sections[1].
+        // Cutting the mover pulls inbox up to index 0; a destinationPath
+        // computed before the cut pointed at hold — the mover landed under
+        // the WRONG heading.
+        val d = doc("""
+            * channels
+            ** subscribed
+            sub body
+            ** archived
+            * inbox
+            inbox body
+            * hold
+            hold body
+        """.trimIndent())
+        val result = d.refileSection(section(d, "channels"), section(d, "inbox"))!!
+        assertEquals(listOf("inbox", "hold"), result.doc.sections.map { it.headline!!.toPlainText() })
+        val inbox = section(result.doc, "inbox")
+        assertEquals(listOf("channels"), childTitles(inbox))
+        assertEquals(2, result.moved.headline?.level)
+        assertEquals(3, section(result.doc, "subscribed").headline?.level)
+        assertTrue("hold must keep its body and stay empty of the subtree", childTitles(section(result.doc, "hold")).isEmpty())
+        assertTrue(OrgSerializer.serialize(result.doc).contains("hold body"))
+        // Identity in the result for scroll-to.
+        assertTrue(result.doc.allSections().any { it === result.moved })
+    }
+
+    @Test
+    fun destinationInSectionAfterTheMoversParent() {
+        val d = doc("""
+            * a
+            ** mover
+            m body
+            * b
+            ** dest
+            d body
+        """.trimIndent())
+        val result = d.refileSection(section(d, "mover"), section(d, "dest"))!!
+        // dest is level 2; mover moves to level 3 under it, as its last child.
+        assertEquals(listOf("mover"), childTitles(section(result.doc, "dest")))
+        assertEquals(3, result.moved.headline?.level)
+        assertEquals("a", result.doc.sections.first().headline!!.toPlainText())
+        assertTrue(section(result.doc, "a").childrenSections.isEmpty())
+    }
+
+    @Test
     fun currentParentReordersToBottom() {
         // Allowed by the pure function (picker grays it out in the UI).
         val d = doc("""

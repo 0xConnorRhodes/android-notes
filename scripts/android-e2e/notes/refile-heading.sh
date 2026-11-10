@@ -17,13 +17,13 @@
 
 PKG="${E2E_PKG:-com.connor.notes}"
 e2e_disable_app_sync "$PKG"
-NAME=zzrefile
+NAME=zzmovehead
 
 seed_note() {
     local tmp b64
     tmp=$(mktemp)
     cat > "$tmp" <<'ORG'
-#+title: Refile E2E
+#+title: Move E2E
 * channels
 ** subscribed
 sub body
@@ -45,23 +45,51 @@ note_on_disk() {
     adb_e shell "run-as $PKG cat files/notes/${NAME}.org" | tr -d '\r'
 }
 
-# Swipe LEFT on the row containing TEXT (right-to-left drag) to reveal the
-# heading menu. The pane fires at half of a 130dp extent, so drag well past
-# that (~400px on the 1080-wide AVD).
+# lib.sh's e2e_node_center/bounds are EXACT-text matchers (their python tests
+# `target not in (text, desc)` — tuple membership is equality, not substring).
+# Headline rows dump as their full line ("*** d dames"), so row targeting here
+# uses substring variants (like e2e_wait_text's grep).
+row_bounds() { # SUBSTRING — "x1 y1 x2 y2" of the first node whose text/desc contains it
+    e2e_dump | ROW_TARGET="$1" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["ROW_TARGET"]
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    t = (tm and tm.group(1)) or ""
+    d = (dm and dm.group(1)) or ""
+    if target in t or target in d:
+        bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+        if bm:
+            print(" ".join(bm.groups()))
+            sys.exit(0)
+sys.exit(f"row not found: {target}")
+'
+}
+
+row_center() { # SUBSTRING — "x y" of the first matching node
+    local x1 y1 x2 y2
+    read -r x1 y1 x2 y2 <<< "$(row_bounds "$1")"
+    echo $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+}
+
+# Swipe LEFT across the whole row width (headlines render full-width; narrow
+# titles would otherwise make the drag too short to pass the fire threshold).
+# The pane fires at half of a 130dp extent (~180px on the 1080-wide AVD);
+# 480px of drag clears it comfortably.
 swipe_left_on() { # TEXT
-    local sx sy ex
-    read -r x1 y1 x2 y2 <<< "$(e2e_node_bounds "$1")"
-    sx=$((x2 - 20))
-    ex=$((sx - 500))
-    [ "$ex" -lt 20 ] && ex=20
+    local sy
+    read -r _ y1 _ y2 <<< "$(row_bounds "$1")"
     sy=$(((y1 + y2) / 2))
-    adb_e shell input swipe "$sx" "$sy" "$ex" "$sy" 260
+    adb_e shell input swipe 1000 "$sy" 520 "$sy" 260
 }
 
 # Long-press to narrow (tap-and-hold in place).
 long_press_on() { # TEXT
     local x y
-    read -r x1 y1 x2 y2 <<< "$(e2e_node_bounds "$1")"
+    read -r x1 y1 x2 y2 <<< "$(row_bounds "$1")"
     x=$(((x1 + x2) / 2)); y=$(((y1 + y2) / 2))
     adb_e shell input swipe "$x" "$y" "$x" "$y" 1200
 }
@@ -81,13 +109,14 @@ screen_height() {
     adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | cut -d x -f 2
 }
 
-# The heading menu must be anchored AT THE HEADING: the Refile item sits just
-# below the row, nowhere near the bottom of the screen.
-assert_menu_anchored() { # HEADING_TEXT
-    local hy2 my1 dist limit h
+# The heading menu must be anchored AT THE HEADING, not docked to the bottom.
+# While the menu popup is open, uiautomator dumps ONLY the popup window — the
+# doc rows vanish from the dump — so the caller captures the heading's bounds
+# BEFORE the swipe and passes the heading's bottom Y in.
+assert_menu_anchored() { # HEADING_BOTTOM_Y
+    local hy2=$1 my1 dist limit h
     h=$(screen_height)
-    read -r _ hy2 _ _ <<< "$(e2e_node_bounds "$1")"
-    read -r _ my1 _ _ <<< "$(e2e_node_bounds "Refile")"
+    read -r _ my1 _ _ <<< "$(row_bounds "Refile")"
     dist=$((my1 - hy2))
     limit=$((h * 3 / 4))
     echo "e2e: menu anchored check — heading bottom=$hy2 menu top=$my1 (delta $dist, screen $h)"
@@ -101,6 +130,46 @@ assert_menu_anchored() { # HEADING_TEXT
         e2e_screenshot fail-menu-anchor
         exit 1
     fi
+}
+
+# Capture the row's bounds, swipe left on it, wait for the menu, and assert
+# the anchoring (see assert_menu_anchored for the popup-dump caveat).
+swipe_left_and_assert_anchored() { # TEXT
+    local y2
+    read -r _ _ _ y2 <<< "$(row_bounds "$1")"
+    swipe_left_on "$1"
+    e2e_wait_text "Refile" 10
+    assert_menu_anchored "$y2"
+}
+
+tap_refile_open_picker() { # REOPEN_FN [ARGS...] — tap Refile in the OPEN
+    # menu and wait for the picker. An input tap racing the popup's focus can
+    # dismiss the menu without firing the item; re-open and retry.
+    local mx my attempt reopen="$1"; shift
+    for attempt in 1 2 3; do
+        read -r mx my <<< "$(row_center "Refile")"
+        if [ -n "$mx" ]; then
+            echo "e2e: tapping Refile menu item at ($mx,$my)" >&2
+            adb_e shell input tap "$mx" "$my"
+        fi
+        sleep 1.5
+        if e2e_text_on_screen "Top level"; then return 0; fi
+        if ! e2e_text_on_screen "Refile"; then
+            "$reopen" "$@"
+        fi
+    done
+    echo "e2e: picker never opened after Refile tap" >&2
+    exit 1
+}
+
+open_menu_by_swipe() { # TEXT
+    swipe_left_on "$1"
+    e2e_wait_text "Refile" 10
+}
+
+open_menu_by_topbar() {
+    e2e_tap_text "Heading actions"
+    e2e_wait_text "Refile" 10
 }
 
 # Info about a node with EXACTLY TEXT in the topmost window that has one
@@ -147,6 +216,7 @@ tap_picker_row() { # TEXT — must exist and be pickable
         e2e_dump > "$E2E_OUT/fail-picker-row-$1.xml" || true
         exit 1
     fi
+    echo "e2e: tapping picker row '$1' at ($x,$y)" >&2
     adb_e shell input tap "$x" "$y"
 }
 
@@ -215,20 +285,19 @@ e2e_wait_text "Search notes" 15
 sleep 0.5
 adb_e shell input text "$NAME"
 e2e_wait_text "$NAME" 15
-e2e_tap_text "$NAME"
+# Tap the RESULT ROW via its supporting text ("name · date") — the search
+# field itself also carries the query text.
+read -r rx ry <<< "$(row_center ".org ·")"
+adb_e shell input tap "$rx" "$ry"
 e2e_wait_text "d dames" 20
 sleep 1
 
 # --- 1. doc view: dames from ** archived to ** subscribed -------------------
 
-swipe_left_on "d dames"
-e2e_wait_text "Refile" 10
-assert_menu_anchored "d dames"
+swipe_left_and_assert_anchored "d dames"
 e2e_screenshot 01-menu-anchored-at-heading
 
-e2e_node_center "Refile" | { read -r x y; adb_e shell input tap "$x" "$y"; }
-e2e_wait_text "Top level" 10
-e2e_wait_text "channels > archived" 10
+tap_refile_open_picker open_menu_by_swipe "d dames"
 e2e_screenshot 02-refile-picker
 # Validity per the refile spec.
 assert_picker_row_hidden "d dames"
@@ -264,14 +333,16 @@ e2e_screenshot 03-moved-and-scrolled
 
 scroll_up_to "channels"
 swipe_left_on "inbox"
-e2e_wait_text "Top level" 10
+e2e_wait_text "Refile" 10
+tap_refile_open_picker open_menu_by_swipe "inbox"
 assert_picker_disabled "Top level"
 e2e_screenshot 04-top-level-grayed-for-inbox
 adb_e shell input keyevent 4
 sleep 1
 
 swipe_left_on "hold"
-e2e_wait_text "Top level" 10
+e2e_wait_text "Refile" 10
+tap_refile_open_picker open_menu_by_swipe "hold"
 tap_picker_row "Top level"
 wait_disk '^\* hold' 12
 sleep 3
@@ -292,8 +363,7 @@ e2e_wait_text "Heading actions" 15
 e2e_tap_text "Heading actions"
 e2e_wait_text "Refile" 10
 e2e_screenshot 05-narrow-topbar-menu
-e2e_tap_text "Refile"
-e2e_wait_text "Top level" 10
+tap_refile_open_picker open_menu_by_topbar
 # The picker lists the ENTIRE file even though we are narrowed to channels.
 assert_picker_pickable "inbox"
 e2e_screenshot 06-narrow-picker-whole-file
@@ -328,12 +398,9 @@ long_press_on "subscribed"
 sleep 2
 e2e_wait_text "Heading actions" 15
 e2e_wait_text "d dames" 15
-swipe_left_on "d dames"
-e2e_wait_text "Refile" 10
-assert_menu_anchored "d dames"
+swipe_left_and_assert_anchored "d dames"
 e2e_screenshot 08-narrow-row-menu
-e2e_node_center "Refile" | { read -r x y; adb_e shell input tap "$x" "$y"; }
-e2e_wait_text "Top level" 10
+tap_refile_open_picker open_menu_by_swipe "d dames"
 tap_picker_row "hold"
 # Stays narrowed (Heading actions still there), dames left the subtree.
 sleep 3

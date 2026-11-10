@@ -256,17 +256,23 @@ fun OrgDocument.refileSection(moving: OrgSection, destination: OrgSection?): Ref
     // 1. Cut the subtree out of its current slot.
     val cut = replaceSlot(movingPath.dropLast(1), movingPath.last(), emptyList()) ?: return null
 
-    // 2. Append it at the destination. The destination keeps its own address
-    //    after the cut (only its descendants were removed), but if it is an
-    //    ancestor of the mover it was rebuilt on the cut path — re-resolve by
-    //    path, not identity.
+    // 2. Append it at the destination. Re-resolve the destination IN THE CUT
+    //    document: when it is an ancestor of the mover it was rebuilt on the
+    //    cut path (identity gone, its own path unchanged), and when it sits
+    //    after the removed slot its index shifted — in both cases the stale
+    //    destinationPath would silently aim at the WRONG section (caught by
+    //    e2e: refiling top-level `channels` under `inbox` landed it under
+    //    `hold`, whose path the cut had pulled up). Identity lookup handles
+    //    every shifted case; the path fallback covers rebuilt ancestors.
     val out: OrgDocument
     val moved: OrgSection
     if (destination == null) {
         out = OrgDocument(cut.sections + shifted, cut.keywords, cut.todoSettings, cut.startup)
         moved = shifted
     } else {
-        val dest = cut.nodeAtPath(destinationPath) as? OrgSection ?: return null
+        val dest = cut.pathTo(destination)?.let { cut.nodeAtPath(it) as? OrgSection }
+            ?: cut.nodeAtPath(destinationPath) as? OrgSection
+            ?: return null
         val destWithChild = OrgSection(dest.headline, dest.body + shifted)
         out = cut.replaceNode(dest, destWithChild) as OrgDocument
         moved = shifted

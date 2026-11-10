@@ -40,11 +40,11 @@ the way: =OrgSerializer.serializeSection= never emitted a lifted
 whole-document resave — checkbox toggle, TODO swipe — silently dropped
 drawers from the file. Drawers now serialize back after the headline line.
 
-Covered by =RefileSectionTest= (13 JVM cases: subtree move, level adjust up
+Covered by =RefileSectionTest= (15 JVM cases: subtree move, level adjust up
 and down, last-child placement, top-level refile, self/descendant rejection,
-current-parent reorder, metadata travel, picker data) and
-=scripts/bin/android-e2e notes refile-heading= (menu anchoring, picker
-validity, both narrow paths, disk verification).
+current-parent reorder, destination-index shift after the cut, metadata
+travel, picker data) and =scripts/bin/android-e2e notes refile-heading=
+(menu anchoring, picker validity, both narrow paths, disk verification).
 
 * 2026-11-08 E2E sync opt-out marker: tests can no longer write to prod CouchDB
 <2026-11-08 Sun>
