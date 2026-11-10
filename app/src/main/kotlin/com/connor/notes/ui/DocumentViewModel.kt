@@ -27,7 +27,9 @@ import com.connor.notes.org.cycleVisibilityOf
 import com.connor.notes.org.recalculateHeadlineStats
 import com.connor.notes.org.recalculateListStats
 import com.connor.notes.org.replaceNode
+import com.connor.notes.org.refileSection
 import com.connor.notes.org.resolveTransclusions
+import com.connor.notes.org.unfoldForRefile
 import com.connor.notes.org.withCycledTodo
 import com.connor.notes.org.BibTeX
 import com.connor.notes.sync.CouchSync
@@ -323,6 +325,25 @@ class DocumentViewModel(
     fun replaceSection(original: OrgSection, replacement: OrgSection) {
         val doc = _state.value.doc ?: return
         commitEdit(doc.replaceNode(original, replacement) as OrgDocument)
+    }
+
+    /** Refile [moving] under [destination] (null = Top level, lands last) —
+     *  the swipe-left heading menu → target picker flow. The whole subtree
+     *  moves with levels adjusted; goes through [commitEdit] so undo/redo,
+     *  the whole-document serialization, the debounced save, merge-on-write
+     *  and the CouchDB push all apply. Read-only sources no-op (the same
+     *  guard pattern as [scheduleSave]). Returns the moved section's
+     *  instance in the new tree so the view can scroll to its new location,
+     *  or null when the move is invalid. */
+    fun refileHeading(moving: OrgSection, destination: OrgSection?): OrgSection? {
+        if (source !is WritableDataSource) return null
+        val doc = _state.value.doc ?: return null
+        // Folded destination (or an ancestor of it) would hide the moved
+        // heading from the scroll-to; open one level first.
+        doc.unfoldForRefile(destination)
+        val result = doc.refileSection(moving, destination) ?: return null
+        commitEdit(result.doc)
+        return result.moved
     }
 
     fun applyEditText(newText: String, scrollLine: Int = -1) {

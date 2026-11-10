@@ -136,6 +136,12 @@ fun DocumentScreen(
     var imageViewer by remember { mutableStateOf<String?>(null) }
     var pendingTimestamp by remember { mutableStateOf<OrgTimestamp?>(null) }
     var pendingCitation by remember { mutableStateOf<List<String>?>(null) }
+    // Refile: the heading whose swipe-left menu opened the picker, and the
+    // moved subtree's new instance (set on a successful pick) so the list
+    // scrolls to its new location. Identity-based: the AST's source lines
+    // are stale after a structural move.
+    var refileMoving by remember { mutableStateOf<OrgSection?>(null) }
+    var refileScrollTo by remember { mutableStateOf<OrgSection?>(null) }
     // Pull down at the top of the note → the note-switcher search overlay
     // (same gesture as the files screen's pull-to-search).
     var noteSearchOpen by remember { mutableStateOf(false) }
@@ -195,6 +201,16 @@ fun DocumentScreen(
         val nextIdx = ((curIdx + rel) % size + size) % size
         matchCursor = matchedIndices[nextIdx]
         scope.launch { listState.animateScrollToItem(matchCursor) }
+    }
+
+    // Scroll to a just-refiled heading. Waits for the rows rebuilt from the
+    // committed document (the effect restarts on the new rows instance).
+    LaunchedEffect(refileScrollTo, rows) {
+        val moved = refileScrollTo ?: return@LaunchedEffect
+        if (rows.isEmpty()) return@LaunchedEffect
+        val idx = headlineRowIndex(rows, moved)
+        if (idx >= 0) listState.scrollToItem(idx)
+        refileScrollTo = null
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -370,6 +386,7 @@ fun DocumentScreen(
                                 onCitationTap = { pendingCitation = it },
                                 onImageTap = { imageViewer = it },
                                 onCycleTodo = { vm.cycleTodo(it) },
+                                onRefile = { refileMoving = it },
                                 revision = state.revision,
                                 modifier = Modifier.weight(1f),
                                 listState = listState,
@@ -393,6 +410,22 @@ fun DocumentScreen(
     }
 
     imageViewer?.let { ImageViewerOverlay(it) { imageViewer = null } }
+
+    refileMoving?.let { moving ->
+        val doc = state.doc
+        if (doc != null) {
+            RefilePicker(
+                doc = doc,
+                moving = moving,
+                onPick = { destination ->
+                    refileMoving = null
+                    val moved = vm.refileHeading(moving, destination)
+                    if (moved != null) refileScrollTo = moved
+                },
+                onDismiss = { refileMoving = null },
+            )
+        }
+    }
 
     pendingTimestamp?.let { ts ->
         TimestampEditDialog(ts, onDone = { newRaw ->

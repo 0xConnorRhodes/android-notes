@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,7 +28,10 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -36,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +61,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -397,10 +404,13 @@ private class RowInteractions(
     val onCitationTap: (List<String>) -> Unit,
     val onImageTap: (String) -> Unit,
     val onCycleTodo: (OrgSection) -> Unit,
-    /** When false, the swipe-right-to-cycle-TODO gesture is NOT installed on
-     *  headlines — so horizontal drags fall through to a parent gesture
-     *  consumer (e.g. the home screen's tab [HorizontalPager]). Used by the
-     *  read-only agenda reader pane, where TODO cycling is a no-op anyway. */
+    /** Swipe-left menu → Refile: open the target picker for this heading. */
+    val onRefile: (OrgSection) -> Unit = {},
+    /** When false, NEITHER swipe gesture is installed on headlines — no
+     *  swipe-right-to-cycle-TODO and no swipe-left action menu — so
+     *  horizontal drags fall through to a parent gesture consumer (e.g. the
+     *  home screen's tab [HorizontalPager]). Used by the read-only agenda
+     *  reader pane, where both actions are no-ops anyway. */
     val enableSwipeTodo: Boolean = true,
 )
 
@@ -418,8 +428,11 @@ fun OrgDocumentView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
-    /** When false, headlines don't install the swipe-right-to-cycle-TODO
-     *  gesture, so horizontal drags pass through to a parent pager. */
+    /** Swipe left on a headline → per-heading action menu (Refile today). */
+    onRefile: (OrgSection) -> Unit = {},
+    /** When false, headlines don't install the swipe gestures (right to
+     *  cycle TODO, left for the action menu), so horizontal drags pass
+     *  through to a parent pager. */
     enableSwipeTodo: Boolean = true,
     /** Bumped on in-place visibility mutations so this view recomposes even
      *  though [doc] is the same instance (see folding-narrowing-noop learning). */
@@ -432,9 +445,9 @@ fun OrgDocumentView(
     val colors = orgColors()
     val ix = remember(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
-        onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo,
+        onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo,
     ) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo)
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo)
     }
     LazyColumn(
         state = listState,
@@ -462,6 +475,7 @@ fun OrgSubtreeView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
+    onRefile: (OrgSection) -> Unit = {},
     enableSwipeTodo: Boolean = true,
     revision: Int = 0,
     modifier: Modifier = Modifier,
@@ -469,8 +483,8 @@ fun OrgSubtreeView(
 ) {
     val rows = remember(section, revision) { flattenSubtreeLive(section) }
     val colors = orgColors()
-    val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, enableSwipeTodo)
+    val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo) {
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
@@ -569,20 +583,32 @@ private fun HeadlineComposable(
     // long-press — mirrors the original's Ink feedback on a tappable headline.
     val interactionSource = remember { MutableInteractionSource() }
 
-    // --- Swipe-right-to-cycle-TODO (the original's section slide action) ----------
-    // The whole headline slides right with the finger, revealing a colored
-    // action pane (icon + label) behind it — like flutter_slidable. On release
-    // past half the pane width the TODO cycles; either way it springs back.
+    // --- Swipe actions (the original's section slide, both directions) ------------
+    // Right: reveal the Cycle TODO pane; fire past half the pane width. Left:
+    // reveal the heading-menu pane; on release, open the per-heading menu
+    // anchored to THIS row (at the heading's vertical position, near the
+    // finger — never a bottom sheet). The slide is contained entirely inside
+    // HeadlineComposable so it never touches the LazyColumn item
+    // enter/exit path (fold-animateitem-stable-keys learning).
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val actionWidthPx = with(density) { TODO_SLIDE_WIDTH.dp.toPx() }
-    val fireThresholdPx = actionWidthPx * 0.5f
+    val todoWidthPx = with(density) { TODO_SLIDE_WIDTH.dp.toPx() }
+    val menuWidthPx = with(density) { MENU_SLIDE_WIDTH.dp.toPx() }
+    val todoFirePx = todoWidthPx * 0.5f
+    val menuFirePx = menuWidthPx * 0.5f
     // Animatable so the settle animation and the finger-follow share one source
     // of truth (translationX). Keyed on section: a recycled row resets to rest.
     val slideX = remember(section) { Animatable(0f) }
     val isDone = headline.keyword?.let { doc.todoSettings.isDone(it) } ?: false
     val actionColor = if (isDone) colors.doneColor else colors.todoColor
+    val menuColor = MaterialTheme.colorScheme.secondaryContainer
+    val onMenuColor = MaterialTheme.colorScheme.onSecondaryContainer
     val surfaceColor = MaterialTheme.colorScheme.surface
+
+    // The per-heading action menu. Hosted INSIDE the row box so it anchors to
+    // the heading; the swipe's release x positions it near the finger.
+    var headingMenuOpen by remember(section) { mutableStateOf(false) }
+    var menuTouchX by remember(section) { mutableFloatStateOf(0f) }
 
     Box(
         modifier = Modifier
@@ -590,22 +616,41 @@ private fun HeadlineComposable(
             // Clip so the sliding content never spills outside the row.
             .clip(RoundedCornerShape(6.dp)),
     ) {
-        // Action pane revealed behind the content as it slides right.
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Start,
-            modifier = Modifier
-                .matchParentSize()
-                .background(actionColor)
-                .padding(start = 20.dp),
-        ) {
-            Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
-            Spacer(Modifier.width(8.dp))
-            Text("Cycle TODO", color = Color.White, fontWeight = FontWeight.Bold)
+        // Action panes revealed behind the content as it slides. Two
+        // fixed-width strips (start = Cycle TODO, end = heading menu) so a
+        // leftward drag never reveals the TODO pane and vice versa.
+        Box(Modifier.matchParentSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .width(TODO_SLIDE_WIDTH.dp)
+                    .fillMaxHeight()
+                    .background(actionColor)
+                    .padding(start = 20.dp),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text("Cycle TODO", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .width(MENU_SLIDE_WIDTH.dp)
+                    .fillMaxHeight()
+                    .background(menuColor)
+                    .padding(end = 20.dp),
+            ) {
+                Text("Menu", color = onMenuColor, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, tint = onMenuColor)
+            }
         }
 
         // The headline itself, sliding with the finger. Opaque surface bg so it
-        // covers the pane at rest. Tap = fold; long-press = narrow; horizontal
+        // covers the panes at rest. Tap = fold; long-press = narrow; horizontal
         // drag = the slide (the drag gesture cancels the click above).
         Row(
             verticalAlignment = Alignment.Top,
@@ -629,9 +674,12 @@ private fun HeadlineComposable(
                         },
                         onDragEnd = {
                             scope.launch {
-                                if (!fired && acc >= fireThresholdPx) {
+                                if (!fired && acc >= todoFirePx) {
                                     fired = true
                                     ix.onCycleTodo(section)
+                                } else if (!fired && acc <= -menuFirePx) {
+                                    fired = true
+                                    headingMenuOpen = true
                                 }
                                 slideX.animateTo(
                                     0f,
@@ -653,9 +701,11 @@ private fun HeadlineComposable(
                                 )
                             }
                         },
-                    ) { _, dragAmount ->
-                        // Only rightward slides open the pane; clamp at full reveal.
-                        acc = (acc + dragAmount).coerceIn(0f, actionWidthPx)
+                    ) { change, dragAmount ->
+                        // Rightward opens the TODO pane, leftward the menu
+                        // pane; clamp both so neither can over-reveal.
+                        acc = (acc + dragAmount).coerceIn(-menuWidthPx, todoWidthPx)
+                        menuTouchX = change.position.x
                         scope.launch { slideX.snapTo(acc) }
                     }
                 } else Modifier)
@@ -673,12 +723,60 @@ private fun HeadlineComposable(
                 modifier = Modifier.widthIn(max = 1000.dp),
             )
         }
+
+        if (headingMenuOpen) {
+            HeadingActionMenu(
+                expanded = true,
+                onDismiss = { headingMenuOpen = false },
+                onRefile = {
+                    headingMenuOpen = false
+                    ix.onRefile(section)
+                },
+                offsetX = with(density) { menuTouchX.toDp() },
+            )
+        }
     }
 }
 
 /** Width of the revealed action pane (in dp) for the swipe-to-cycle-TODO
  *  gesture. Matches flutter_slidable's default action extent feel. */
 private val TODO_SLIDE_WIDTH = 130
+
+/** Width of the swipe-LEFT action pane (the heading menu). Same feel as the
+ *  TODO pane; fire threshold is half the width, like the TODO swipe. */
+private val MENU_SLIDE_WIDTH = 130
+
+/** The per-heading action menu. Opens anchored to the heading row (swipe
+ *  left) or under the narrow top bar's button — at the heading's position on
+ *  screen, never as a bottom sheet. Today's only entry is Refile; other
+ *  lesser-used heading functions belong here as they arrive. */
+@Composable
+fun HeadingActionMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onRefile: () -> Unit,
+    offsetX: Dp = 0.dp,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        offset = DpOffset(offsetX, 0.dp),
+    ) {
+        DropdownMenuItem(
+            text = { Text("Refile") },
+            leadingIcon = {
+                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null)
+            },
+            onClick = onRefile,
+        )
+    }
+}
+
+/** Index of [section]'s headline row in flattened [rows] (identity match),
+ *  or -1. A refile moves rows around while leaving the AST's source lines
+ *  stale, so scroll-to-new-location matches the moved instance, not a line. */
+fun headlineRowIndex(rows: List<RenderRow>, section: OrgSection): Int =
+    rows.indexOfFirst { it is HeadlineRow && it.section === section }
 
 /** Whether the headline should show the org-mode `...` "folded" ellipsis.
  *  Mirrors the upstream Flutter package `OrgSectionWidget._openEnough`. */

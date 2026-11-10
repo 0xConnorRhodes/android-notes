@@ -24,6 +24,11 @@ object OrgSerializer {
     fun serializeSection(section: OrgSection): String {
         val sb = StringBuilder()
         section.headline?.let { sb.append(serializeHeadline(it)).append('\n') }
+        // The parser lifts :PROPERTIES: drawers off the body onto the headline
+        // (OrgHeadline.propertyDrawer), so they must be re-emitted from there —
+        // otherwise every whole-document save silently dropped them (surfaced
+        // by the refile work, which moves headline-attached metadata).
+        section.headline?.propertyDrawer?.let { sb.append(serializeNode(it)) }
         for (node in section.body) sb.append(serializeNode(node))
         return sb.toString()
     }

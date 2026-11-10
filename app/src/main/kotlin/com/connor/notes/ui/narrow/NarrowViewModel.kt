@@ -15,14 +15,17 @@ import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.applyDefaultVisibility
 import com.connor.notes.org.cycleVisibilityOf
 import com.connor.notes.org.expandAll
+import com.connor.notes.org.headlineLineMap
 import com.connor.notes.org.pathTo
 import com.connor.notes.org.recalculateHeadlineStats
 import com.connor.notes.org.recalculateListStats
+import com.connor.notes.org.refileSection
 import com.connor.notes.org.replaceNode
 import com.connor.notes.org.sectionForTarget
 import com.connor.notes.org.shouldRefreshNarrowSection
 import com.connor.notes.org.spliceSectionEdit
 import com.connor.notes.org.toPlainText
+import com.connor.notes.org.unfoldForRefile
 import com.connor.notes.org.withCycledTodo
 import com.connor.notes.ui.bindEngine
 import com.connor.notes.ui.resolveSource
@@ -241,6 +244,37 @@ class NarrowViewModel(
         val newSection = OrgSection(newHeadline, section.body)
         val after = doc.replaceNode(section, newSection) as OrgDocument
         commitEdit(recalculateHeadlineStats(after, newHeadline))
+    }
+
+    /** Refile a heading shown inside the narrowed view (a descendant) under
+     *  [destination] — null = Top level. The view STAYS narrowed: the
+     *  subtree is re-resolved from the rewritten doc. Goes through
+     *  [commitEdit] (write + push). Returns the moved section's instance in
+     *  the new tree for scroll-to, or null when invalid / read-only. */
+    fun refileInsideNarrow(moving: OrgSection, destination: OrgSection?): OrgSection? {
+        val doc = _state.value.doc ?: return null
+        if (source !is WritableDataSource) return null
+        doc.unfoldForRefile(destination)
+        val result = doc.refileSection(moving, destination) ?: return null
+        commitEdit(result.doc)
+        return result.moved
+    }
+
+    /** Refile the narrowed heading itself. Performs the move against the
+     *  parent doc and hands the whole serialized file back to the document
+     *  view through the same savedStateHandle channel the editor uses — the
+     *  document VM's commitEdit owns undo/redo, the save and the scroll
+     *  (this VM has no undo stack, and its own write would leave the doc
+     *  VM's in-memory AST stale). Returns (markup, 0-based line of the moved
+     *  heading in that markup) for the scroll, or null when invalid /
+     *  read-only. Does NOT touch narrow state — the caller widens back. */
+    fun refileNarrowedHeading(moving: OrgSection, destination: OrgSection?): Pair<String, Int>? {
+        if (source !is WritableDataSource) return null
+        val doc = _state.value.doc ?: return null
+        val result = doc.refileSection(moving, destination) ?: return null
+        val markup = OrgSerializer.serialize(result.doc)
+        val line = (headlineLineMap(markup, result.doc)[result.moved] ?: 1) - 1
+        return markup to line
     }
 
     /** Splice an edited doc back into the parent note, persist, and re-resolve

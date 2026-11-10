@@ -275,6 +275,19 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                     val documentRoute = Routes.document(vm.sourceType, vm.sourceArg)
                     if (!nav.popBackStack(documentRoute, inclusive = false)) nav.popBackStack()
                 },
+                // Refile of the narrowed heading itself: hand the rewritten
+                // file to the document entry on the same savedStateHandle
+                // channel the editor uses, then pop back to it. The doc
+                // composable's collector (recomposed after the pop) applies
+                // it via DocumentViewModel.applyEditText → commitEdit, which
+                // owns undo, the save/push, and the scroll to the moved
+                // heading's new location.
+                onRefileSelf = { markup, line ->
+                    nav.previousBackStackEntry?.savedStateHandle?.set("editedText", markup)
+                    nav.previousBackStackEntry?.savedStateHandle?.set("scrollLine", line)
+                    val documentRoute = Routes.document(vm.sourceType, vm.sourceArg)
+                    if (!nav.popBackStack(documentRoute, inclusive = false)) nav.popBackStack()
+                },
             )
         }
         composable(Routes.settings) { SettingsScreen(app = app, onBack = { nav.popBackStack() }) }

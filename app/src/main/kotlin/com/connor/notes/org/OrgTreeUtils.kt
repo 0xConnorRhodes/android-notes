@@ -187,6 +187,131 @@ private fun shiftSubtreeLevels(section: OrgSection, targetLevel: Int): OrgSectio
     return shift(section)
 }
 
+// ===========================================================================
+// Refile — move a heading (its whole subtree) under another heading, or to
+// the top level. One heading at a time, same note only.
+// ===========================================================================
+
+/** A successful refile: the rewritten document plus the moved subtree's
+ *  identity in it, so the UI can scroll to the new location (the AST's
+ *  source lines are stale after a structural move, so scrolling matches the
+ *  instance, not a line). */
+data class RefileResult(val doc: OrgDocument, val moved: OrgSection)
+
+/** True when [node] is [root] itself or sits anywhere inside its subtree. */
+fun subtreeContains(root: OrgSection, node: OrgNode): Boolean {
+    if (root === node) return true
+    return root.childrenSections.any { subtreeContains(it, node) }
+}
+
+/** The node addressed by a [pathTo]-style [path] (inverse lookup), or null
+ *  when the path is stale. */
+fun OrgDocument.nodeAtPath(path: List<Int>): OrgNode? {
+    var node: OrgNode = this
+    for (i in path) {
+        node = when (node) {
+            is OrgDocument -> node.sections.getOrNull(i) ?: return null
+            is OrgSection -> node.body.getOrNull(i) ?: return null
+            else -> return null
+        }
+    }
+    return node
+}
+
+/** The immediate parent section of [section], or null when it is a top-level
+ *  section (or not in this document). */
+fun OrgDocument.parentOf(section: OrgSection): OrgSection? {
+    val path = pathTo(section) ?: return null
+    if (path.size < 2) return null
+    return nodeAtPath(path.dropLast(1)) as? OrgSection
+}
+
+/**
+ * Refile [moving] under [destination] — or as the last top-level heading when
+ * [destination] is null (the picker's "Top level" entry).
+ *
+ * - The whole subtree travels: heading, body text, nested subheadings. Tags,
+ *   TODO keyword, planning lines and the property drawer live on the
+ *   headline in the AST, so they move with it automatically.
+ * - Levels auto-adjust so the moved headline sits exactly one level below
+ *   the destination (level 1 at top), every descendant shifting by the same
+ *   delta.
+ * - Lands as the LAST child of the destination, or the last top-level
+ *   heading at the end of the note.
+ *
+ * Null when the move is invalid: [destination] is [moving] itself or inside
+ * its subtree, or either is not in this document. Refiling under the current
+ * parent (a pure reorder-to-bottom) works here; the picker grays it out
+ * because it is not a supported use case in the UI.
+ */
+fun OrgDocument.refileSection(moving: OrgSection, destination: OrgSection?): RefileResult? {
+    if (destination === moving) return null
+    if (destination != null && subtreeContains(moving, destination)) return null
+    if (moving.headline == null) return null
+    val movingPath = pathTo(moving) ?: return null
+    val destinationPath: List<Int> = if (destination == null) emptyList() else pathTo(destination) ?: return null
+    val newLevel = destination?.headline?.level?.plus(1) ?: 1
+    val shifted = shiftSubtreeLevels(moving, newLevel)
+
+    // 1. Cut the subtree out of its current slot.
+    val cut = replaceSlot(movingPath.dropLast(1), movingPath.last(), emptyList()) ?: return null
+
+    // 2. Append it at the destination. The destination keeps its own address
+    //    after the cut (only its descendants were removed), but if it is an
+    //    ancestor of the mover it was rebuilt on the cut path — re-resolve by
+    //    path, not identity.
+    val out: OrgDocument
+    val moved: OrgSection
+    if (destination == null) {
+        out = OrgDocument(cut.sections + shifted, cut.keywords, cut.todoSettings, cut.startup)
+        moved = shifted
+    } else {
+        val dest = cut.nodeAtPath(destinationPath) as? OrgSection ?: return null
+        val destWithChild = OrgSection(dest.headline, dest.body + shifted)
+        out = cut.replaceNode(dest, destWithChild) as OrgDocument
+        moved = shifted
+    }
+    return RefileResult(out, moved)
+}
+
+/** One row of the refile target picker: a headed section in document order
+ *  plus its ancestors' titles, rendered as a smaller "channels > archived"
+ *  path line so duplicate titles can be told apart. */
+data class RefileTarget(val section: OrgSection, val ancestors: List<String>) {
+    val pathLabel: String get() = ancestors.joinToString(" > ")
+}
+
+/** Every heading in the document — depth-first document order, regardless of
+ *  folding, narrowing or filtering — with its ancestor titles. */
+fun OrgDocument.refileTargets(): List<RefileTarget> {
+    val out = mutableListOf<RefileTarget>()
+    fun walk(section: OrgSection, ancestors: List<String>) {
+        val h = section.headline
+        if (h != null) out += RefileTarget(section, ancestors)
+        val below = if (h != null) ancestors + listOf(h.toPlainText()) else ancestors
+        section.childrenSections.forEach { walk(it, below) }
+    }
+    sections.forEach { walk(it, emptyList()) }
+    return out
+}
+
+/** Open one fold level on [destination] and each of its ancestors, so a
+ *  refiled heading lands somewhere visible (the picker may point somewhere
+ *  currently hidden inside a folded subtree). Transient view state, not an
+ *  undoable edit — same content-aware "unfold one level" a headline tap
+ *  uses. */
+fun OrgDocument.unfoldForRefile(destination: OrgSection?) {
+    if (destination == null) return
+    val path = pathTo(destination) ?: return
+    for (i in 1..path.size) {
+        (nodeAtPath(path.take(i)) as? OrgSection)?.headline?.let { h ->
+            if (h.visibility == Visibility.folded || h.visibility == Visibility.hidden) {
+                h.visibility = Visibility.children
+            }
+        }
+    }
+}
+
 /** The plain-text content of a node tree (used by search + agenda title). */
 fun OrgNode.toPlainText(): String {
     val sb = StringBuilder()

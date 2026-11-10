@@ -1,5 +1,51 @@
 #+title: notes changelog
 
+* 2026-11-10 Heading refile: swipe left → menu → move a heading anywhere in the note
+<2026-11-10 Tue>
+
+Refile a heading (its whole subtree: body, nested subheadings, tags, TODO
+keyword, planning lines, property drawer) under another heading, or to the
+top level. Swipe LEFT on any headline opens a per-heading menu anchored at
+the heading's vertical position (a DropdownMenu inside the row, near the
+finger — deliberately not a bottom sheet); its only entry for now is Refile,
+but it is the future home for other lesser-used heading functions. The same
+menu opens from a new top-bar button in the narrow view for the narrowed
+heading itself. Tap = fold, long-press = narrow, swipe right = cycle TODO are
+untouched (the slide now has panes in both directions).
+
+The target picker is a searchable, indented outline of EVERY heading in the
+file in document order, ignoring folding and narrowing; each row shows the
+ancestor path ("channels > archived") so duplicate titles can be told apart,
+plus a Top level entry. Validity: the mover and its descendants are hidden;
+the current parent and an already-top-level heading's Top level entry are
+shown grayed-out and not pickable. Tapping a target moves immediately, no
+confirmation. The moved subtree lands as the LAST child (last top-level
+heading for Top level), levels auto-adjusted so it sits one level below the
+destination, descendants shifting by the same delta.
+
+The edit is a real commit: doc view goes through =DocumentViewModel
+commitEdit= (undo/redo, debounced save, merge-on-write, CouchDB push); the
+view scrolls to the moved heading at its new location, unfolding the target's
+ancestor chain if folded. From inside Narrow, a subheading's move stays
+narrowed; moving the narrowed heading itself hands the rewritten file to the
+document view through the same =savedStateHandle= channel the editor uses and
+widens back to it, scrolled to the new spot. Read-only sources (agenda reader
+pane, =WritableDataSource= guard) no-op. Not in the raw text editor.
+
+Core move is a pure =refileSection= in =org/OrgTreeUtils.kt= built on the
+existing =pathTo=/=replaceSlot=/=replaceNode= primitives (subtree identity
+re-resolved by path after the cut, since ancestors get rebuilt). Fixed along
+the way: =OrgSerializer.serializeSection= never emitted a lifted
+=:PROPERTIES:= drawer (the parser moves it onto the headline), so ANY
+whole-document resave — checkbox toggle, TODO swipe — silently dropped
+drawers from the file. Drawers now serialize back after the headline line.
+
+Covered by =RefileSectionTest= (13 JVM cases: subtree move, level adjust up
+and down, last-child placement, top-level refile, self/descendant rejection,
+current-parent reorder, metadata travel, picker data) and
+=scripts/bin/android-e2e notes refile-heading= (menu anchoring, picker
+validity, both narrow paths, disk verification).
+
 * 2026-11-08 E2E sync opt-out marker: tests can no longer write to prod CouchDB
 <2026-11-08 Sun>
 

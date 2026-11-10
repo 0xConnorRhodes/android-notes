@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,7 +46,11 @@ import com.connor.notes.org.OrgSection
 import com.connor.notes.org.rawTitle
 import com.connor.notes.org.targetString
 import com.connor.notes.ui.document.ImageViewerOverlay
+import com.connor.notes.ui.document.HeadingActionMenu
+import com.connor.notes.ui.document.RefilePicker
 import com.connor.notes.ui.document.alignToSource
+import com.connor.notes.ui.document.flattenSubtreeLive
+import com.connor.notes.ui.document.headlineRowIndex
 import com.connor.notes.ui.document.subtreeScrollTarget
 import com.connor.notes.ui.document.subtreeSourceLineAt
 import androidx.lifecycle.viewModelScope
@@ -72,6 +77,11 @@ fun NarrowScreen(
     onNarrow: (String) -> Unit,
     onOpenNote: (path: String) -> Unit,
     onBack: () -> Unit,
+    /** Refile of the NARROWED heading itself: the narrowed view hands the
+     *  rewritten file to the document view (savedStateHandle, like the
+     *  editor) and widens back to it. The host wires this so the nav
+     *  controller stays out of the screen. */
+    onRefileSelf: (markup: String, scrollLine: Int) -> Unit,
 ) {
     val state by vm.state.collectAsState()
     val context = LocalContext.current
@@ -91,6 +101,15 @@ fun NarrowScreen(
     // (same gesture as the files screen and the full note view).
     var noteSearchOpen by remember { mutableStateOf(false) }
     val pullSearch = rememberPullToSearchState { noteSearchOpen = true }
+    // Refile: the heading whose swipe-left menu (or the top bar, for the
+    // narrowed heading itself) opened the picker; whether that heading is the
+    // narrowed root (→ widen back after the move); and the moved subtree's
+    // new instance for scroll-to (identity, not source lines — those are
+    // stale after a structural move).
+    var refileMoving by remember { mutableStateOf<OrgSection?>(null) }
+    var refileMovingIsRoot by remember { mutableStateOf(false) }
+    var refileScrollTo by remember { mutableStateOf<OrgSection?>(null) }
+    var rootMenuOpen by remember { mutableStateOf(false) }
 
     // While the full editor is open it owns back; otherwise back exits the
     // whole narrow stack to the document.
@@ -129,6 +148,17 @@ fun NarrowScreen(
         returnLine = null
     }
 
+    // Scroll to a heading just refiled from inside the narrow view. Waits
+    // for the subtree re-resolved by commitEdit (new section instance → new
+    // rows).
+    LaunchedEffect(refileScrollTo, state.section, state.revision) {
+        val moved = refileScrollTo ?: return@LaunchedEffect
+        val section = state.section ?: return@LaunchedEffect
+        val idx = headlineRowIndex(flattenSubtreeLive(section), moved)
+        if (idx >= 0) listState.scrollToItem(idx)
+        refileScrollTo = null
+    }
+
     val settings = remember(prefs) {
         OrgRenderSettings(
             textScale = prefs.textScale.toFloat(),
@@ -150,6 +180,27 @@ fun NarrowScreen(
                 title = { Text(state.title.ifBlank { "Narrow" }, maxLines = 1) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 actions = {
+                    // The narrowed heading's own swipe-left menu, for when it
+                    // has no visible row to swipe (fully folded / scrolled
+                    // away). Same menu, same entries.
+                    if (state.section != null) {
+                        Box {
+                            IconButton(onClick = { rootMenuOpen = true }) {
+                                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = "Heading actions")
+                            }
+                            HeadingActionMenu(
+                                expanded = rootMenuOpen,
+                                onDismiss = { rootMenuOpen = false },
+                                onRefile = {
+                                    rootMenuOpen = false
+                                    state.section?.let {
+                                        refileMovingIsRoot = true
+                                        refileMoving = it
+                                    }
+                                },
+                            )
+                        }
+                    }
                     if (state.section != null) IconButton(onClick = {
                         val section = state.section!!
                         val idx = listState.firstVisibleItemIndex
@@ -192,6 +243,10 @@ fun NarrowScreen(
                     onLinkTap = { target -> scope.launch { openNarrowLink(context, target, onNarrow) } },
                     onCheckboxToggle = { vm.toggleCheckbox(it) },
                     onCycleTodo = { vm.cycleTodo(it) },
+                    onRefile = { sub ->
+                        refileMovingIsRoot = sub === state.section
+                        refileMoving = sub
+                    },
                     onImageTap = { imageViewer = it },
                     revision = state.revision,
                     listState = listState,
@@ -213,6 +268,32 @@ fun NarrowScreen(
     }
 
     imageViewer?.let { ImageViewerOverlay(it) { imageViewer = null } }
+
+    refileMoving?.let { moving ->
+        val doc = state.doc
+        if (doc != null) {
+            RefilePicker(
+                doc = doc,
+                moving = moving,
+                onPick = { destination ->
+                    refileMoving = null
+                    if (refileMovingIsRoot) {
+                        // The narrowed heading itself moved: hand the
+                        // rewritten file to the document view and widen back
+                        // to it (it commits, saves, scrolls).
+                        val handed = vm.refileNarrowedHeading(moving, destination)
+                        if (handed != null) onRefileSelf(handed.first, handed.second)
+                    } else {
+                        // Stay narrowed; scroll the subtree to the moved
+                        // heading's new spot.
+                        val moved = vm.refileInsideNarrow(moving, destination)
+                        if (moved != null) refileScrollTo = moved
+                    }
+                },
+                onDismiss = { refileMoving = null },
+            )
+        }
+    }
     }
 }
 
