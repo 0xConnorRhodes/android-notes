@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -50,10 +53,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -73,6 +78,7 @@ import com.connor.notes.ui.rememberPullToSearchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -119,6 +125,9 @@ fun SyncedNotesScreen(
     // toolbar back arrow + system back can navigate up a level.
     var currentFolder by remember { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
+    // Owned here (not inside NotesList) so the create-from-search FAB can
+    // check the candidate filename against every existing note path.
+    val notes = remember { mutableStateListOf<NoteEntry>() }
 
     // Launcher quick-action "New note" → pop the create dialog once.
     LaunchedEffect(autoCreate) {
@@ -228,11 +237,45 @@ fun SyncedNotesScreen(
                 FloatingActionButton(onClick = { showCreate = true }) {
                     Icon(Icons.Filled.Add, contentDescription = "New note")
                 }
+            } else if (showCreateFromSearch(query, notes.map { it.path })) {
+                // Create-from-search: a new note named after the query
+                // ("Casey curry" → casey-curry.org), offered only while
+                // no existing note already has that exact filename. Lives in
+                // the Scaffold FAB slot — outside the results LazyColumn —
+                // so it stays fixed bottom-right however the list scrolls,
+                // and lifts above the keyboard while the IME is open.
+                FloatingActionButton(
+                    onClick = {
+                        val candidate = candidateFilename(query)
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                val s = app.sync
+                                if (s != null) {
+                                    s.createNote(candidate)
+                                } else {
+                                    // Sync engine not ready (or e2e opt-out):
+                                    // same local fallback QuickNote.create uses.
+                                    val f = File(app.notesDir, candidate)
+                                    f.parentFile?.mkdirs()
+                                    if (!f.exists()) f.writeText("")
+                                }
+                            }
+                            onCreateAndEdit(candidate)
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = Color.White,
+                    shape = CircleShape,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.ime),
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Create note")
+                }
             }
         },
     ) { padding ->
         NotesList(
             app = app,
+            notes = notes,
             query = if (searchOpen) query else "",
             currentFolder = currentFolder,
             onFolderChange = { currentFolder = it },
@@ -266,6 +309,7 @@ fun SyncedNotesScreen(
 @Composable
 private fun NotesList(
     app: NotesApp,
+    notes: SnapshotStateList<NoteEntry>,
     query: String,
     currentFolder: String,
     onFolderChange: (String) -> Unit,
@@ -274,7 +318,6 @@ private fun NotesList(
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
-    val notes = remember { mutableStateListOf<NoteEntry>() }
     var lastTopPath by remember { mutableStateOf<String?>(null) }
     val df = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
