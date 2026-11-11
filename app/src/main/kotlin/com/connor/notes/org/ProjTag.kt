@@ -84,7 +84,7 @@ private val BLOCK_END_RE =
     Regex("^\\s*#\\+END_(SRC|EXAMPLE|EXPORT)\\s*$", RegexOption.IGNORE_CASE)
 private val HEADLINE_RE = Regex("^(\\*+)(\\s+)(.*)$")
 private val TAG_GROUP_RE =
-    Regex("\\s+:([A-Za-z0-9_@-]+(?::[A-Za-z0-9_@-]+)*):$")
+    Regex("(?:^|\\s+):([A-Za-z0-9_@-]+(?::[A-Za-z0-9_@-]+)*):$")
 
 private val TODO_KEYWORDS = setOf("TODO", "NEXT", "WAITING", "SOMEDAY")
 
