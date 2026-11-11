@@ -2,6 +2,7 @@ package com.connor.notes.sync
 
 import com.connor.notes.data.DataSource
 import com.connor.notes.data.WritableDataSource
+import com.connor.notes.org.normalizeProjPrefix
 import com.connor.notes.telemetry.Telemetry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -99,7 +100,14 @@ class FileDataSource(
         knownDisk = text
     }
 
-    override suspend fun write(content: String) {
+    override suspend fun write(rawContent: String) {
+        // PROJ shorthand normalization — before the blank guard and the
+        // merge logic, so everything below (and the merge base in
+        // knownDisk) works on the canonical stored text. A heading typed
+        // as `* TODO proj <title>` is stored as `* TODO <title> :proj:`
+        // (see org/ProjTag.kt). This runs on the incoming text only: the
+        // editor buffer is never rewritten while typing.
+        val content = normalizeProjPrefix(rawContent)
         withContext(Dispatchers.IO) {
             file.parentFile?.mkdirs()
             // Blank-over-content guard — the authoritative choke point: every

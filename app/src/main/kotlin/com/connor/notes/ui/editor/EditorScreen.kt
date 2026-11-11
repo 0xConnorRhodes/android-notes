@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.connor.notes.NotesApp
 import com.connor.notes.data.WritableDataSource
+import com.connor.notes.org.normalizeProjPrefix
 import com.connor.notes.sync.FileDataSource
 import com.connor.notes.ui.resolveSource
 import kotlinx.coroutines.Dispatchers
@@ -128,14 +129,19 @@ fun EditorScreen(
             },
             onClose = { line ->
                 persist(latestText, immediate = true) // flush so nothing is lost
-                onClose(latestText, line)
+                // Hand back the normalized text: FileDataSource.write
+                // stores the PROJ shorthand as a trailing :proj: tag, and
+                // the document view re-renders from this hand-back, so it
+                // must show the stored form, not the raw buffer. The
+                // buffer itself is never rewritten while editing.
+                onClose(normalizeProjPrefix(latestText), line)
             },
             onOpenNote = onOpenNote?.let { open ->
                 { path ->
                     // Leaving via note-switch: flush the autosave so the
                     // picked note (and any Back to this one) sees the edits.
                     persist(latestText, immediate = true)
-                    open(path, latestText)
+                    open(path, normalizeProjPrefix(latestText))
                 }
             },
         )

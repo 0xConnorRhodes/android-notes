@@ -1,5 +1,33 @@
 #+title: notes changelog
 
+* 2026-11-11 PROJ heading shorthand is stored as a :proj: tag on save
+<2026-11-11 Wed>
+
+A heading captured on the phone as =* TODO proj <title>= (the =proj=
+token is far easier to type or dictate than a trailing tag) is now
+stored in canonical org form, =* TODO <title> :proj:=, so tag searches
+in Emacs, the Dev Session Projects space, and the app find it.
+
+The transform is =normalizeProjPrefix= in =org/ProjTag.kt=: a pure,
+line-based rewrite (no AST round trip), applied in
+=FileDataSource.write= before the blank guard and merge logic, so every
+write through that choke point stores the normalized text. The editor
+buffer is never rewritten while typing (no caret, IME, or undo
+interaction); =EditorScreen= passes the normalized text in its close
+hand-back so view mode renders the stored form immediately. Grammar:
+stars, an optional TODO/NEXT/WAITING/SOMEDAY keyword, the token =proj=
+in any case, then at least one title word. The tag merges into an
+existing trailing group (=:work:= becomes =:work:proj:=), is lowercased,
+and is never duplicated. The full word =project=, body text,
+half-typed headings with no title yet, and lines inside
+SRC/EXAMPLE/EXPORT blocks are left alone. The transform is idempotent.
+
+Covered by =ProjTagTest= (18 JVM cases) and
+=scripts/bin/android-e2e notes proj-tag-normalize= (seeded raw note,
+editor open/close flush, on-disk and rendered assertions, under the
+=e2e_no_sync= opt-out marker). Headings appended by CaptureHandler
+bypass =FileDataSource= and are not normalized; that path is unchanged.
+
 * 2026-11-11 Create-from-search FAB: turn a search query into a new note
 <2026-11-11 Tue>
 
