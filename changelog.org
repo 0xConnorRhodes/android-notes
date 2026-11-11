@@ -1,5 +1,37 @@
 #+title: notes changelog
 
+* 2026-11-11 Create-from-search FAB: turn a search query into a new note
+<2026-11-11 Tue>
+
+While searching the notes home, a circular FAB (accent teal, white plus, no
+label) sits at the bottom-right above the keyboard, outside the results
+list — it holds its position however many results there are or how far the
+list scrolls, because it lives in the Scaffold FAB slot rather than the
+LazyColumn. It offers to create a note named after the query: lowercase
+the words, join them with hyphens, append =.org= ("Casey curry" →
+=casey-curry.org=, derived by =candidateFilename= in
+=ui/synced/SearchCreate.kt=).
+
+The button appears only when the query is non-empty AND no existing note is
+named exactly the candidate (verbatim filename equality against the
+basename of every note path, any folder — =showCreateFromSearch=). One
+exact match, even among many fuzzy results, hides it completely. Tapping
+creates the note through the normal create path (=sync.createNote=; when
+the sync engine isn't up — e2e opt-out, cold start — the same local-only
+fallback QuickNote uses) and opens it in the editor with the keyboard up.
+The keyboard leg rides =WindowInsets.ime=, so the FAB lifts above the IME
+while search is open and drops back when it closes.
+
+Covered by =SearchCreateTest= (14 JVM cases: the translation and the
+suppression rule) and =scripts/bin/android-e2e notes search-create-fab=
+(zero-results → visible → tap creates/opens; some-results-no-exact →
+visible; exact match → absent; runs under the =e2e_no_sync= opt-out
+marker). Harness fix along the way: =e2e_text_on_screen= now reads
+uiautomator attributes written with single quotes (uiautomator switches
+quoting when a text value contains a literal double quote — the search
+empty state embeds the query in quotes), so assertions on quoted UI text
+work again.
+
 * 2026-11-10 Heading refile: swipe left → menu → move a heading anywhere in the note
 <2026-11-10 Tue>
 

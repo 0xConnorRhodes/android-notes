@@ -60,7 +60,7 @@ write_note() { # RELATIVE_PATH CONTENTS  (same seeding idiom as daily-note-short
 open_search() {
     e2e_tap_text "Search"
     e2e_wait_text "Search notes" 15
-    sleep 1   # let the focus/IME settle before input text
+    sleep 2   # let the focus/IME settle before input text
 }
 
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
@@ -88,7 +88,7 @@ if e2e_text_on_screen "Create note"; then
 fi
 
 adb_e shell input text "zzquiz"
-sleep 1
+sleep 2   # settle: uiautomator idle-wait fails while the IME animates/cursor blinks
 e2e_assert_text "No notes match"          # zero-results empty state
 e2e_assert_text "Create note"             # FAB present despite zero results
 assert_fab_geometry
@@ -104,15 +104,20 @@ if [ -n "$BODY" ]; then
     exit 1
 fi
 
-# Back to the home list for the next state (editor has no unsaved changes).
-adb_e shell input keyevent KEYCODE_BACK
+# Back to the home list via explicit affordances (the IME is up in the
+# editor, so back presses would only close the keyboard). onCreateAndEdit
+# stacks document → editor, so closing the editor lands on the new note's
+# document view; its Back gets home.
+e2e_tap_text "Close"
+e2e_wait_text "zzquiz.org" 15
+e2e_tap_text "Back"
 e2e_wait_text "New note" 30
 sleep 2
 
 # --- state 2: some results, no exact filename match → FAB visible ----------
 open_search
 adb_e shell input text "casey"
-sleep 1
+sleep 2   # settle: uiautomator idle-wait fails while the IME animates/cursor blinks
 e2e_wait_text "$PARTIAL" 15               # a result row is on screen
 e2e_assert_text "Create note"             # candidate casey.org not taken
 assert_fab_geometry
@@ -120,7 +125,7 @@ e2e_screenshot 03-partial-results-fab
 
 # Leave search (close arrow — never count back presses with the IME up).
 e2e_tap_text "Close search"
-sleep 1
+sleep 2   # settle: uiautomator idle-wait fails while the IME animates/cursor blinks
 
 # --- state 3: exact filename match exists → FAB must NOT appear -------------
 adb_e shell am force-stop "$PKG"
@@ -132,7 +137,7 @@ e2e_wait_text "New note" 60
 sleep 2
 open_search
 adb_e shell input text "casey"
-sleep 1
+sleep 2   # settle: uiautomator idle-wait fails while the IME animates/cursor blinks
 e2e_wait_text "$EXACT" 15                 # both notes match the query
 if e2e_text_on_screen "Create note"; then
     echo "e2e: FAIL — create FAB visible despite exact filename match ($EXACT)" >&2
