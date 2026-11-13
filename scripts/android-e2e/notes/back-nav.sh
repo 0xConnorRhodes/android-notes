@@ -15,7 +15,16 @@
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
-e2e_disable_app_sync "$PKG"
+
+# On a fresh AVD, `files/` does not exist until the app (or run-as mkdir)
+# creates it, so e2e_disable_app_sync's `touch` fails open and the app
+# syncs the real vault. Clear app data, then create the marker and refuse
+# to launch unless it is actually there.
+prepare_local_vault() {
+    adb_e shell pm clear "$PKG" >/dev/null
+    adb_e shell "run-as $PKG sh -c 'mkdir -p files && touch files/e2e_no_sync && test -f files/e2e_no_sync'"
+    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+}
 
 FOLDER=zzbacknav
 SUB=zzsub
@@ -113,14 +122,44 @@ dismiss_keyguard() {
     fi
 }
 
+# Fold AVDs often throw "System UI isn't responding" right after boot or a
+# posture change. The dialog covers the app and every dump assertion fails.
+dismiss_system_anr() {
+    local i
+    for i in 1 2 3 4 5 6; do
+        if ! e2e_text_on_screen "isn't responding"; then
+            return 0
+        fi
+        e2e_tap_text "Wait" || true
+        sleep 2
+    done
+    echo "e2e: FAIL — System UI ANR dialog stayed up" >&2
+    exit 1
+}
+
+launch_home() {
+    local i
+    for i in 1 2 3; do
+        dismiss_keyguard
+        dismiss_system_anr
+        adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+        e2e_launch "$PKG"
+        if e2e_wait_text "New note" 25; then
+            dismiss_system_anr
+            e2e_wait_text "New note" 10
+            return 0
+        fi
+        dismiss_system_anr
+    done
+    echo "e2e: FAIL — notes home never appeared" >&2
+    exit 1
+}
+
 # One full pass. Starts from a stopped app so each posture is the same
 # sequence, not leftover navigation.
 run_flow() { # TAG
     local tag="$1"
-    dismiss_keyguard
-    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-    e2e_launch "$PKG"
-    e2e_wait_text "New note" 60
+    launch_home
     e2e_wait_text "$ROOTNOTE" 20
     e2e_wait_text "$FOLDER" 20
     e2e_assert_below_status_bar "Notes"
@@ -212,8 +251,7 @@ run_flow() { # TAG
     echo "e2e: $tag back-nav OK"
 }
 
-adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-adb_e shell "run-as $PKG sh -c 'rm -rf files/notes/$FOLDER files/notes/${ROOTNOTE}.org'" >/dev/null 2>&1 || true
+prepare_local_vault
 write_note "$FOLDER/$INSIDE.org" "#+title: Inside Doc
 * E2E-INSIDE-DOC
 "
@@ -232,33 +270,37 @@ STATE=$(adb_e shell cmd device_state print-state 2>/dev/null | tr -dc '0-9')
 if [ -n "$STATE" ]; then
     FOLDABLE=1
     adb_e emu unfold >/dev/null 2>&1 || true
-    sleep 2
+    sleep 4
     dismiss_keyguard
+    dismiss_system_anr
     run_flow unfolded
     adb_e emu fold >/dev/null 2>&1
-    sleep 3
+    sleep 4
     dismiss_keyguard
+    dismiss_system_anr
     FOLDED=$(adb_e shell cmd device_state print-state 2>/dev/null | tr -dc '0-9')
     [ "$FOLDED" = "0" ] || { echo "e2e: FAIL — device did not fold (state=${FOLDED:-none})" >&2; exit 1; }
     run_flow folded
 
     # Two fold → unfold → fold cycles while the folder list is showing.
     # Inset and saveable-state bugs pass one static shot and drift later.
-    e2e_launch "$PKG"
+    launch_home
     e2e_wait_text "$FOLDER" 20
     e2e_tap_text "$FOLDER"
     e2e_wait_text "Up one folder" 15
     e2e_wait_text "$INSIDE" 15
     for i in 1 2; do
         adb_e emu unfold >/dev/null 2>&1
-        sleep 2
+        sleep 3
         dismiss_keyguard
+        dismiss_system_anr
         e2e_wait_text "Up one folder" 20
         e2e_wait_text "$INSIDE" 15
         assert_absent "E2E-INSIDE-DOC"
         adb_e emu fold >/dev/null 2>&1
-        sleep 2
+        sleep 3
         dismiss_keyguard
+        dismiss_system_anr
         e2e_wait_text "Up one folder" 20
         e2e_wait_text "$INSIDE" 15
         assert_absent "$ROOTNOTE"
