@@ -1,20 +1,5 @@
 #+title: notes changelog
 
-* 2026-11-13 Back from a note returns to the list that opened it
-<2026-11-13 Fri>
-
-Opening a note and pressing back landed on the root Notes list even
-when the note was opened from a folder or from search results. The
-folder path and search query lived in =remember=, which is dropped
-when the list destination leaves composition. They are now
-=rememberSaveable=, kept on that destination's back-stack entry, so
-back restores the same list and a further back walks up the folder
-(search closes first, then one folder level, then the root).
-
-Covered by =scripts/bin/android-e2e notes back-nav= (seeded folder,
-nested folder, root note, and a search whose hit lives in a folder;
-folded and unfolded on the fold AVD, under the =e2e_no_sync= marker).
-
 * 2026-11-11 PROJ heading shorthand is stored as a :proj: tag on save
 <2026-11-11 Wed>
 
