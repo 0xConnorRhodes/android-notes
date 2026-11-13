@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
@@ -119,11 +120,15 @@ fun SyncedNotesScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     var createTriggered by remember { mutableStateOf(false) }
-    var searchOpen by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf("") }
-    // Relative folder path with a trailing '/' ("" == root). Lifted here so the
-    // toolbar back arrow + system back can navigate up a level.
-    var currentFolder by remember { mutableStateOf("") }
+    // Which list is on screen: the folder path ("" = root, trailing '/') and,
+    // when search is open, the query. These are the note-list stack. Opening
+    // a note pushes another destination and disposes this one; `remember`
+    // would rebuild the root list on the way back. `rememberSaveable` is
+    // kept on this destination's back-stack entry, so Back returns to the
+    // same folder or search results, and a further Back walks up that stack.
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var currentFolder by rememberSaveable { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
     // Owned here (not inside NotesList) so the create-from-search FAB can
     // check the candidate filename against every existing note path.
