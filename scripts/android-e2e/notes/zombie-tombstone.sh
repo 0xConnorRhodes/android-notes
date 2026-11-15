@@ -418,6 +418,8 @@ rename me
     # ---------- (c) explicit recreate of a deleted name -------------------
     # $TOMB was tombstoned in (a). Create it again through the app UI and
     # type into it — the tombstone must be superseded by the explicit create.
+    # (Create opens the editor directly on the blank note; the editor
+    # auto-focuses an empty new file.)
     tap_exact "New note"
     e2e_wait_text "File name" 10
     tap_exact "File name"
@@ -425,15 +427,11 @@ rename me
     adb_e shell input text "$TOMB"
     wait_ime_hidden
     tap_exact "Create"
-    wait_row "$TOMB" 15
-    tap_exact "$TOMB"            # open the (blank) recreated note
-    sleep 2
-    tap_exact "Edit"
-    sleep 2
+    sleep 3                       # editor opens directly on the blank note
     adb_e shell input text "* RECREATED HEAD recreated body new"
     sleep 2
     press_back                       # editor close → flush + push (supersede)
-    e2e_wait_text "RECREATED HEAD" 15
+    wait_row "$TOMB" 20
     wait_until 30 assert_doc_live zzid-tomb
     assert_doc_content_has zzid-tomb "RECREATED HEAD"
     assert_doc_content_lacks zzid-tomb "ZOMBIE-A HEAD"
