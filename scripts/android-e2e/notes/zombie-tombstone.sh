@@ -428,7 +428,7 @@ rename me
     wait_ime_hidden
     tap_exact "Create"
     sleep 3                       # editor opens directly on the blank note
-    adb_e shell input text "* RECREATED HEAD recreated body new"
+    adb_e shell "input text '* RECREATED HEAD recreated body new'"
     sleep 2
     press_back                       # editor close → flush + push (supersede)
     wait_row "$TOMB" 20
@@ -450,7 +450,7 @@ rename me
     e2e_wait_text "race body original" 15
     airplane enable
     sleep 2
-    adb_e shell input text "* RACING EDIT offline"
+    adb_e shell "input text '* RACING EDIT offline'"
     sleep 2                          # debounced push fires and fails offline
     tombstone_note zzid-race "$RACE.org" "$RACE_BODY"
     airplane disable
