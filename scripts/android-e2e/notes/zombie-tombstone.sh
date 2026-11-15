@@ -230,9 +230,11 @@ wait_ime_hidden() {
 
 press_back() { wait_ime_hidden; adb_e shell input keyevent KEYCODE_BACK; }
 
-tap_exact() { # TEXT — node whose text/desc contains exactly [text]
-    local c
-    c=$(e2e_dump | TAP_TARGET="$1" python3 -c '
+tap_exact() { # TEXT — node whose text/desc contains exactly [text]; retries
+    # flaky/empty dumps (the list recomposes as async recency prefs land)
+    local c ok=1
+    for c in 1 2 3 4 5; do
+        c=$(e2e_dump | TAP_TARGET="$1" python3 -c '
 import os, re, sys
 xml = sys.stdin.read()
 target = os.environ["TAP_TARGET"]
@@ -247,7 +249,10 @@ for node in re.finditer(r"<node [^>]*>", xml):
             print((x1+x2)//2, (y1+y2)//2)
             sys.exit(0)
 sys.exit("no exact node: " + target)
-')
+') && { ok=0; break; }
+        sleep 1
+    done
+    [ "$ok" = 0 ] || { echo "e2e: FAIL — no exact node after retries: $1" >&2; exit 1; }
     adb_e shell input tap $c
 }
 
