@@ -84,6 +84,14 @@ class CouchSync internal constructor(
     private val localDirty = mutableSetOf<String>()
     private val deferredRemote = mutableMapOf<String, NoteDoc>()
     private val pushing = mutableSetOf<String>()
+
+    /** Paths the user EXPLICITLY created (Create-note dialog, daily-note
+     *  shortcut, rename/move target). An explicit create at a path the server
+     *  has tombstoned is a genuine recreate and supersedes the tombstone;
+     *  any other push into a tombstoned path is stale and must honor the
+     *  delete instead (see [neutralizeStaleCopy]). Consumed by [pushOne];
+     *  re-armed on push failure so an offline recreate survives retries. */
+    private val explicitCreates = mutableSetOf<String>()
     private val dirtyLock = Mutex()
     private val pushTimers = mutableMapOf<String, Job>()
 
@@ -95,8 +103,11 @@ class CouchSync internal constructor(
         /** Bump to force a one-pass reconciliation of local files against the
          *  server on next start. 1 = purge ghost files left by soft-delete
          *  tombstones that earlier versions wrote to disk instead of deleting
-         *  (so deleted notes surfaced in the notes list). */
-        private const val RECONCILE_VERSION = 1
+         *  (so deleted notes surfaced in the notes list). 2 = mop up any
+         *  zombie copy that survived at a tombstoned path (the phone treated
+         *  its local copy as authoritative and could push deleted back to
+         *  false — the example-note.org resurrection). */
+        private const val RECONCILE_VERSION = 2
 
         suspend fun create(
             notesDir: File,
@@ -349,6 +360,11 @@ class CouchSync internal constructor(
             val st = state[path]
             val content = local.readText()
             if (st != null && sha256Hex(content) != st.hash) {
+                // Delete wins over a racing un-pushed edit (settled policy),
+                // but the losing edit is never silently lost: preserve it
+                // INSIDE the tombstone doc (deleted stays true) and keep a
+                // local conflict snapshot as well.
+                preserveEditInTombstone(st.id, st.rev, path, content)
                 writeConflictSnapshot(path, content, "remote-deleted")
             }
             local.delete()
@@ -356,6 +372,50 @@ class CouchSync internal constructor(
         }
         state.forget(path)
         refreshNoteCount()
+    }
+
+    /** Best-effort PUT of a losing edit INTO the tombstone doc — `deleted`
+     *  stays true, so no peer materializes it, but the content survives in
+     *  CouchDB (and its revision history) instead of vanishing. One 409
+     *  retry after re-GET; failures only log (the on-disk conflict snapshot
+     *  still holds the content). */
+    private suspend fun preserveEditInTombstone(docId: String, rev: String, path: String, content: String) {
+        val hash = sha256Hex(content)
+        runCatching {
+            try {
+                client.put(docId, rev, path, content, hash, deleted = true)
+            } catch (e: RevConflictException) {
+                val current = client.get(docId)
+                if (!current.deleted) return // resurrected meanwhile — let the feed settle it
+                client.put(current.id, current.rev, path, content, hash, deleted = true)
+            }
+        }.onFailure { warn("tombstone edit preserve failed for $path", it) }
+    }
+
+    /** A push path ran into a tombstone: the server doc for [path] is
+     *  deleted:true and this is NOT an explicit recreate. Policy: the delete
+     *  wins; a stale sync push never flips deleted back to false. A local
+     *  copy that differs from the tombstone content is the losing side of an
+     *  edit-vs-delete race — preserve it inside the tombstone doc + a local
+     *  conflict snapshot — then remove the local file either way and forget
+     *  the state. This is the guard that would have stopped the example-note.org
+     *  resurrection (editor buffer re-wrote a file the tombstone had just
+     *  removed; the push then PUT deleted:false over the tombstone). */
+    private suspend fun neutralizeStaleCopy(path: String, content: String, tombstone: NoteDoc) {
+        val diverged = content != tombstone.content
+        if (diverged) {
+            preserveEditInTombstone(tombstone.id, tombstone.rev, path, content)
+            writeConflictSnapshot(path, content, "remote-deleted")
+        }
+        localFile(path).delete()
+        _remoteFileChanges.tryEmit(path)
+        state.forget(path)
+        refreshNoteCount()
+        com.connor.notes.telemetry.Telemetry.event(
+            "sync_neutralized_stale_copy",
+            mapOf("path" to path, "diverged" to diverged, "id" to tombstone.id),
+        )
+        Log.i(TAG, "neutralized stale copy of tombstoned $path (diverged=$diverged)")
     }
 
     private suspend fun writeLocal(path: String, content: String): Boolean {
@@ -402,8 +462,14 @@ class CouchSync internal constructor(
             localDirty.remove(path)
         }
         val st = state[path] ?: return
+        // Preserve the note's last synced content INSIDE the tombstone
+        // (deleted stays true) — same schema as the desktop sync daemon's push_one — so
+        // peers can tell a stale local copy (== tombstone content) from an
+        // explicit recreate (!=).
+        val keep = st.ancestor
+        val keepHash = sha256Hex(keep)
         try {
-            client.put(st.id, st.rev, path, "", "", deleted = true)
+            client.put(st.id, st.rev, path, keep, keepHash, deleted = true)
             state.forget(path)
             refreshNoteCount()
         } catch (e: RevConflictException) {
@@ -416,7 +482,7 @@ class CouchSync internal constructor(
                 return
             }
             try {
-                client.put(current.id, current.rev, path, "", "", deleted = true)
+                client.put(current.id, current.rev, path, keep, keepHash, deleted = true)
                 state.forget(path)
                 refreshNoteCount()
             } catch (e2: Exception) {
@@ -435,6 +501,10 @@ class CouchSync internal constructor(
      *  [reconcilePendingDeletes] while offline) and the new path rides the
      *  normal debounced push. */
     suspend fun renameMoveNote(oldPath: String, newPath: String): NoteRenameMove.Outcome {
+        // Mark BEFORE execute: execute() writes the new file through the
+        // ordinary write path (→ debounced pushOne), and that push must be
+        // armed as an explicit create in case the target path is tombstoned.
+        markExplicitCreate(newPath)
         val outcome = NoteRenameMove.execute(
             notesDir = notesDir,
             oldPath = oldPath,
@@ -470,6 +540,18 @@ class CouchSync internal constructor(
     }
 
     private suspend fun pushOne(path: String) {
+        val explicitCreate = dirtyLock.withLock { explicitCreates.remove(path) }
+        try {
+            pushOneChecked(path, explicitCreate)
+        } catch (e: Exception) {
+            // Keep the recreate intent armed so the retry (flush/reconcile)
+            // still supersedes the tombstone instead of being neutralized.
+            if (explicitCreate) dirtyLock.withLock { explicitCreates.add(path) }
+            throw e
+        }
+    }
+
+    private suspend fun pushOneChecked(path: String, explicitCreate: Boolean) {
         val file = localFile(path)
         if (!file.exists()) {
             dirtyLock.withLock { localDirty.remove(path) }
@@ -511,16 +593,19 @@ class CouchSync internal constructor(
                 // Minting a fresh id here would fork a duplicate doc under the
                 // same path; resolve the existing doc via the by_path view and
                 // adopt it. Only mint when the server truly has nothing.
+                // A tombstoned hit must not adopt blindly: deleted:false would
+                // flip the tombstone (the resurrection bug) — adoptExisting
+                // honors the delete unless this is an explicit recreate.
                 val existing = runCatching { client.getByPath(path) }.getOrNull()
                 if (existing != null) {
-                    adoptExisting(path, content, hash, existing)
+                    adoptExisting(path, content, hash, existing, explicitCreate)
                 } else {
                     val id = generateCouchId()
                     val created = client.put(id, "", path, content, hash)
                     state.put(path, id, created.rev, hash, content)
                 }
             } else {
-                putWithMerge(path, content, hash, st)
+                putWithMerge(path, content, hash, st, explicitCreate)
             }
             dirtyLock.withLock { localDirty.remove(path) }
             applyDeferredIfAny(path)
@@ -530,13 +615,30 @@ class CouchSync internal constructor(
         }
     }
 
-    private suspend fun putWithMerge(path: String, content: String, hash: String, st: FileState) {
+    private suspend fun putWithMerge(path: String, content: String, hash: String, st: FileState, explicitCreate: Boolean = false) {
         try {
             val updated = client.put(st.id, st.rev, path, content, hash)
             state.updateById(st.id, path, updated.rev, hash, content)
         } catch (e: RevConflictException) {
-            // Server moved on since our last sync. Fetch its version and 3-way merge.
+            // Server moved on since our last sync. Fetch its version…
             val remote = client.get(st.id)
+            if (remote.deleted) {
+                // …and find it is a TOMBSTONE. Never merge against it and
+                // never PUT deleted:false over it (that is the resurrection
+                // bug): an explicit recreate supersedes the tombstone, any
+                // other local copy honors the delete.
+                if (explicitCreate) {
+                    val committed = client.put(st.id, remote.rev, path, content, hash)
+                    state.updateById(st.id, path, committed.rev, hash, content)
+                    com.connor.notes.telemetry.Telemetry.event(
+                        "sync_recreated_over_tombstone", mapOf("path" to path, "id" to st.id)
+                    )
+                } else {
+                    neutralizeStaleCopy(path, content, remote)
+                }
+                return
+            }
+            // …and 3-way merge.
             val base = st.ancestor
             val merged = merge3(base, content, remote.content, mergePolicy)
             writeLocal(path, merged.content)
@@ -557,7 +659,22 @@ class CouchSync internal constructor(
      *  our local edit extends, so taking local is correct. If the server held
      *  anything different, preserve it as a `.conflict` snapshot so it is never
      *  silently lost. Retries once on a 409 (server moved between lookup/PUT). */
-    private suspend fun adoptExisting(path: String, content: String, hash: String, existing: NoteDoc) {
+    private suspend fun adoptExisting(path: String, content: String, hash: String, existing: NoteDoc, explicitCreate: Boolean = false) {
+        // Tombstone gate FIRST: adopting a tombstoned doc with deleted:false
+        // would resurrect the deleted note (the example-note.org incident — the
+        // phone's editor buffer re-wrote the file after the tombstone pull
+        // and this path PUT'd it right back). An explicit recreate (Create
+        // note / rename target) supersedes the tombstone; anything else is a
+        // stale copy and honors the delete.
+        if (existing.deleted) {
+            if (!explicitCreate) {
+                neutralizeStaleCopy(path, content, existing)
+                return
+            }
+            com.connor.notes.telemetry.Telemetry.event(
+                "sync_recreated_over_tombstone", mapOf("path" to path, "id" to existing.id)
+            )
+        }
         // Don't adopt a blank local onto a server doc that has real content —
         // the never-synced-but-server-has-it mirror of the pushOne blank guard.
         if (content.isBlank() && existing.content.isNotBlank()) {
@@ -567,7 +684,7 @@ class CouchSync internal constructor(
             )
             return
         }
-        if (existing.content != content) writeConflictSnapshot(path, existing.content, "theirs")
+        if (!existing.deleted && existing.content != content) writeConflictSnapshot(path, existing.content, "theirs")
         val committed = try {
             client.put(existing.id, existing.rev, path, content, hash)
         } catch (e: RevConflictException) {
@@ -624,10 +741,21 @@ class CouchSync internal constructor(
         val file = localFile(relPath)
         file.parentFile?.mkdirs()
         if (!file.exists()) {
+            // Arm the explicit-create flag BEFORE writing: even a blank create
+            // is a genuine recreate, and the user's first typed edit (the
+            // usual blank-note flow) must be allowed to supersede a tombstone
+            // at this path. The flag is consumed by the first pushOne.
+            markExplicitCreate(relPath)
             file.writeText(initialContent)
             if (initialContent.isNotBlank()) pushLocal(relPath, initialContent)
         }
         return FileDataSource(relPath, file, this, notesDir)
+    }
+
+    /** Arm [path] as an explicit create so its next push may supersede a
+     *  tombstone. Used by [createNote], [renameMoveNote]; internal for tests. */
+    internal suspend fun markExplicitCreate(path: String) {
+        dirtyLock.withLock { explicitCreates.add(path) }
     }
 
     private fun emit(
