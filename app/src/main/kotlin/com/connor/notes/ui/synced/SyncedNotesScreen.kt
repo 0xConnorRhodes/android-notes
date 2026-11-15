@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,9 +73,14 @@ import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.sync.listOrgFiles
 import com.connor.notes.ui.NoteRow
+import com.connor.notes.ui.MovePickerDialog
 import com.connor.notes.ui.PullSearchPill
 import com.connor.notes.ui.QuickActions
+import com.connor.notes.ui.RenameDialog
+import com.connor.notes.ui.RenameMoveResult
+import com.connor.notes.ui.performRenameMove
 import com.connor.notes.ui.pullToSearch
+import com.connor.notes.ui.renameMoveConfirmation
 import com.connor.notes.ui.rememberPullToSearchState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -157,6 +163,37 @@ fun SyncedNotesScreen(
     val openNote: (String) -> Unit = { path ->
         scope.launch { app.preferences.recordNoteOpened(path) }
         onOpenNote(path)
+    }
+
+    // Rename / move (long-press context menu on a note row): which note is
+    // being operated on, the folder list for the move picker, and a counter
+    // bumped after a successful op so the list re-reads from disk even without
+    // a sync cycle to piggyback on (e2e opt-out runs have no engine).
+    var renameTarget by remember { mutableStateOf<String?>(null) }
+    var moveTarget by remember { mutableStateOf<String?>(null) }
+    var moveFolders by remember { mutableStateOf<List<String>>(emptyList()) }
+    var dataVersion by remember { mutableIntStateOf(0) }
+
+    val executeRenameMove: suspend (oldPath: String, newPath: String) -> RenameMoveResult =
+        { oldPath, newPath -> performRenameMove(app, oldPath, newPath) }
+
+    fun openMovePicker(path: String) {
+        scope.launch {
+            val paths = withContext(Dispatchers.IO) { listOrgFiles(app.notesDir).map { it.path } }
+            moveFolders = com.connor.notes.sync.NoteRenameMove.folders(paths)
+            moveTarget = path
+        }
+    }
+
+    fun confirmRenameMove(outcome: com.connor.notes.sync.NoteRenameMove.Outcome?) {
+        if (outcome != null) {
+            dataVersion++
+            Toast.makeText(
+                context,
+                renameMoveConfirmation(outcome),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     Scaffold(
@@ -286,7 +323,33 @@ fun SyncedNotesScreen(
             onFolderChange = { currentFolder = it },
             onPullToSearch = { if (!searchOpen) searchOpen = true },
             onOpenNote = openNote,
+            onRenameNote = { path -> renameTarget = path },
+            onMoveNote = { path -> openMovePicker(path) },
+            dataVersion = dataVersion,
             modifier = Modifier.fillMaxSize().padding(padding),
+        )
+    }
+
+    renameTarget?.let { path ->
+        RenameDialog(
+            initialPath = path,
+            onExecute = { newPath -> executeRenameMove(path, newPath) },
+            onDone = { outcome ->
+                renameTarget = null
+                confirmRenameMove(outcome)
+            },
+        )
+    }
+    if (moveTarget != null) {
+        val target = moveTarget!!
+        MovePickerDialog(
+            notePath = target,
+            folders = moveFolders,
+            onExecute = { targetPath -> executeRenameMove(target, targetPath) },
+            onDone = { outcome ->
+                moveTarget = null
+                confirmRenameMove(outcome)
+            },
         )
     }
 
@@ -320,6 +383,9 @@ private fun NotesList(
     onFolderChange: (String) -> Unit,
     onPullToSearch: () -> Unit,
     onOpenNote: (String) -> Unit,
+    onRenameNote: (String) -> Unit,
+    onMoveNote: (String) -> Unit,
+    dataVersion: Int,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -349,9 +415,12 @@ private fun NotesList(
         }
     }
 
-    // Initial disk read + refresh whenever a sync cycle completes and on resume.
+    // Initial disk read + refresh whenever a sync cycle completes, on resume,
+    // and after a local rename/move ([dataVersion] bumps even when no sync
+    // engine is attached, e.g. under the e2e opt-out).
     LaunchedEffect(Unit) { reload() }
     LaunchedEffect(snapshot) { reload() }
+    LaunchedEffect(dataVersion) { if (dataVersion > 0) reload() }
     LifecycleResumeEffect(Unit) {
         scope.launch { reload() }
         onPauseOrDispose {}
@@ -441,7 +510,7 @@ private fun NotesList(
                             )
                         }
                         items(hereNotes, key = { it.path }) { entry ->
-                            NoteRow(entry, df, onOpenNote)
+                            NoteRow(entry, df, onOpenNote, onRename = onRenameNote, onMove = onMoveNote)
                         }
                     }
                 }

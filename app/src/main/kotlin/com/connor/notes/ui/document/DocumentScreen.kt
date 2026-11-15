@@ -4,6 +4,7 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -23,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -87,10 +90,15 @@ import com.connor.notes.org.relativeFileTarget
 import com.connor.notes.org.toPlainText
 import com.connor.notes.ui.DocumentViewModel
 import com.connor.notes.ui.FilterData
+import com.connor.notes.ui.MovePickerDialog
 import com.connor.notes.ui.NoteSearchOverlay
 import com.connor.notes.ui.PullSearchPill
 import com.connor.notes.ui.QueryType
+import com.connor.notes.ui.RenameDialog
+import com.connor.notes.ui.RenameMoveResult
 import com.connor.notes.ui.SearchQuery
+import com.connor.notes.ui.performRenameMove
+import com.connor.notes.ui.renameMoveConfirmation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -146,6 +154,11 @@ fun DocumentScreen(
     // (same gesture as the files screen's pull-to-search).
     var noteSearchOpen by remember { mutableStateOf(false) }
     val pullSearch = rememberPullToSearchState { noteSearchOpen = true }
+    // Rename / move this note from the overflow menu (couch-synced notes only;
+    // same shared dialogs as the files screen's long-press menu).
+    var renameOpen by remember { mutableStateOf(false) }
+    var moveOpen by remember { mutableStateOf(false) }
+    var moveFolders by remember { mutableStateOf<List<String>>(emptyList()) }
 
     LaunchedEffect(state.savedMessage) {
         state.savedMessage?.let { snackbar.showSnackbar(it); vm.showSaved(null) }
@@ -307,6 +320,30 @@ fun DocumentScreen(
                             onClick = { vm.redo(); menuOpen = false },
                             leadingIcon = { Icon(Icons.AutoMirrored.Filled.Redo, null) },
                         )
+                        if (vm.sourceType == "couch" && state.doc != null) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("Rename") },
+                                leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
+                                onClick = { menuOpen = false; renameOpen = true },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Move") },
+                                leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                                onClick = {
+                                    menuOpen = false
+                                    scope.launch {
+                                        val app = com.connor.notes.NotesApp.get(context)
+                                        moveFolders = withContext(Dispatchers.IO) {
+                                            com.connor.notes.sync.NoteRenameMove.folders(
+                                                com.connor.notes.sync.listOrgFiles(app.notesDir).map { it.path }
+                                            )
+                                        }
+                                        moveOpen = true
+                                    }
+                                },
+                            )
+                        }
                     }
                 },
             )
@@ -425,6 +462,43 @@ fun DocumentScreen(
                 onDismiss = { refileMoving = null },
             )
         }
+    }
+
+    // Rename / move the open note. On success the note lives at a new path —
+    // replace this screen's destination so further edits hit the new file
+    // (onOpenNote pops the current entry), and toast what changed.
+    if (renameOpen) {
+        val sourcePath = vm.sourceArg
+        RenameDialog(
+            initialPath = sourcePath,
+            onExecute = { newPath ->
+                performRenameMove(com.connor.notes.NotesApp.get(context), sourcePath, newPath)
+            },
+            onDone = { outcome ->
+                renameOpen = false
+                if (outcome != null) {
+                    Toast.makeText(context, renameMoveConfirmation(outcome), Toast.LENGTH_LONG).show()
+                    onOpenNote(outcome.newPath)
+                }
+            },
+        )
+    }
+    if (moveOpen) {
+        val sourcePath = vm.sourceArg
+        MovePickerDialog(
+            notePath = sourcePath,
+            folders = moveFolders,
+            onExecute = { newPath ->
+                performRenameMove(com.connor.notes.NotesApp.get(context), sourcePath, newPath)
+            },
+            onDone = { outcome ->
+                moveOpen = false
+                if (outcome != null) {
+                    Toast.makeText(context, renameMoveConfirmation(outcome), Toast.LENGTH_LONG).show()
+                    onOpenNote(outcome.newPath)
+                }
+            },
+        )
     }
 
     pendingTimestamp?.let { ts ->

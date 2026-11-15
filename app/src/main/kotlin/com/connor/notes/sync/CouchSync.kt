@@ -252,6 +252,29 @@ class CouchSync internal constructor(
                 "sync_reconcile_local", mapOf("queued" to queued)
             )
         }
+        reconcilePendingDeletes()
+    }
+
+    /** Tombstone any tracked path whose local file is gone — the durable
+     *  completion of a rename/move ([renameMoveNote] deletes the old file
+     *  immediately but its server tombstone can fail while offline). Without
+     *  this the old doc would stay live on the server forever and the note
+     *  would fork into two live copies across devices. Mirrors the daemon's
+     *  `push_one` deletion semantics (the desktop sync daemon: file missing → tombstone).
+     *  Runs on [start] and every [pullOnce], so a tombstone that failed mid-op
+     *  is retried until it lands. */
+    private suspend fun reconcilePendingDeletes() {
+        for (path in state.paths()) {
+            if (localFile(path).exists()) continue
+            val skip = dirtyLock.withLock { path in pushing || path in localDirty }
+            if (skip) continue
+            try {
+                deletePush(path)
+                Log.i(TAG, "reconcileLocal: tombstoned tracked path with no local file: $path")
+            } catch (e: Exception) {
+                warn("reconcileLocal: delete push failed for $path", e)
+            }
+        }
     }
 
     private suspend fun loop() {
@@ -367,6 +390,75 @@ class CouchSync internal constructor(
 
     private fun pendingPushCount(): Int {
         return localDirty.size + pushing.size
+    }
+
+    /** Tombstone the server doc for [path] (soft delete, same schema as
+     *  the desktop sync daemon's delete-on-missing) and forget its state. Used by
+     *  [renameMoveNote]; offline failures leave the state in place so
+     *  [reconcilePendingDeletes] retries later. */
+    private suspend fun deletePush(path: String) {
+        dirtyLock.withLock {
+            pushTimers.remove(path)?.cancel()
+            localDirty.remove(path)
+        }
+        val st = state[path] ?: return
+        try {
+            client.put(st.id, st.rev, path, "", "", deleted = true)
+            state.forget(path)
+            refreshNoteCount()
+        } catch (e: RevConflictException) {
+            // Server moved on since our last sync — re-GET and retry once.
+            val current = runCatching { client.get(st.id) }.getOrNull()
+            if (current == null) {
+                // 404: the doc is already gone server-side; just drop the state.
+                state.forget(path)
+                refreshNoteCount()
+                return
+            }
+            try {
+                client.put(current.id, current.rev, path, "", "", deleted = true)
+                state.forget(path)
+                refreshNoteCount()
+            } catch (e2: Exception) {
+                warn("delete push retry failed for $path", e2)
+            }
+        }
+        // Network/offline failures propagate: the caller (renameMoveNote or
+        // reconcilePendingDeletes) logs and leaves the state in place so the
+        // tombstone is retried by the next reconcile pass.
+    }
+
+    /** Rename/move a note FILE through the app's ordinary write path and
+     *  update every other note's references to it. Conflict-checked before
+     *  anything is written (see [NoteRenameMove.execute]); on success the old
+     *  path is tombstoned on the server (immediately, or retried by
+     *  [reconcilePendingDeletes] while offline) and the new path rides the
+     *  normal debounced push. */
+    suspend fun renameMoveNote(oldPath: String, newPath: String): NoteRenameMove.Outcome {
+        val outcome = NoteRenameMove.execute(
+            notesDir = notesDir,
+            oldPath = oldPath,
+            newPathRaw = newPath,
+            writeNote = notesWriter(notesDir, this),
+            serverPathExists = { p ->
+                runCatching { client.getByPath(p)?.takeUnless { it.deleted } }
+                    .getOrNull() != null
+            },
+        )
+        try {
+            deletePush(oldPath)
+        } catch (e: Exception) {
+            warn("rename/move: tombstone push deferred for $oldPath", e)
+        }
+        com.connor.notes.telemetry.Telemetry.event(
+            if (outcome.sameFolder) "note_rename" else "note_move",
+            mapOf(
+                "from" to oldPath,
+                "to" to outcome.newPath,
+                "notes_updated" to outcome.updatedNotes.size,
+            ),
+        )
+        return outcome
     }
 
     private suspend fun flushPendingPushes() {

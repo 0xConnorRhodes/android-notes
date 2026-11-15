@@ -1,5 +1,48 @@
 #+title: notes changelog
 
+* 2026-11-15 Rename and move for note files, with store-wide reference updates
+<2026-11-15 Sat>
+
+Notes can now be renamed and moved as FILES, from two entry points:
+a long-press context menu on a note row in the files list (Rename /
+Move), and Rename / Move in the open note's overflow menu. A rename
+changes the file name only — the =.org= suffix is rendered outside the
+editable field and the note's bytes are never rewritten. Move opens a
+flat, searchable picker of every folder in the notes tree by full path
+(root, dn, mt, q, t, resources and its subfolders, recipes, …); the
+current folder is listed but not pickable, and a tap moves immediately.
+
+Both ops ride the ordinary write path: the moved/renamed file is written
+through =FileDataSource.write= (=pushLocal= → CouchDB), and every other
+note that references the old path is rewritten the same way. References
+are found in two forms: org file links whose target resolves (relative
+to the LINKING note's own folder, Emacs-style) to the old path get their
+target recomputed as the correct relative path to the new location
+(labels and =::*heading= suffixes preserved, =file:= spelling kept), and
+plain-text mentions of the old root-relative path (plus the bare file
+name when the folder didn't change) are replaced outside link spans —
+so labels are never touched and lookalike names (=zzz-x.org=,
+=dn/t/x.org=) are left alone. A toast after the op reports how many
+other notes had references updated.
+
+Conflicts block: if the target name already exists in the destination —
+locally, or server-side via the =by_path= view — the op is refused with
+the raw reason and nothing anywhere is written (verified byte-identical
+in tests).
+
+Engine =NoteRenameMove= is pure JVM (16 cases covering both entry
+points' shared op, cross-tree moves, both link forms from a =dn=/ daily
+into =t/=, same-folder links, plain-text mentions, conflict blocks);
+=scripts/android-e2e/notes/rename-move.sh= drives both entry points on
+device and verifies the on-disk rewrites, folded and unfolded on the
+fold AVD (plus two fold/unfold cycles) and on the phone AVD with the
+near-square override.
+
+Offline note: the old path's server doc is tombstoned with the same
+soft-delete schema the daemon uses; if that push fails while offline,
+=reconcileLocal= now tombstones tracked paths whose local file is gone,
+so the tombstone retries until it lands instead of forking the note.
+
 * 2026-11-13 Back from a note returns to the list that opened it
 <2026-11-13 Fri>
 

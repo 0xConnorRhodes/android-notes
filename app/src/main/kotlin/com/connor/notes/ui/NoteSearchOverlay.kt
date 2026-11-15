@@ -5,6 +5,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.DriveFileRenameOutline
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -181,28 +187,60 @@ private fun OverlayHint(msg: String) {
 }
 
 /** One note row in a list: file icon, display name, "path · modified". Shared
- *  by the files screen and the note-search overlay so both stay in lockstep. */
+ *  by the files screen and the note-search overlay so both stay in lockstep.
+ *
+ *  When [onRename]/[onMove] are non-null (files screen), a long-press opens a
+ *  context menu with Rename and Move; the overlay stays tap-only. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun NoteRow(
     entry: NoteEntry,
     df: SimpleDateFormat,
     onOpenNote: (String) -> Unit,
+    onRename: ((String) -> Unit)? = null,
+    onMove: ((String) -> Unit)? = null,
 ) {
-    ListItem(
-        headlineContent = {
-            Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        },
-        supportingContent = {
-            Text(
-                entry.path + " · " + df.format(Date(entry.modified)),
-                style = MaterialTheme.typography.bodySmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        leadingContent = { Icon(Icons.Filled.Description, null) },
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onOpenNote(entry.path) },
-    )
+    var menuOpen by remember { mutableStateOf(false) }
+    Box {
+        ListItem(
+            headlineContent = {
+                Text(entry.displayName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            supportingContent = {
+                Text(
+                    entry.path + " · " + df.format(Date(entry.modified)),
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingContent = { Icon(Icons.Filled.Description, null) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (onRename != null || onMove != null) {
+                        Modifier.combinedClickable(
+                            onClick = { onOpenNote(entry.path) },
+                            onLongClick = { menuOpen = true },
+                        )
+                    } else {
+                        Modifier.clickable { onOpenNote(entry.path) }
+                    }
+                ),
+        )
+        if (onRename != null || onMove != null) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                DropdownMenuItem(
+                    text = { Text("Rename") },
+                    leadingIcon = { Icon(Icons.Filled.DriveFileRenameOutline, null) },
+                    onClick = { menuOpen = false; onRename?.invoke(entry.path) },
+                )
+                DropdownMenuItem(
+                    text = { Text("Move") },
+                    leadingIcon = { Icon(Icons.Filled.DriveFileMove, null) },
+                    onClick = { menuOpen = false; onMove?.invoke(entry.path) },
+                )
+            }
+        }
+    }
 }
