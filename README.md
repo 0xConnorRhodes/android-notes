@@ -26,3 +26,13 @@ Replicates against the same `notes` CouchDB database used by the
 `the desktop sync daemon` daemon (`device: phone-1`). Telemetry/crash
 reports go to a separate `the_diagnostics_record` DB. Credentials are
 injected via `BuildConfig` (see `app/build.gradle.kts`, gitignored).
+
+### Deletes
+
+A deleted note stays in the database as a tombstone holding its last
+content. The app removes its local copy when a tombstone arrives and
+never re-uploads a stale local copy over one. If you edit a note on
+this device after it was deleted elsewhere, the delete wins and the
+note stays deleted, but your edit is preserved in the tombstone's
+content on the server instead of being lost. A note with a previously
+deleted name comes back only when you explicitly create it again.
