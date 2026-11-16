@@ -19,6 +19,11 @@
 # deliberately NOT created: this scenario is ABOUT sync.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
+# Debug: lib.sh runs set -euo pipefail, which turns any unprotected failing
+# command into a silent exit — surface the exact failing line and code.
+trap 'echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND" >&2' ERR
+trap 'rc=$?; echo "e2e: scenario exit rc=$rc" >&2; exit $rc' EXIT
+
 PKG="${E2E_PKG:-com.connor.notes}"
 FORGE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
 COUCH_BASE="https://db.example.com/notes-e2e"
