@@ -38,7 +38,14 @@ android {
         // CouchDB sync credentials — same `notes` database as the the desktop sync daemon
         // daemon. Password is sops couchdb/adminPassword, baked in at build time.
         buildConfigField("String", "COUCH_URL", "\"https://db.example.com\"")
-        buildConfigField("String", "COUCH_DB", "\"notes\"")
+        // e2e builds (-Papp.e2e=true, set by scripts/android-e2e) point at the
+        // scratch `notes-e2e` database so scenarios can exercise real sync
+        // without touching production notes; -Papp.couchDb overrides. The
+        // release/default build stays on "notes".
+        val couchDb = providers.gradleProperty("app.couchDb")
+            .orElse(providers.gradleProperty("app.e2e").map { "notes-e2e" })
+            .getOrElse("notes")
+        buildConfigField("String", "COUCH_DB", "\"$couchDb\"")
         buildConfigField("String", "COUCH_USER", "\"connor\"")
         buildConfigField(
             "String",
@@ -97,6 +104,12 @@ android {
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+    // JVM unit tests: android.util.Log etc. return defaults instead of
+    // throwing, and the REAL org.json artifact shadows the android.jar stub
+    // so CouchClient's JSON parsing is exercisable without an emulator
+    // (CouchSyncTombstoneTest drives the tombstone guards against a fake
+    // OkHttp interceptor).
+    testOptions { unitTests.isReturnDefaultValues = true }
 }
 
 dependencies {
@@ -138,4 +151,6 @@ dependencies {
     // Modus palette contrast tests use Compose Color on the JVM.
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-graphics")
+    // Real org.json for JVM tests (the android.jar stub throws/returns nulls).
+    testImplementation("org.json:json:20240303")
 }

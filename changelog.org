@@ -26,6 +26,33 @@ Green on the pooled fold AVD (unfolded inner 2076x2152, folded cover
 + near-square override), all existing rename/move disk assertions
 unchanged and passing.
 
+* 2026-11-15 Zombie-note fix: tombstones win on every sync path
+<2026-11-15 Sat>
+
+Fixed the class of bug behind the 2026-11-15 =example-note.org= zombie: a
+server-side deletion (or a rename's delete + create) that reached the
+phone late could be overwritten by the phone's stale local copy, which
+PUT =deleted:false= back over the tombstone and resurrected the deleted
+note on every peer. Settled policy, now enforced at every path: a
+deletion stays as a =deleted:true= tombstone forever (never
+hard-deleted, never purged); the delete wins an edit-vs-delete race and
+the losing edit is preserved INSIDE the tombstone document (plus a local
+=.conflict= snapshot) so nothing is silently lost; only an explicit
+create (note-create dialog, daily-note shortcut, rename/move target)
+supersedes a tombstone; a stale sync push never flips =deleted= back to
+=false=.
+
+On the push side, =adoptExisting= and =putWithMerge='s 409 branch now
+honor =NoteDoc.deleted=: a stale copy at a tombstoned path is removed
+instead of pushed (telemetry: =sync_neutralized_stale_copy=), and an
+un-pushed divergent edit is preserved into the tombstone before the file
+goes. =handleRemoteDelete= also preserves a racing edit inside the
+tombstone doc. =parseChanges= no longer drops CouchDB hard-delete
+tombstone bodies (no =type= field) while advancing the watermark past
+them. =deletePush= stores the note's last synced content in the tombstone
+(same schema as notes-syncd), so peers can compare. A one-pass reconcile
+bump (version 2) mops up any zombie copy already sitting on a phone.
+
 * 2026-11-15 Rename and move for note files, with store-wide reference updates
 <2026-11-15 Sat>
 
