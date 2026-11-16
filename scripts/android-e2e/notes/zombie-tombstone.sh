@@ -256,6 +256,21 @@ sys.exit("no exact node: " + target)
     adb_e shell input tap $c
 }
 
+editor_open() { # true while an EditText (the EditorScreen) is on screen
+    e2e_dump | grep -q 'class="android.widget.EditText"'
+}
+
+back_until_editor_closed() { # MAX_TRIES — BACK until the editor is gone
+    local i
+    for i in $(seq 1 "${1:-6}"); do
+        editor_open || return 0
+        adb_e shell input keyevent KEYCODE_BACK
+        sleep 2
+    done
+    echo "e2e: FAIL — editor still open after $1 backs" >&2
+    exit 1
+}
+
 # Screenshot the display the app is actually on (fold AVDs expose two).
 shot() { # NAME
     local name="$1"
@@ -430,7 +445,7 @@ rename me
     sleep 3                       # editor opens directly on the blank note
     adb_e shell "input text '* RECREATED HEAD recreated body new'"
     sleep 2
-    press_back                       # editor close → flush + push (supersede)
+    back_until_editor_closed 6       # editor close → flush + push (supersede)
     # Back lands on the document view; leave via its top-bar Back arrow
     # (content-desc "Back") to reach the home list. If the editor popped
     # straight home there is no Back arrow — just wait for the header.
@@ -468,7 +483,7 @@ rename me
     shot "${tag}-02d-race-consumed"
     # Close the editor: the close-flush rewrites the local file (the exact
     # pstack mechanism) — the push must be neutralized, not resurrect.
-    press_back
+    back_until_editor_closed 6
     wait_file_gone "$RACE.org" 30
     assert_doc_deleted zzid-race
     assert_doc_content_has zzid-race "RACING EDIT offline"
