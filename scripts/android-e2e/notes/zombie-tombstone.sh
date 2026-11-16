@@ -269,6 +269,23 @@ editor_open() { # true while an EditText (the EditorScreen) is on screen
     e2e_dump | grep -q 'class="android.widget.EditText"'
 }
 
+tap_edittext() { # focus the editor's text area (non-empty notes do not autofocus)
+    local c
+    c=$(e2e_dump | python3 -c '
+import re, sys
+xml = sys.stdin.read()
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    if "EditText" in tag:
+        bm = re.search(r"bounds=.\[(\d+),(\d+)\]\[(\d+),(\d+)\]", tag)
+        if bm:
+            x1, y1, x2, y2 = map(int, bm.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            sys.exit(0)
+sys.exit("no EditText")
+') && adb_e shell input tap $c
+}
+
 back_until_editor_closed() { # MAX_TRIES — BACK until the editor is gone
     local i
     for i in $(seq 1 "${1:-6}"); do
@@ -500,6 +517,8 @@ rename me
     e2e_wait_text "race body original" 15
     airplane enable
     sleep 2
+    tap_edittext                     # focus the editor text area
+    sleep 1
     adb_e shell "input text '* RACING EDIT offline'"
     sleep 4                          # editor autosave (500ms) writes the file; the push fails offline
     e2e_assert_text "RACING EDIT offline"   # the edit is in the editor buffer
