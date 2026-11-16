@@ -431,12 +431,14 @@ rename me
     adb_e shell "input text '* RECREATED HEAD recreated body new'"
     sleep 2
     press_back                       # editor close → flush + push (supersede)
-    # Back from the editor lands on the document view (its top bar shows the
-    # note name); back again reaches the home list.
-    if e2e_text_on_screen "RECREATED HEAD"; then
+    # Back from the editor lands on the document view (top bar shows the
+    # note name); back again reaches the home list. Gate on the home
+    # header — dump-text probes of the rendered note are flaky.
+    if ! e2e_text_on_screen "Notes"; then
         press_back
     fi
-    wait_row "$TOMB" 20
+    e2e_wait_text "Notes" 15
+    wait_row "$TOMB" 10
     wait_until 30 assert_doc_live zzid-tomb
     assert_doc_content_has zzid-tomb "RECREATED HEAD"
     assert_doc_content_lacks zzid-tomb "ZOMBIE-A HEAD"
