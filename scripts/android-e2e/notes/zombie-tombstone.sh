@@ -19,13 +19,11 @@
 # deliberately NOT created: this scenario is ABOUT sync.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-# Debug: lib.sh runs set -euo pipefail, which turns any unprotected failing
-# command into a silent exit — surface the exact failing line and code.
-# set -E makes the ERR trap fire inside functions (and shows whether the
-# emulator went offline, which adb reports as status 255).
+# Debug aid: lib.sh runs set -euo pipefail, which turns any unprotected
+# failing command into a silent exit. Keep the ERR trap (with -E so it fires
+# inside functions) — it is silent while everything passes.
 set -E
 trap 'rc=$?; echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND rc=$rc" >&2; adb_e devices >> "$E2E_OUT/err-devices.log" 2>&1 || true' ERR
-trap 'rc=$?; echo "e2e: scenario exit rc=$rc" >&2; exit $rc' EXIT
 
 PKG="${E2E_PKG:-com.connor.notes}"
 FORGE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
