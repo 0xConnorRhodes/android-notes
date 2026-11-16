@@ -431,6 +431,11 @@ rename me
     adb_e shell "input text '* RECREATED HEAD recreated body new'"
     sleep 2
     press_back                       # editor close → flush + push (supersede)
+    # Back from the editor lands on the document view (its top bar shows the
+    # note name); back again reaches the home list.
+    if e2e_text_on_screen "RECREATED HEAD"; then
+        press_back
+    fi
     wait_row "$TOMB" 20
     wait_until 30 assert_doc_live zzid-tomb
     assert_doc_content_has zzid-tomb "RECREATED HEAD"
