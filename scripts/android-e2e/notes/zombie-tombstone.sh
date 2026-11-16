@@ -161,7 +161,8 @@ wait_until() { # SECONDS CMD [ARGS...] — poll until the command exits 0
         if "$@" >/dev/null 2>&1; then return 0; fi
         sleep 1
     done
-    return 1
+    echo "e2e: FAIL — timed out (${1}s) waiting for: $*" >&2
+    exit 1
 }
 
 doc_content_has() { # DOC_ID SUBSTRING — rc 0/1, retryable (for wait_until)
@@ -370,7 +371,22 @@ wait_row_gone() { # NAME TIMEOUT — row no longer on screen
     exit 1
 }
 
-airplane() { adb_e shell cmd connectivity airplane-mode "$1" >/dev/null; }
+airplane() { # enable|disable — verify the state actually took
+    local want got i
+    case "$1" in enable) want=1 ;; disable) want=0 ;; esac
+    for i in $(seq 1 15); do
+        adb_e shell cmd connectivity airplane-mode "$1" >/dev/null
+        sleep 1
+        got=$(adb_e shell cmd connectivity airplane-mode query 2>/dev/null | tr -dc '0-9')
+        [ "$got" = "$want" ] && return 0
+    done
+    echo "e2e: FAIL — airplane mode did not $1 (query=$got)" >&2
+    exit 1
+}
+
+sync_logcat() { # NAME — dump CouchSync's logcat lines into the artifacts
+    adb_e logcat -d -s CouchSync:* > "$E2E_OUT/couchsync-$1.log" 2>&1 || true
+}
 
 # ======================================================================
 # One full pass over every scenario. Fresh app + DB each time.
@@ -473,13 +489,16 @@ rename me
     airplane enable
     sleep 2
     adb_e shell "input text '* RACING EDIT offline'"
-    sleep 2                          # debounced push fires and fails offline
+    sleep 4                          # editor autosave (500ms) writes the file; the push fails offline
+    e2e_assert_text "RACING EDIT offline"   # the edit is in the editor buffer
+    sync_logcat before-race
     tombstone_note zzid-race "$RACE.org" "$RACE_BODY"
     airplane disable
     # Tombstone consumed → losing edit preserved in the tombstone doc.
-    wait_until 45 doc_content_has zzid-race "RACING EDIT offline"
+    wait_until 60 doc_content_has zzid-race "RACING EDIT offline"
     assert_doc_content_has zzid-race "RACING EDIT offline"
     assert_doc_deleted zzid-race
+    sync_logcat after-race
     shot "${tag}-02d-race-consumed"
     # Close the editor: the close-flush rewrites the local file (the exact
     # pstack mechanism) — the push must be neutralized, not resurrect.
