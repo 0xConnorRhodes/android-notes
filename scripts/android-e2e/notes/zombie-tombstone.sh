@@ -431,11 +431,11 @@ rename me
     adb_e shell "input text '* RECREATED HEAD recreated body new'"
     sleep 2
     press_back                       # editor close → flush + push (supersede)
-    # Back from the editor lands on the document view (top bar shows the
-    # note name); back again reaches the home list. Gate on the home
-    # header — dump-text probes of the rendered note are flaky.
-    if ! e2e_text_on_screen "Notes"; then
-        press_back
+    # Back lands on the document view; leave via its top-bar Back arrow
+    # (content-desc "Back") to reach the home list. If the editor popped
+    # straight home there is no Back arrow — just wait for the header.
+    if e2e_wait_text "Back" 5; then
+        tap_exact "Back"
     fi
     e2e_wait_text "Notes" 15
     wait_row "$TOMB" 10
