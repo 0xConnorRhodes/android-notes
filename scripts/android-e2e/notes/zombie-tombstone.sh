@@ -380,15 +380,19 @@ wait_row_gone() { # NAME TIMEOUT — row no longer on screen
 }
 
 airplane() { # enable|disable — verify the state actually took
+    # (cmd connectivity airplane-mode has no "query" subcommand on API 35;
+    # read the setting instead — adb exit codes must be defused or set -e
+    # kills the scenario silently.)
     local want got i
     case "$1" in enable) want=1 ;; disable) want=0 ;; esac
-    for i in $(seq 1 15); do
-        adb_e shell cmd connectivity airplane-mode "$1" >/dev/null
+    for i in $(seq 1 20); do
+        adb_e shell cmd connectivity airplane-mode "$1" >/dev/null 2>&1 || true
         sleep 1
-        got=$(adb_e shell cmd connectivity airplane-mode query 2>/dev/null | tr -dc '0-9')
+        got=$(adb_e shell settings get global airplane_mode_on 2>/dev/null || true)
+        got=$(echo "$got" | tr -dc '0-9')
         [ "$got" = "$want" ] && return 0
     done
-    echo "e2e: FAIL — airplane mode did not $1 (query=$got)" >&2
+    echo "e2e: FAIL — airplane mode did not $1" >&2
     exit 1
 }
 
