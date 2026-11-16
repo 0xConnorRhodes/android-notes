@@ -21,7 +21,10 @@
 
 # Debug: lib.sh runs set -euo pipefail, which turns any unprotected failing
 # command into a silent exit — surface the exact failing line and code.
-trap 'echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND" >&2' ERR
+# set -E makes the ERR trap fire inside functions (and shows whether the
+# emulator went offline, which adb reports as status 255).
+set -E
+trap 'rc=$?; echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND rc=$rc" >&2; adb_e devices >> "$E2E_OUT/err-devices.log" 2>&1 || true' ERR
 trap 'rc=$?; echo "e2e: scenario exit rc=$rc" >&2; exit $rc' EXIT
 
 PKG="${E2E_PKG:-com.connor.notes}"
@@ -259,7 +262,7 @@ sys.exit("no exact node: " + target)
         sleep 1
     done
     [ "$ok" = 0 ] || { echo "e2e: FAIL — no exact node after retries: $1" >&2; exit 1; }
-    adb_e shell input tap $c
+    adb_e shell input tap $c || { echo "e2e: FAIL — tap failed for $1" >&2; exit 1; }
 }
 
 editor_open() { # true while an EditText (the EditorScreen) is on screen
