@@ -235,20 +235,9 @@ class CouchClient(
             var deleted = e.optBoolean("deleted", false)
             var doc: NoteDoc? = null
             if (docJson != null) {
-                if (docJson.optString("type") != "note") {
-                    // A CouchDB hard-delete tombstone body ({_id,_rev,_deleted:
-                    // true}) carries no "type" field. Dropping the entry here
-                    // advanced the watermark past the deletion without ever
-                    // applying it — the same type-gate bug the desktop sync daemon had
-                    // (see apps/the desktop sync daemon/learnings/server-side-deletes-
-                    // never-reached-disk.md). Deliver it as a doc-less deleted
-                    // entry; applyChanges resolves the path from state.
-                    if (!docJson.optBoolean("_deleted", false) && !deleted) continue
-                    doc = null
-                } else {
-                    doc = parseNote(docJson)
-                    deleted = doc?.deleted ?: deleted
-                }
+                if (docJson.optString("type") != "note") continue
+                doc = parseNote(docJson)
+                deleted = doc?.deleted ?: deleted
             }
             entries += ChangeEntry(
                 seq = e.optString("seq", ""),

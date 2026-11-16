@@ -1,31 +1,30 @@
 #+title: notes changelog
 
-* 2026-11-15 Zombie-note fix: tombstones win on every sync path
-<2026-11-15 Sat>
+* 2026-11-16 Move picker opens with the search field focused and the keyboard up
+<2026-11-16 Sun>
 
-Fixed the class of bug behind the 2026-11-15 =example-note.org= zombie: a
-server-side deletion (or a rename's delete + create) that reached the
-phone late could be overwritten by the phone's stale local copy, which
-PUT =deleted:false= back over the tombstone and resurrected the deleted
-note on every peer. Settled policy, now enforced at every path: a
-deletion stays as a =deleted:true= tombstone forever (never
-hard-deleted, never purged); the delete wins an edit-vs-delete race and
-the losing edit is preserved INSIDE the tombstone document (plus a local
-=.conflict= snapshot) so nothing is silently lost; only an explicit
-create (note-create dialog, daily-note shortcut, rename/move target)
-supersedes a tombstone; a stale sync push never flips =deleted= back to
-=false=.
+The move destination picker now autofocuses its search field and raises
+the soft keyboard the moment it opens, so typing to filter the folder
+list starts immediately — no tap on the field first. OrgEditor's
+existing autoFocus pattern (FocusRequester.requestFocus +
+SoftwareKeyboardController.show); the picker is one shared composable,
+so the files-list long-press and the open note's overflow menu behave
+identically.
 
-On the push side, =adoptExisting= and =putWithMerge='s 409 branch now
-honor =NoteDoc.deleted=: a stale copy at a tombstoned path is removed
-instead of pushed (telemetry: =sync_neutralized_stale_copy=), and an
-un-pushed divergent edit is preserved into the tombstone before the file
-goes. =handleRemoteDelete= also preserves a racing edit inside the
-tombstone doc. =parseChanges= no longer drops CouchDB hard-delete
-tombstone bodies (no =type= field) while advancing the watermark past
-them. =deletePush= stores the note's last synced content in the tombstone
-(same schema as notes-syncd), so peers can compare. A one-pass reconcile
-bump (version 2) mops up any zombie copy already sitting on a phone.
+=scripts/android-e2e/notes/rename-move.sh= now asserts, at BOTH entry
+points and in every posture, that the picker's field is focused and the
+IME is shown before any interaction (per-entry-point screenshots). The
+IME check polls =dumpsys input_method= ON the device in one shell call:
+host-side adb round-trips under a loaded box lag the real IME state by
+minutes, and the pooled runner's read-only overlays cold-start Gboard
+every run (see $home_repo/apps/android/learnings/e2e-ime-assertions-poll-on-device.md).
+The scenario also primes the keyboard once per flow through the app's
+own list search.
+
+Green on the pooled fold AVD (unfolded inner 2076x2152, folded cover
+1080x2424, two fold/unfold cycles) and the pooled phone AVD (1080x2340
++ near-square override), all existing rename/move disk assertions
+unchanged and passing.
 
 * 2026-11-15 Rename and move for note files, with store-wide reference updates
 <2026-11-15 Sat>

@@ -134,6 +134,52 @@ ime_shown() {
     adb_e shell dumpsys input_method 2>/dev/null | tr -d '\r' | grep -q 'mInputShown=true'
 }
 
+# True when the dump contains an EditText with focused="true" (the picker's
+# search field; Compose Dialog dumps contain only the dialog window, so no
+# collision with nodes behind it). Per-line greps: attribute order in the
+# dump is not guaranteed (see lib.sh).
+search_field_focused() {
+    e2e_dump | grep 'class="android.widget.EditText"' | grep -q 'focused="true"'
+}
+
+# The keyboard may cover list rows that the next steps tap — drop it without
+# dismissing the dialog: BACK while the IME is shown hides only the keyboard.
+dismiss_ime() {
+    if ime_shown; then adb_e shell input keyevent KEYCODE_BACK; fi
+    wait_ime_hidden
+}
+
+# The IME connection lags the dialog's composition — and on a freshly booted
+# pooled emulator Gboard cold-starts every run (no snapshot survives; read-only
+# multi-instance overlays), so poll generously before declaring the keyboard
+# missing. Polls ON-DEVICE in one shell call: host-side adb round-trips under
+# a loaded box (several pool emulators at once) are slower than the check.
+# Warm case returns in ~1s; the 90s budget covers a cold Gboard start.
+wait_ime_shown() {
+    adb_e shell 'for i in $(seq 1 180); do dumpsys input_method 2>/dev/null | grep -q mInputShown=true && echo SHOWN && exit 0; sleep 0.5; done; echo NEVER' | tr -d '\r' | grep -q SHOWN
+}
+
+# The picker must arrive pre-focused: search field focused AND the IME up,
+# with no tap first. Both entry points (files-list long-press and the open
+# note's menu) open the same composable, so both are asserted.
+assert_picker_autofocus() { # SHOT_NAME
+    e2e_wait_text "Search folders" 10
+    search_field_focused || {
+        echo "e2e: FAIL — move picker search field is not focused on open" >&2
+        e2e_dump > "$E2E_OUT/fail-picker-focus.xml" || true
+        exit 1
+    }
+    wait_ime_shown || {
+        echo "e2e: FAIL — soft keyboard not shown when the move picker opened" >&2
+        e2e_dump > "$E2E_OUT/fail-picker-ime.xml" || true
+        adb_e shell dumpsys input_method > "$E2E_OUT/fail-picker-ime-dumpsys.txt" 2>&1 || true
+        adb_e shell dumpsys window > "$E2E_OUT/fail-picker-window.txt" 2>&1 || true
+        exit 1
+    }
+    shot "$1"
+    dismiss_ime
+}
+
 wait_ime_hidden() {
     local i
     for i in 1 2 3 4 5 6 7 8; do
@@ -278,6 +324,16 @@ run_flow() { # TAG
     local tag="$1"
     reset_seed
     launch_home
+    # Warm Gboard: on a freshly booted emulator the FIRST IME connection can
+    # take 30s+ (cold app start under load), which would otherwise make the
+    # picker's autofocus assertions measure a cold start. Raise and drop the
+    # keyboard once through the app's own list search.
+    e2e_tap_text "Search"
+    e2e_wait_text "Search notes" 10
+    sleep 1
+    dismiss_ime
+    e2e_tap_text "Close search"
+    e2e_wait_text "New note" 10
     e2e_wait_text "Notes" 20
     e2e_assert_below_status_bar "Notes"
     shot "${tag}-01-root-list"
@@ -292,6 +348,19 @@ run_flow() { # TAG
     e2e_wait_text "Rename" 10
     e2e_assert_text "Move"
     shot "${tag}-03-longpress-menu"
+    # Entry point (a): Move straight from the list menu — picker must be
+    # pre-focused (field focused + keyboard up) with no tap first.
+    e2e_tap_text "Move"
+    e2e_wait_text "Move note" 10
+    e2e_assert_text "(current folder)"
+    assert_picker_autofocus "${tag}-03b-list-move-picker-focus"
+    e2e_tap_text "Close move picker"
+    sleep 1
+    e2e_wait_text "$TARGET" 10
+    e2e_wait_text "$SIBLING" 10
+    # Back to the menu for the rename flow.
+    long_press_row "$TARGET"
+    e2e_wait_text "Rename" 10
     e2e_tap_text "Rename"
 
     # ---- rename dialog: name prefilled, .org fixed outside the field ----
@@ -332,6 +401,7 @@ run_flow() { # TAG
     e2e_tap_text "Move"
 
     # Flat picker: every folder by full path; current folder not pickable.
+    # Opens pre-focused: field focused + keyboard up (entry point b).
     e2e_wait_text "Move note" 10
     e2e_assert_text "Root"
     e2e_assert_text "dn"
@@ -339,7 +409,7 @@ run_flow() { # TAG
     e2e_assert_text "t"
     e2e_assert_text "(current folder)"
     e2e_assert_below_status_bar "Move note"
-    shot "${tag}-09-move-picker"
+    assert_picker_autofocus "${tag}-09-move-picker"
     e2e_tap_text "q"
     sleep 1
     toast_seen "Moved to q" || true
