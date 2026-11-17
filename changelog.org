@@ -1,5 +1,34 @@
 #+title: notes changelog
 
+* 2026-11-16 Dictated text can no longer be reverted mid-insert by the keyboard
+<2026-11-16 Sun>
+
+Dictation apps that insert text all at once through the accessibility
+set-text action (the dictation driver, and other inserters built the same way)
+occasionally landed at a stale cursor position or vanished entirely:
+whichever keyboard was active re-committed its pre-edit snapshot of the
+buffer a few milliseconds after the insertion, reverting the dictated
+text and leaving the caret mid-word, so the NEXT dictation spliced
+itself into unrelated text (seen in a screen recording as a transcript
+landing inside a YouTube URL).
+
+The editor now recognizes that keyboard echo — it always arrives as an
+edit whose text is byte-identical to the buffer from immediately before
+the change that was just applied, within a second — and refuses it,
+keeping the applied insertion and its caret. Compose's EditProcessor is
+reset to the kept value on the next recomposition and the keyboard
+resyncs, which is the same feed-back-a-different-value pattern the
+list-continuation Enter handling already uses. A
+=ime_echo_revert_rejected= telemetry event fires on every rejection so
+the underlying keyboard behavior stays observable.
+
+Verified end to end on the AVD with real the dictation driver dictations
+(fixture audio through Groq): before the fix, dictations reverted,
+landed mid-word ("Some intro text f|or the repro note") or no-oped;
+after, 26 consecutive dictations across the phone AVD (fullscreen and
+freeform floating window) and the fold AVD (folded and unfolded) every
+one landed exactly at the caret, consecutive, no text mangled.
+
 * 2026-11-16 Move picker opens with the search field focused and the keyboard up
 <2026-11-16 Sun>
 
