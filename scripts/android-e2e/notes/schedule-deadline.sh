@@ -34,14 +34,14 @@ seed_note() {
     tmp=$(mktemp)
     cat > "$tmp" <<'ORG'
 #+title: Sched E2E
-* bare heading
+* sd bare
 some body
-* TODO keyword kept
+* sd keyword kept
 some body
-* TODO planned task
+* sd planned task
 SCHEDULED: <2026-01-05 Mon 09:30 +1w>
 body under planned
-* closed task
+* sd closed
 DEADLINE: <2026-01-10 Fri -3d>  CLOSED: [2026-01-02 Thu 08:00]
 ORG
     b64=$(base64 -w0 "$tmp")
@@ -283,7 +283,7 @@ open_note() { # from wherever the app is, land on the seeded document
     local mx my
     read -r mx my <<< "$(row_center "Sched E2E")"
     adb_e shell input tap "$mx" "$my"
-    e2e_wait_text "bare heading" 20
+    e2e_wait_text "sd bare" 20
 }
 
 # ===========================================================================
@@ -322,10 +322,10 @@ sleep 2
 
 open_note
 shot_this_display 01-doc-folded
-assert_line "* bare heading" "seed intact: bare heading" 1
+assert_line "* sd bare" "seed intact: bare heading" 1
 
 # Menu shows Schedule next to Refile on a bare heading.
-open_schedule_menu "bare heading"
+open_schedule_menu "sd bare"
 e2e_assert_text "Refile" 5
 shot_this_display 02-menu-folded
 tap_retry "Schedule" "open_schedule_menu bare heading"
@@ -362,7 +362,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>  DEADLINE: <$YEAR-$MONTH-$PICK
 
 # Side switch preserves the OTHER pick while editing: reopen, switch to
 # Deadline, change nothing, switch back — scheduled still prefilled.
-open_schedule_overlay "bare heading"
+open_schedule_overlay "sd bare"
 e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
 e2e_tap_text "Deadline"
 sleep 1
@@ -381,18 +381,18 @@ sleep 2
 assert_line "DEADLINE: <$YEAR-$MONTH-$PICK $DOW 09:30 -5d>" "deadline time written" 1
 
 # TODO keyword KEPT on an already-keyworded heading.
-open_schedule_overlay "keyword kept"
+open_schedule_overlay "sd keyword"
 e2e_tap_text_substring "Pick date"
 e2e_wait_text "OK" 10
 pick_day_via_calendar "$PICK2"
 e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" 10
 tap_retry "Insert"
 sleep 2
-assert_line "* TODO keyword kept" "existing TODO keyword kept" 1
+assert_line "* sd keyword kept" "existing TODO keyword kept" 1
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" "scheduled written under keyworded heading" 1
 
 # Date change preserves time + repeater (planned task: 09:30 +1w).
-open_schedule_overlay "planned task"
+open_schedule_overlay "sd planned"
 e2e_assert_text "09:30 +1w" 10
 shot_this_display 07-overlay-prefilled-folded
 e2e_tap_text_substring "Pick date"
@@ -403,7 +403,7 @@ sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater preserved on date change" 1
 
 # CLOSED preserved; deadline date changed, -3d carried via prefill.
-open_schedule_overlay "closed task"
+open_schedule_overlay "sd closed"
 e2e_tap_text "Deadline"
 sleep 1
 e2e_assert_text "DEADLINE: <2026-01-10 Fri -3d>" 10
@@ -423,13 +423,13 @@ wait_size "2076x2152"
 sleep 3
 
 # The activity recreates on the posture change; make sure the doc is showing.
-if ! row_bounds "bare heading" >/dev/null 2>&1; then
+if ! row_bounds "sd bare" >/dev/null 2>&1; then
     open_note
 fi
-e2e_wait_text "bare heading" 10
+e2e_wait_text "sd bare" 10
 shot_this_display 09-doc-unfolded
 
-open_schedule_overlay "planned task"
+open_schedule_overlay "sd planned"
 shot_this_display 10-overlay-unfolded
 e2e_tap_text_substring "Pick date"
 e2e_wait_text "OK" 10
@@ -456,10 +456,10 @@ wait_size "1080x2424"
 sleep 2
 
 # App alive after the cycles (no crash from any recreate).
-if ! row_bounds "bare heading" >/dev/null 2>&1; then
+if ! row_bounds "sd bare" >/dev/null 2>&1; then
     open_note
 fi
-e2e_wait_text "bare heading" 10
+e2e_wait_text "sd bare" 10
 shot_this_display 13-doc-folded-after-cycles
 
 echo "e2e: schedule-deadline PASS"
