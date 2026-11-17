@@ -184,7 +184,7 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
         e2e_wait_text "2026" 5 || true   # month header → calendar settled
         sleep 1
         tap_desc "$iso" || { sleep 1; continue; }
-        if e2e_wait_text "$prefix <$iso" 8; then return 0; fi
+        if e2e_wait_text "$prefix: <$iso" 8; then return 0; fi
         sleep 1
     done
     echo "e2e: could not pick date $iso" >&2
