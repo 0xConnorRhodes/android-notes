@@ -179,9 +179,7 @@ pick_date_iso() { # ISO_DATE — open the calendar and tap the day cell
         tap_desc "Pick date" || { sleep 1; continue; }
         sleep 1
         if tap_desc "$iso"; then
-            sleep 1
-            tap_desc "Pick date" || true   # collapse the calendar again
-            sleep 1
+            sleep 1.5   # the app folds the calendar away on pick
             return 0
         fi
         sleep 1
@@ -362,18 +360,18 @@ shot_this_display 03-overlay-scheduled-empty-folded
 # Pick the date via the calendar; preview shows the date-only line.
 pick_date_iso "$YEAR-$MONTH-$PICK"
 sleep 1
-e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
+e2e_wait_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
 shot_this_display 04-overlay-scheduled-picked-folded
 
 # Switch to Deadline: the scheduled pick must survive the side switch.
 e2e_tap_text "Deadline"
 sleep 1
-e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
+e2e_wait_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
 e2e_assert_text "Warning days" 5
 
 # Warning days: -5d, and the computed warning-start preview.
 set_warning_days 5
-e2e_assert_text "Warning starts" 10
+e2e_wait_text "Warning starts" 10
 shot_this_display 05-overlay-deadline-folded
 
 # One Insert writes both.
@@ -406,7 +404,7 @@ assert_line "DEADLINE: <$YEAR-$MONTH-$PICK $DOW 09:30 -5d>" "deadline time writt
 # TODO keyword KEPT on an already-keyworded heading.
 open_schedule_overlay "sd keyword"
 pick_date_iso "$YEAR-$MONTH-$PICK2"
-e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" 10
+e2e_wait_text "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" 10
 tap_retry "Insert"
 sleep 2
 assert_line "* sd keyword kept" "existing TODO keyword kept" 1

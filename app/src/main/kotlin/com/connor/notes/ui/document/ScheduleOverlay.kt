@@ -194,6 +194,10 @@ fun ScheduleOverlay(
                     onPick = { d ->
                         setState(state.copy(date = d))
                         calendarMonth = YearMonth.from(d)
+                        // Fold the calendar away: the picked date shows in the
+                        // date row and the time/warning/preview/Insert come up
+                        // into view instead of sitting below the sheet fold.
+                        calendarOpen = false
                     },
                 )
             }
