@@ -238,6 +238,22 @@ set_warning_days() { # DIGITS — the deadline side's warning field
     exit 1
 }
 
+select_deadline_side() { # tap the Deadline toggle until its side shows
+    local attempt mx my
+    for attempt in 1 2 3 4; do
+        if e2e_wait_text "Warning days" 3; then return 0; fi
+        if read -r mx my <<< "$(row_center "Deadline")"; then
+            adb_e shell input tap "$mx" "$my"
+        fi
+        sleep 1
+    done
+    e2e_wait_text "Warning days" 10 || {
+        echo "e2e: Deadline side never appeared" >&2
+        e2e_screenshot fail-deadline-side
+        exit 1
+    }
+}
+
 # --- posture helpers ---------------------------------------------------------
 wm_size() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r'; }
 
@@ -371,8 +387,7 @@ e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 shot_this_display 04-overlay-scheduled-picked-folded
 
 # Switch to Deadline: the scheduled pick must survive the side switch.
-e2e_tap_text "Deadline"
-sleep 1
+select_deadline_side
 e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 e2e_wait_text "Warning days" 10
 
@@ -392,8 +407,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>  DEADLINE: <$YEAR-$MONTH-$PICK
 # Deadline, change nothing, switch back — scheduled still prefilled.
 open_schedule_overlay "sd bare"
 e2e_assert_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
-e2e_tap_text "Deadline"
-sleep 1
+select_deadline_side
 e2e_wait_text "Warning days" 10
 # prefilled warning from what the overlay wrote (-5d)
 if e2e_dump | grep -q 'text="5"'; then
@@ -427,8 +441,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater pr
 
 # CLOSED preserved; deadline date changed, -3d carried via prefill.
 open_schedule_overlay "sd closed"
-e2e_tap_text "Deadline"
-sleep 1
+select_deadline_side
 e2e_wait_text "DEADLINE: &lt;2026-01-10 Fri -3d&gt;" 10
 pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
 tap_retry "Insert"
