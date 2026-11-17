@@ -188,7 +188,7 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
         if b=$(desc_bounds "$iso"); then echo "e2e: pick attempt $attempt — cell $iso at $b"; else echo "e2e: pick attempt $attempt — cell NOT FOUND"; fi
         tap_desc "$iso" || { sleep 1; continue; }
         e2e_screenshot "pick-$attempt-after"
-        if e2e_wait_text "$prefix: <$iso" 8; then return 0; fi
+        if e2e_wait_text "$prefix: &lt;$iso&gt;" 8; then return 0; fi
         sleep 1
     done
     echo "e2e: could not pick date $iso" >&2
@@ -367,13 +367,13 @@ shot_this_display 03-overlay-scheduled-empty-folded
 # Pick the date via the calendar; preview shows the date-only line.
 pick_date_iso "$YEAR-$MONTH-$PICK" SCHEDULED
 sleep 1
-e2e_wait_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
+e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 shot_this_display 04-overlay-scheduled-picked-folded
 
 # Switch to Deadline: the scheduled pick must survive the side switch.
 e2e_tap_text "Deadline"
 sleep 1
-e2e_wait_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
+e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 e2e_assert_text "Warning days" 5
 
 # Warning days: -5d, and the computed warning-start preview.
@@ -391,7 +391,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>  DEADLINE: <$YEAR-$MONTH-$PICK
 # Side switch preserves the OTHER pick while editing: reopen, switch to
 # Deadline, change nothing, switch back — scheduled still prefilled.
 open_schedule_overlay "sd bare"
-e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
+e2e_assert_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 e2e_tap_text "Deadline"
 sleep 1
 e2e_assert_text "Warning days" 5
@@ -429,7 +429,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater pr
 open_schedule_overlay "sd closed"
 e2e_tap_text "Deadline"
 sleep 1
-e2e_assert_text "DEADLINE: <2026-01-10 Fri -3d>" 10
+e2e_assert_text "DEADLINE: &lt;2026-01-10 Fri -3d&gt;" 10
 pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
 tap_retry "Insert"
 sleep 2
