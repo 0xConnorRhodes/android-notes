@@ -1,8 +1,9 @@
 package com.connor.notes.ui.document
 
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,14 +12,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -27,21 +32,19 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgTimestamp
@@ -49,12 +52,49 @@ import com.connor.notes.org.PlanningEdit
 import com.connor.notes.org.rawTitle
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle as JavaTextStyle
+import java.util.Locale
+
+/** One side's editor state in the overlay. Held per side (not replaced on
+ *  switch) so the other side's picks survive toggling back and forth. */
+private data class SideState(
+    val date: LocalDate? = null,
+    /** Raw digits typed into the time field, "HHmm" ("" = no time). */
+    val timeDigits: String = "",
+    val warnDays: String = "",
+) {
+    val time: LocalTime?
+        get() = if (timeDigits.length == 4) LocalTime.of(timeDigits.take(2).toInt(), timeDigits.takeLast(2).toInt()) else null
+
+    fun displayTime(): String = when (timeDigits.length) {
+        0 -> ""
+        1, 2 -> timeDigits
+        3 -> timeDigits.take(2) + ":" + timeDigits.last()
+        else -> timeDigits.take(2) + ":" + timeDigits.takeLast(2)
+    }
+}
+
+private fun fromTimestamp(ts: OrgTimestamp?): SideState {
+    val hour = ts?.hour
+    val minute = ts?.minute
+    return SideState(
+        date = ts?.let { LocalDate.of(it.year, it.month, it.day) },
+        timeDigits = if (hour != null && minute != null) "%02d%02d".format(hour, minute) else "",
+        warnDays = PlanningEdit.warningDaysOf(ts)?.toString() ?: "",
+    )
+}
 
 /** Per-heading Schedule/deadline overlay (swipe-left heading menu →
  *  Schedule). A Scheduled/Deadline toggle switches sides; each side keeps
  *  its own picked date and optional time across the switch, and one Insert
  *  writes both. Opens prefilled from whatever the heading already carries.
+ *
+ *  The date picker is an inline month calendar and the time is a plain
+ *  HH:MM field — both Compose, so e2e taps and dumps behave like every
+ *  other surface (the platform pickers' calendar cells ignore injected
+ *  taps on this emulator, found the hard way 2026-11-17).
  *
  *  [onInsert] applies the picks and returns null on success or the raw
  *  error text to show (Connor's standing preference: system errors are
@@ -68,30 +108,17 @@ fun ScheduleOverlay(
 ) {
     val planning = section.headline?.planning
 
-    // One side's editor state. Kept per side (not replaced on switch) so the
-    // other side's picks survive toggling back and forth.
-    data class SideState(
-        val date: LocalDate? = null,
-        val time: LocalTime? = null,
-        val warnDays: String = "",
-    )
-
-    fun fromTimestamp(ts: OrgTimestamp?): SideState {
-        val hour = ts?.hour
-        val minute = ts?.minute
-        return SideState(
-            date = ts?.let { LocalDate.of(it.year, it.month, it.day) },
-            time = if (hour != null && minute != null) LocalTime.of(hour, minute) else null,
-            warnDays = PlanningEdit.warningDaysOf(ts)?.toString() ?: "",
-        )
-    }
-
     var scheduledSide by remember { mutableStateOf(fromTimestamp(planning?.scheduled)) }
     var deadlineSide by remember { mutableStateOf(fromTimestamp(planning?.deadline)) }
     var side by remember { mutableStateOf(0) } // 0 = Scheduled (overlay always opens there)
-    var dateDialog by remember { mutableStateOf(false) }
-    var timeDialog by remember { mutableStateOf(false) }
+    var calendarOpen by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    // The active side's state and its setter (a plain `val` so the calendar
+    // and time field below write the right side).
+    val showDeadline = side == 1
+    val state = if (showDeadline) deadlineSide else scheduledSide
+    val setState: (SideState) -> Unit = { if (showDeadline) deadlineSide = it else scheduledSide = it }
 
     fun pick(sideState: SideState): PlanningEdit.Pick? {
         val d = sideState.date ?: return null
@@ -110,19 +137,20 @@ fun ScheduleOverlay(
     val warnDays = deadlineSide.warnDays.trim().toIntOrNull()
     val warningStart = deadlinePick?.let { p -> warnDays?.let { PlanningEdit.warningStart(p, it) } }
 
-    // The active side's state and its setter — outer scope so the platform
-    // dialogs (composed outside the sheet) can update the right side. A
-    // dialog is modal, so the side cannot change while one is open.
-    val showDeadline = side == 1
-    val state = if (showDeadline) deadlineSide else scheduledSide
-    val setState: (SideState) -> Unit = { if (showDeadline) deadlineSide = it else scheduledSide = it }
+    // The calendar starts on the month of the active side's date (prefilled
+    // or picked), else the current month.
+    var calendarMonth by remember {
+        mutableStateOf(YearMonth.from(state.date ?: LocalDate.now()))
+    }
+    // Keep the visible month tracking a date picked while a prefilled date
+    // sat in another month — picking sets both, so nothing to do here.
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -150,30 +178,58 @@ fun ScheduleOverlay(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.CalendarMonth, contentDescription = null)
                 Spacer(Modifier.width(12.dp))
-                TextButton(
-                    onClick = { dateDialog = true },
-                    modifier = Modifier.semantics { contentDescription = "Pick date" },
-                ) {
-                    Text(
-                        state.date?.format(DateTimeFormatter.ofPattern("eee yyyy-MM-dd")) ?: "Pick date",
-                    )
-                }
+                TextButton2(
+                    label = state.date?.format(DateTimeFormatter.ofPattern("eee yyyy-MM-dd")) ?: "Pick date",
+                    description = "Pick date",
+                    modifier = Modifier,
+                ) { calendarOpen = !calendarOpen }
+            }
+
+            if (calendarOpen) {
+                MonthCalendar(
+                    month = calendarMonth,
+                    selected = state.date,
+                    onPrevMonth = { calendarMonth = calendarMonth.minusMonths(1) },
+                    onNextMonth = { calendarMonth = calendarMonth.plusMonths(1) },
+                    onPick = { d ->
+                        setState(state.copy(date = d))
+                        calendarMonth = YearMonth.from(d)
+                    },
+                )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Schedule, contentDescription = null)
                 Spacer(Modifier.width(12.dp))
                 Switch(
-                    checked = state.time != null,
-                    onCheckedChange = { on -> if (on) timeDialog = true else setState(state.copy(time = null)) },
+                    checked = state.timeDigits.isNotEmpty(),
+                    onCheckedChange = { on ->
+                        setState(
+                            if (on) {
+                                state.copy(timeDigits = state.timeDigits.ifEmpty { "0900" })
+                            } else {
+                                state.copy(timeDigits = "")
+                            },
+                        )
+                    },
+                    modifier = Modifier.semantics { contentDescription = "Time switch" },
                 )
                 Spacer(Modifier.width(12.dp))
-                TextButton(
-                    onClick = { timeDialog = true },
-                    enabled = state.time != null,
-                    modifier = Modifier.semantics { contentDescription = "Pick time" },
-                ) {
-                    Text(state.time?.toString() ?: "no time")
+                if (state.timeDigits.isNotEmpty()) {
+                    OutlinedTextField(
+                        value = state.displayTime(),
+                        onValueChange = { raw ->
+                            setState(state.copy(timeDigits = raw.filter { it.isDigit() }.take(4)))
+                        },
+                        label = { Text("Time (HH:MM, 24h)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier
+                            .width(180.dp)
+                            .semantics { contentDescription = "Time field" },
+                    )
+                } else {
+                    Text("no time", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -187,7 +243,9 @@ fun ScheduleOverlay(
                     label = { Text("Warning days (optional)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { contentDescription = "Warning field" },
                 )
                 warningStart?.let {
                     Text(
@@ -226,69 +284,93 @@ fun ScheduleOverlay(
             Spacer(Modifier.height(24.dp))
         }
     }
-
-    if (dateDialog) {
-        DateDialog(
-            initial = state.date ?: LocalDate.now(),
-            onPick = { d ->
-                dateDialog = false
-                setState(state.copy(date = d))
-            },
-            onDismiss = { dateDialog = false },
-        )
-    }
-    if (timeDialog) {
-        TimeDialog(
-            initial = state.time ?: LocalTime.of(9, 0),
-            onPick = { t ->
-                timeDialog = false
-                setState(state.copy(time = t))
-            },
-            onDismiss = { timeDialog = false },
-        )
-    }
 }
 
-/** Platform calendar picker. Shows once per composition; [onDismiss] (cancel
- *  button or back) clears the caller's flag so "Pick date" can open it again
- *  — a flag left true would swallow the next tap. */
+/** TextButton with a stable contentDescription even when the label changes
+ *  (the date row's label swaps between "Pick date" and the picked date). */
 @Composable
-private fun DateDialog(
-    initial: LocalDate,
+private fun TextButton2(
+    label: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Text(
+        label,
+        color = MaterialTheme.colorScheme.primary,
+        style = MaterialTheme.typography.bodyLarge,
+        modifier = modifier
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 8.dp)
+            .semantics { contentDescription = description },
+    )
+}
+
+/** One month, org-style Monday-first grid. Day cells are Compose-clickable
+ *  and carry the ISO date as their contentDescription (stable e2e target). */
+@Composable
+private fun MonthCalendar(
+    month: YearMonth,
+    selected: LocalDate?,
+    onPrevMonth: () -> Unit,
+    onNextMonth: () -> Unit,
     onPick: (LocalDate) -> Unit,
-    onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        val dlg = DatePickerDialog(
-            context,
-            { _, y, m, d -> onPick(LocalDate.of(y, m + 1, d)) },
-            initial.year,
-            initial.monthValue - 1,
-            initial.dayOfMonth,
-        )
-        dlg.setOnDismissListener { onDismiss() }
-        dlg.show()
-    }
-}
-
-/** Platform clock picker, 24h (org timestamps are 24h). */
-@Composable
-private fun TimeDialog(
-    initial: LocalTime,
-    onPick: (LocalTime) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    LaunchedEffect(Unit) {
-        val dlg = TimePickerDialog(
-            context,
-            { _, h, m -> onPick(LocalTime.of(h, m)) },
-            initial.hour,
-            initial.minute,
-            true,
-        )
-        dlg.setOnDismissListener { onDismiss() }
-        dlg.show()
+    val selColor = MaterialTheme.colorScheme.primaryContainer
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+            IconButton(onClick = onPrevMonth, modifier = Modifier.semantics { contentDescription = "Previous month" }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
+            }
+            Text(
+                month.format(DateTimeFormatter.ofPattern("MMMM yyyy")),
+                Modifier.weight(1f),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            IconButton(onClick = onNextMonth, modifier = Modifier.semantics { contentDescription = "Next month" }) {
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            for (dow in 1..7) {
+                Text(
+                    java.time.DayOfWeek.of(dow).getDisplayName(JavaTextStyle.SHORT, Locale.ENGLISH),
+                    Modifier.weight(1f),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        val firstDow = month.atDay(1).dayOfWeek.value // Mon = 1 … Sun = 7
+        val leading = firstDow - 1
+        val cells: List<LocalDate?> = List(leading) { null } +
+            (1..month.lengthOfMonth()).map { month.atDay(it) }
+        for (week in cells.chunked(7)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                for (i in 0 until 7) {
+                    val date = week.getOrNull(i)
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        if (date != null) {
+                            val isSel = date == selected
+                            Text(
+                                date.dayOfMonth.toString(),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier
+                                    .clickable { onPick(date) }
+                                    .semantics { contentDescription = date.toString() }
+                                    .background(if (isSel) selColor else androidx.compose.ui.graphics.Color.Transparent, CircleShape)
+                                    .padding(10.dp),
+                            )
+                        } else {
+                            Spacer(Modifier.height(40.dp))
+                        }
+                    }
+                }
+            }
+        }
     }
 }

@@ -142,91 +142,95 @@ open_schedule_overlay() { # TEXT
     exit 1
 }
 
-# --- calendar dialog --------------------------------------------------------
-today_parts() { adb_e shell date +%Y-%m-%d | tr -d '\r'; }
-
-pick_day_via_calendar() { # DAY — tap the day cell in the OPEN date dialog
-    local day="$1"
-    local x1 y1 x2 y2
-    for _ in 1 2 3; do
-        if read -r x1 y1 x2 y2 <<< "$(e2e_dump | E2E_DAY="$day" python3 -c '
+# Tap a node whose content-desc EQUALS the target (exact). Compose semantics
+# on the overlay's controls: "Pick date", "Time switch", "Time field",
+# "Warning field", "<ISO date>" day cells, "Previous/Next month".
+desc_bounds() { # DESC — "x1 y1 x2 y2"
+    e2e_dump | E2E_DESC="$1" python3 -c '
 import os, re, sys
 xml = sys.stdin.read()
-day = os.environ["E2E_DAY"]
+want = os.environ["E2E_DESC"]
 for node in re.finditer(r"<node [^>]*>", xml):
     tag = node.group(0)
-    tm = re.search(r"text=\"([^\"]*)\"", tag)
-    if (tm and tm.group(1)) == day:
-        cm = re.search(r"clickable=\"true\"", tag)
-        if not cm: continue
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    if dm and dm.group(1) == want:
         bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
         if bm:
             print(" ".join(bm.groups())); sys.exit(0)
-sys.exit("day cell not found")
-')"; then
-            adb_e shell input tap $(((x1+x2)/2)) $(((y1+y2)/2))
+sys.exit(f"desc not found: {want}")
+'
+}
+
+tap_desc() { # DESC
+    local b
+    if b=$(desc_bounds "$1"); then
+        local x1 y1 x2 y2; read -r x1 y1 x2 y2 <<< "$b"
+        adb_e shell input tap $(((x1+x2)/2)) $(((y1+y2)/2))
+        sleep 1
+        return 0
+    fi
+    echo "e2e: tap_desc missed: $1" >&2
+    return 1
+}
+
+pick_date_iso() { # ISO_DATE — open the calendar and tap the day cell
+    local iso="$1" attempt
+    for attempt in 1 2 3; do
+        tap_desc "Pick date" || { sleep 1; continue; }
+        sleep 1
+        if tap_desc "$iso"; then
+            sleep 1
+            tap_desc "Pick date" || true   # collapse the calendar again
             sleep 1
             return 0
         fi
         sleep 1
     done
-    echo "e2e: calendar day not tappable: $day" >&2
+    echo "e2e: could not pick date $iso" >&2
     e2e_screenshot fail-calendar
     exit 1
 }
 
-set_time_0930() { # in the OPEN time dialog: text input mode → 09:30 → OK
-    local attempt x1 y1 x2 y2
+set_time() { # HHMM — toggle the time switch, clear the field, type the digits
+    local digits="$1" attempt
     for attempt in 1 2 3; do
-        if e2e_dump | grep -q "Switch to text input"; then
-            e2e_tap_text_substring "Switch to text input" || true
+        if tap_desc "Time switch"; then
             sleep 1
-        fi
-        # Text input mode: hour field focused (select-all) → type 09, it
-        # auto-advances to minutes → type 30. Clock mode fallback: tap 9/30.
-        if row_bounds "minute" >/dev/null 2>&1 || e2e_dump | grep -q 'class="android.widget.EditText"'; then
-            adb_e shell input text "09"
-            sleep 1
-            adb_e shell input text "30"
-            sleep 1
-            if e2e_dump | grep -qE 'text="Done"|text="OK"'; then
-                if row_bounds "Done" >/dev/null 2>&1; then tap_retry "Done"; else tap_retry "OK"; fi
+            if tap_desc "Time field"; then
+                adb_e shell input keyevent 123   # MOVE_END
+                for _ in 1 2 3 4 5 6; do adb_e shell input keyevent 67; done  # DEL ×6
+                sleep 0.5
+                adb_e shell input text "$digits"
                 sleep 1
                 return 0
             fi
         fi
-        # Clock-mode fallback: tap the hour 9, then minutes 30, then OK.
-        if e2e_dump | grep -q 'text="9"'; then
-            e2e_tap_text "9"; sleep 1
-            e2e_tap_text "30"; sleep 1
-            tap_retry "OK"
+        sleep 1
+    done
+    echo "e2e: could not set time $digits" >&2
+    e2e_screenshot fail-time
+    exit 1
+}
+
+set_warning_days() { # DIGITS — the deadline side's warning field
+    local digits="$1" attempt b
+    for attempt in 1 2 3; do
+        if b=$(desc_bounds "Warning field"); then
+            local x1 y1 x2 y2; read -r x1 y1 x2 y2 <<< "$b"
+            adb_e shell input tap $(((x1+x2)/2)) $(((y1+y2)/2))
+            sleep 1
+            adb_e shell input keyevent 123
+            for _ in 1 2 3 4 5; do adb_e shell input keyevent 67; done
+            sleep 0.5
+            adb_e shell input text "$digits"
             sleep 1
             return 0
         fi
         sleep 1
     done
-    echo "e2e: could not set time" >&2
-    e2e_screenshot fail-timepicker
+    echo "e2e: warning field not found" >&2
+    e2e_screenshot fail-warning
     exit 1
-}
-
-tap_warning_field_and_type() { # DIGITS — the sheet's only EditText
-    local digits="$1" x1 y1 x2 y2
-    read -r x1 y1 x2 y2 <<< "$(e2e_dump | E2E_CLS=EditText python3 -c '
-import os, re, sys
-xml = sys.stdin.read()
-cls = os.environ["E2E_CLS"]
-for node in re.finditer(r"<node [^>]*>", xml):
-    if cls in node.group(0):
-        bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", node.group(0))
-        if bm:
-            print(" ".join(bm.groups())); sys.exit(0)
-sys.exit("no EditText")
-')"
-    adb_e shell input tap $(((x1+x2)/2)) $(((y1+y2)/2))
-    sleep 1
-    adb_e shell input text "$digits"
-    sleep 1
 }
 
 # --- posture helpers ---------------------------------------------------------
@@ -350,9 +354,7 @@ e2e_assert_text "Deadline" 5
 shot_this_display 03-overlay-scheduled-empty-folded
 
 # Pick the date via the calendar; preview shows the date-only line.
-e2e_tap_text_substring "Pick date"
-e2e_wait_text "OK" 10
-pick_day_via_calendar "$PICK"
+pick_date_iso "$YEAR-$MONTH-$PICK"
 sleep 1
 e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
 shot_this_display 04-overlay-scheduled-picked-folded
@@ -364,7 +366,7 @@ e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
 e2e_assert_text "Warning days" 5
 
 # Warning days: -5d, and the computed warning-start preview.
-tap_warning_field_and_type 5
+set_warning_days 5
 e2e_assert_text "Warning starts" 10
 shot_this_display 05-overlay-deadline-folded
 
@@ -383,11 +385,11 @@ e2e_tap_text "Deadline"
 sleep 1
 e2e_assert_text "Warning days" 5
 # prefilled warning from what the overlay wrote (-5d)
-e2e_dump | grep -q 'text="5"' && echo "e2e: ok — warning field prefilled from -5d"
-# time toggle on the deadline side → clock dialog → 09:30 written
-e2e_tap_text_substring "no time"
-sleep 1
-set_time_0930
+if e2e_dump | grep -q 'text="5"'; then
+    echo "e2e: ok — warning field prefilled from -5d"
+fi
+# time on the deadline side → switch on, type 09:30 in the field
+set_time 0930
 sleep 1
 e2e_assert_text "09:30" 10
 shot_this_display 06-overlay-deadline-time-folded
@@ -397,9 +399,7 @@ assert_line "DEADLINE: <$YEAR-$MONTH-$PICK $DOW 09:30 -5d>" "deadline time writt
 
 # TODO keyword KEPT on an already-keyworded heading.
 open_schedule_overlay "sd keyword"
-e2e_tap_text_substring "Pick date"
-e2e_wait_text "OK" 10
-pick_day_via_calendar "$PICK2"
+pick_date_iso "$YEAR-$MONTH-$PICK2"
 e2e_assert_text "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" 10
 tap_retry "Insert"
 sleep 2
@@ -410,9 +410,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" "scheduled written under ke
 open_schedule_overlay "sd planned"
 e2e_assert_text "09:30 +1w" 10
 shot_this_display 07-overlay-prefilled-folded
-e2e_tap_text_substring "Pick date"
-e2e_wait_text "OK" 10
-pick_day_via_calendar "$PICK3"
+pick_date_iso "$YEAR-$MONTH-$PICK3"
 tap_retry "Insert"
 sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater preserved on date change" 1
@@ -422,9 +420,7 @@ open_schedule_overlay "sd closed"
 e2e_tap_text "Deadline"
 sleep 1
 e2e_assert_text "DEADLINE: <2026-01-10 Fri -3d>" 10
-e2e_tap_text_substring "Pick date"
-e2e_wait_text "OK" 10
-pick_day_via_calendar "$PICK2"
+pick_date_iso "$YEAR-$MONTH-$PICK2"
 tap_retry "Insert"
 sleep 2
 assert_line "DEADLINE: <$YEAR-$MONTH-$PICK2 $DOW2 -3d>  CLOSED: [2026-01-02 Thu 08:00]" \
@@ -446,9 +442,7 @@ shot_this_display 09-doc-unfolded
 
 open_schedule_overlay "sd planned"
 shot_this_display 10-overlay-unfolded
-e2e_tap_text_substring "Pick date"
-e2e_wait_text "OK" 10
-pick_day_via_calendar "$PICK2"
+pick_date_iso "$YEAR-$MONTH-$PICK2"
 tap_retry "Insert"
 sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2 09:30 +1w>" "insert works unfolded" 1
