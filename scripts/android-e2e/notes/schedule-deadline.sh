@@ -188,7 +188,7 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
         if b=$(desc_bounds "$iso"); then echo "e2e: pick attempt $attempt — cell $iso at $b"; else echo "e2e: pick attempt $attempt — cell NOT FOUND"; fi
         tap_desc "$iso" || { sleep 1; continue; }
         e2e_screenshot "pick-$attempt-after"
-        if e2e_wait_text "$prefix: &lt;$iso&gt;" 8; then return 0; fi
+        if e2e_wait_text "$prefix: &lt;$iso" 8; then return 0; fi
         sleep 1
     done
     echo "e2e: could not pick date $iso" >&2
