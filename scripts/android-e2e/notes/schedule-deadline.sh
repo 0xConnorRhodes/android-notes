@@ -291,6 +291,9 @@ echo "e2e: scenario schedule-deadline starting"
 # Clean start: a failed earlier run must not leave size overrides stuck.
 adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
+# Pre-grant: the agenda-reminder permission prompt would otherwise cover
+# every dump on a fresh pooled-AVD userdata overlay (skill convention).
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 
 STATE=$(adb_e shell cmd device_state print-state 2>/dev/null | tr -dc '0-9')
 if [ -z "$STATE" ]; then
