@@ -320,9 +320,9 @@ if [ -z "$STATE" ]; then
     exit 0
 fi
 
-read -r YEAR MONTH DAY <<< "$(today_parts | tr '-' ' ')"
-# Target day ≠ today (the dialog header shows today's date; avoid a second
-# node with the same text), within the month.
+read -r YEAR MONTH DAY <<< "$(date +%Y-%m-%d)"
+# Target day ≠ today (the picked-date label would substring-collide with the
+# day cells), within the month.
 TODAY=$((10#$DAY))
 PICK=$(( TODAY == 15 ? 16 : 15 ))
 PICK2=$(( TODAY == 16 ? 17 : 16 ))
