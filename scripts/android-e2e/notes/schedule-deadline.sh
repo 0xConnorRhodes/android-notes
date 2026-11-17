@@ -98,6 +98,22 @@ swipe_left_on() { # TEXT — reveal the heading menu pane
     adb_e shell input swipe "$((w - 80))" "$sy" "$((w - 560))" "$sy" 260
 }
 
+# Tap Insert; verified by the sheet closing (Insert gone from the dump).
+insert_sheet() {
+    local attempt mx my
+    for attempt in 1 2 3; do
+        if read -r mx my <<< "$(row_center "Insert")"; then
+            adb_e shell input tap "$mx" "$my"
+            sleep 2
+            if ! row_bounds "Insert" >/dev/null 2>&1; then return 0; fi
+        fi
+        sleep 1
+    done
+    echo "e2e: Insert never closed the sheet" >&2
+    e2e_screenshot fail-insert
+    exit 1
+}
+
 # Tap an item in the OPEN popup menu / dialog, retrying through the
 # popup-focus race (input tap can dismiss a just-opened popup).
 tap_retry() { # TEXT [REOPEN]
