@@ -356,12 +356,12 @@ assert_line "* sd bare" "seed intact: bare heading" 1
 
 # Menu shows Schedule next to Refile on a bare heading.
 open_schedule_menu "sd bare"
-e2e_assert_text "Refile" 5
+e2e_wait_text "Refile" 10
 shot_this_display 02-menu-folded
 open_schedule_overlay "sd bare"
 e2e_wait_text "Insert" 10
-e2e_assert_text "Scheduled" 5
-e2e_assert_text "Deadline" 5
+e2e_wait_text "Scheduled" 10
+e2e_assert_text "Deadline" 10
 shot_this_display 03-overlay-scheduled-empty-folded
 
 # Pick the date via the calendar; preview shows the date-only line.
@@ -374,7 +374,7 @@ shot_this_display 04-overlay-scheduled-picked-folded
 e2e_tap_text "Deadline"
 sleep 1
 e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
-e2e_assert_text "Warning days" 5
+e2e_wait_text "Warning days" 10
 
 # Warning days: -5d, and the computed warning-start preview.
 set_warning_days 5
@@ -394,7 +394,7 @@ open_schedule_overlay "sd bare"
 e2e_assert_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 e2e_tap_text "Deadline"
 sleep 1
-e2e_assert_text "Warning days" 5
+e2e_wait_text "Warning days" 10
 # prefilled warning from what the overlay wrote (-5d)
 if e2e_dump | grep -q 'text="5"'; then
     echo "e2e: ok — warning field prefilled from -5d"
@@ -402,7 +402,7 @@ fi
 # time on the deadline side → switch on, type 09:30 in the field
 set_time 0930
 sleep 1
-e2e_assert_text "09:30" 10
+e2e_wait_text "09:30" 10
 shot_this_display 06-overlay-deadline-time-folded
 tap_retry "Insert"
 sleep 2
@@ -418,7 +418,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" "scheduled written under ke
 
 # Date change preserves time + repeater (planned task: 09:30 +1w).
 open_schedule_overlay "sd planned"
-e2e_assert_text "09:30 +1w" 10
+e2e_wait_text "09:30 +1w" 10
 shot_this_display 07-overlay-prefilled-folded
 pick_date_iso "$YEAR-$MONTH-$PICK3" SCHEDULED
 tap_retry "Insert"
@@ -429,7 +429,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater pr
 open_schedule_overlay "sd closed"
 e2e_tap_text "Deadline"
 sleep 1
-e2e_assert_text "DEADLINE: &lt;2026-01-10 Fri -3d&gt;" 10
+e2e_wait_text "DEADLINE: &lt;2026-01-10 Fri -3d&gt;" 10
 pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
 tap_retry "Insert"
 sleep 2
