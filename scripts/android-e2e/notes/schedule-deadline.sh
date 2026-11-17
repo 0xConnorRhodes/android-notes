@@ -117,9 +117,16 @@ tap_retry() { # TEXT [REOPEN]
     exit 1
 }
 
-open_schedule_menu() { # TEXT — swipe left, wait for menu with Schedule entry
-    swipe_left_on "$1"
-    e2e_wait_text "Schedule" 10
+open_schedule_menu() { # TEXT — swipe left until the menu shows Schedule
+    local attempt
+    for attempt in 1 2 3; do
+        swipe_left_on "$1" || { sleep 1; continue; }
+        if e2e_wait_text "Schedule" 6; then return 0; fi
+        sleep 1
+    done
+    echo "e2e: heading menu never opened for: $1" >&2
+    e2e_screenshot fail-menu
+    exit 1
 }
 
 # Open the overlay for a heading (menu → Schedule). Retry through races.
@@ -207,7 +214,7 @@ set_time() { # HHMM — toggle the time switch, clear the field, type the digits
                 sleep 0.5
                 adb_e shell input text "$digits"
                 sleep 1
-                return 0
+                if e2e_dump | grep -q "09:30"; then return 0; fi
             fi
         fi
         sleep 1
@@ -229,7 +236,7 @@ set_warning_days() { # DIGITS — the deadline side's warning field
             sleep 0.5
             adb_e shell input text "$digits"
             sleep 1
-            return 0
+            if e2e_dump | grep -q "text=\"$digits\""; then return 0; fi
         fi
         sleep 1
     done
@@ -400,7 +407,7 @@ e2e_wait_text "Warning starts" 10
 shot_this_display 05-overlay-deadline-folded
 
 # One Insert writes both.
-tap_retry "Insert"
+insert_sheet
 sleep 2
 assert_line "* TODO bare heading" "bare heading gained TODO" 1
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>  DEADLINE: <$YEAR-$MONTH-$PICK $DOW -5d>" \
@@ -421,14 +428,14 @@ set_time 0930
 sleep 1
 e2e_wait_text "09:30" 10
 shot_this_display 06-overlay-deadline-time-folded
-tap_retry "Insert"
+insert_sheet
 sleep 2
 assert_line "DEADLINE: <$YEAR-$MONTH-$PICK $DOW 09:30 -5d>" "deadline time written" 1
 
 # TODO keyword KEPT on an already-keyworded heading.
 open_schedule_overlay "sd keyword"
 pick_date_iso "$YEAR-$MONTH-$PICK2" SCHEDULED
-tap_retry "Insert"
+insert_sheet
 sleep 2
 assert_line "* sd keyword kept" "existing TODO keyword kept" 1
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" "scheduled written under keyworded heading" 1
@@ -438,7 +445,7 @@ open_schedule_overlay "sd planned"
 e2e_wait_text "09:30 +1w" 10
 shot_this_display 07-overlay-prefilled-folded
 pick_date_iso "$YEAR-$MONTH-$PICK3" SCHEDULED
-tap_retry "Insert"
+insert_sheet
 sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater preserved on date change" 1
 
@@ -447,7 +454,7 @@ open_schedule_overlay "sd closed"
 select_deadline_side
 e2e_wait_text "DEADLINE: &lt;2026-01-10 Fri -3d&gt;" 10
 pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
-tap_retry "Insert"
+insert_sheet
 sleep 2
 assert_line "DEADLINE: <$YEAR-$MONTH-$PICK2 $DOW2 -3d>  CLOSED: [2026-01-02 Thu 08:00]" \
     "CLOSED untouched + carried -3d" 1
@@ -469,7 +476,7 @@ shot_this_display 09-doc-unfolded
 open_schedule_overlay "sd planned"
 shot_this_display 10-overlay-unfolded
 pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
-tap_retry "Insert"
+insert_sheet
 sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2 09:30 +1w>" "insert works unfolded" 1
 shot_this_display 11-doc-unfolded-after-write
