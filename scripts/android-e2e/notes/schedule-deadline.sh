@@ -275,13 +275,22 @@ PY
     [ -f "$E2E_OUT/$name.png" ] && e2e_assert_status_bar_legible "$E2E_OUT/$name.png" "$name"
 }
 
-open_note() { # from wherever the app is, land on the seeded document
+open_note() { # land on the seeded document from wherever the app is
+    # Launch FIRST (empty home on fresh userdata), then seed, then relaunch —
+    # mirrors refile-heading. The home list rows show FILENAMES, not the
+    # #+title, so target "zzsched" and tap via the "name · date" supporting
+    # text (the row itself dumps as "zzsched").
+    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
     e2e_launch "$PKG/.MainActivity"
     e2e_dismiss_cling
-    e2e_wait_text "Sched E2E" 20
+    e2e_wait_text "New note" 30
+    seed_note
+    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+    e2e_launch "$PKG/.MainActivity"
+    e2e_wait_text "zzsched" 20
     sleep 1
     local mx my
-    read -r mx my <<< "$(row_center "Sched E2E")"
+    read -r mx my <<< "$(row_center '.org ·')"
     adb_e shell input tap "$mx" "$my"
     e2e_wait_text "sd bare" 20
 }
