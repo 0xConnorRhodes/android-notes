@@ -186,27 +186,6 @@ fun OrgEditor(
     val canUndo = undoStack.isNotEmpty()
     val canRedo = redoStack.isNotEmpty()
 
-    // --- IME echo-revert guard -------------------------------------------------
-    // Accessibility-style whole-buffer commits (ACTION_SET_TEXT from dictation
-    // apps such as the dictation driver) travel through the IME session as
-    // DeleteAll+CommitText. The keyboard's own mirror of the field is stale
-    // after that, and it re-commits the pre-edit buffer a few milliseconds
-    // later — reverting the insertion and leaving the caret mid-text (the
-    // "dictated text lands at the wrong position" bug). Such an echo always
-    // arrives as an onValueChange whose text is byte-identical to the buffer
-    // BEFORE the change the field just applied. Refuse it: keep the applied
-    // edit and its caret; the recomposition resets Compose's EditProcessor to
-    // the kept value and the IME resyncs. Continue-list rewrites already use
-    // this feed-back-a-different-value pattern.
-    var appliedBeforeLast by remember { mutableStateOf(fieldValue.text) }
-    var lastAppliedAtMs by remember { mutableStateOf(0L) }
-
-    fun noteAppliedChange(beforeText: String) {
-        appliedBeforeLast = beforeText
-        lastAppliedAtMs = System.currentTimeMillis()
-    }
-
-
     fun pushHistory() {
         undoStack.add(fieldValue)
         if (undoStack.size > 300) undoStack.removeAt(0)
@@ -221,16 +200,6 @@ fun OrgEditor(
     fun onType(tv: TextFieldValue) {
         followCaret = true
         if (tv.text != fieldValue.text) {
-            val now = System.currentTimeMillis()
-            // A keyboard-side echo of a just-applied accessibility edit: revert
-            // it (see the guard notes above).
-            if (tv.text == appliedBeforeLast && now - lastAppliedAtMs <= ECHO_REVERT_WINDOW_MS) {
-                Telemetry.event(
-                    "ime_echo_revert_rejected",
-                    mapOf("ms_after" to (now - lastAppliedAtMs), "len" to tv.text.length),
-                )
-                return
-            }
             // List continuation: pressing Enter at the end of a list item
             // carries the indentation + bullet (and checkbox, if any) onto
             // the new line. Gboard / voice dictation often does not report
@@ -244,10 +213,10 @@ fun OrgEditor(
                 }
             }
             val effective = continued ?: tv
+            val now = System.currentTimeMillis()
             if (now - lastPushMs > 400) pushHistory()
             lastPushMs = now
             onChange(effective.text.withTrailingLineBreak())
-            noteAppliedChange(fieldValue.text)
             fieldValue = effective
         } else {
             fieldValue = tv
@@ -258,7 +227,6 @@ fun OrgEditor(
     fun transform(fn: (TextFieldValue) -> TextFieldValue) {
         followCaret = true
         pushHistory()
-        noteAppliedChange(fieldValue.text)
         fieldValue = fn(fieldValue)
         lastPushMs = 0L
         onChange(fieldValue.text.withTrailingLineBreak())
@@ -268,7 +236,6 @@ fun OrgEditor(
         followCaret = true
         if (undoStack.isEmpty()) return
         redoStack.add(fieldValue)
-        noteAppliedChange(fieldValue.text)
         fieldValue = undoStack.removeAt(undoStack.lastIndex)
         lastPushMs = 0L
     }
@@ -276,7 +243,6 @@ fun OrgEditor(
         followCaret = true
         if (redoStack.isEmpty()) return
         undoStack.add(fieldValue)
-        noteAppliedChange(fieldValue.text)
         fieldValue = redoStack.removeAt(redoStack.lastIndex)
         lastPushMs = 0L
     }
@@ -716,10 +682,6 @@ private fun looksLikeUrl(s: String): Boolean {
     val i = s.indexOf(':')
     return i in 1..s.length - 3 && s.substring(0, i).all { it.isLetterOrDigit() || it == '-' || it == '+' || it == '.' }
 }
-
-/** How long after an applied edit an IME echo-revert of that same edit is
- *  still recognized and rejected (see OrgEditor's echo-revert guard). */
-internal const val ECHO_REVERT_WINDOW_MS = 1000L
 
 /** Insert an org image link (`[[url]]`) for an attached/uploaded image.
  *  The link goes on its own line (newline padding unless the caret is at a
