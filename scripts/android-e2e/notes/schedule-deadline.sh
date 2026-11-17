@@ -320,16 +320,22 @@ if [ -z "$STATE" ]; then
     exit 0
 fi
 
-read -r YEAR MONTH DAY <<< "$(date +%Y-%m-%d)"
+# The AVD's own clock is what the app formats, so take the date from the
+# device; weekday names come from the host's python (toybox date -d is
+# unreliable).
+read -r YEAR MONTH DAY <<< "$(adb_e shell date +%Y-%m-%d | tr -d '\r' | tr '-' ' ')"
+DOW_OF() { # YYYY-MM-DD → Mon…Sun
+    python3 -c "import datetime,sys; print(datetime.date(*map(int, sys.argv[1].split('-'))).strftime('%a'))" "$1"
+}
 # Target day ≠ today (the picked-date label would substring-collide with the
 # day cells), within the month.
 TODAY=$((10#$DAY))
 PICK=$(( TODAY == 15 ? 16 : 15 ))
 PICK2=$(( TODAY == 16 ? 17 : 16 ))
 PICK3=$(( TODAY == 17 ? 18 : 17 ))
-DOW=$(date -d "$YEAR-$MONTH-$PICK" +%a)
-DOW2=$(date -d "$YEAR-$MONTH-$PICK2" +%a)
-DOW3=$(date -d "$YEAR-$MONTH-$PICK3" +%a)
+DOW=$(DOW_OF "$YEAR-$MONTH-$PICK")
+DOW2=$(DOW_OF "$YEAR-$MONTH-$PICK2")
+DOW3=$(DOW_OF "$YEAR-$MONTH-$PICK3")
 
 seed_note
 
