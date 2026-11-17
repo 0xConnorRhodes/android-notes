@@ -173,15 +173,18 @@ tap_desc() { # DESC
     return 1
 }
 
-pick_date_iso() { # ISO_DATE — open the calendar and tap the day cell
-    local iso="$1" attempt
-    for attempt in 1 2 3; do
+pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
+    # preview line shows the date. Re-dumps on every attempt: the sheet's
+    # spring entrance keeps moving rows after the calendar opens, so a tap
+    # from a dump taken mid-settle can land one row off (wrong day, or
+    # nothing). Verify-then-retry heals both.
+    local iso="$1" prefix="$2" attempt
+    for attempt in 1 2 3 4; do
         tap_desc "Pick date" || { sleep 1; continue; }
+        e2e_wait_text "2026" 5 || true   # month header → calendar settled
         sleep 1
-        if tap_desc "$iso"; then
-            sleep 1.5   # the app folds the calendar away on pick
-            return 0
-        fi
+        tap_desc "$iso" || { sleep 1; continue; }
+        if e2e_wait_text "$prefix <$iso" 8; then return 0; fi
         sleep 1
     done
     echo "e2e: could not pick date $iso" >&2
@@ -358,7 +361,7 @@ e2e_assert_text "Deadline" 5
 shot_this_display 03-overlay-scheduled-empty-folded
 
 # Pick the date via the calendar; preview shows the date-only line.
-pick_date_iso "$YEAR-$MONTH-$PICK"
+pick_date_iso "$YEAR-$MONTH-$PICK" SCHEDULED
 sleep 1
 e2e_wait_text "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>" 10
 shot_this_display 04-overlay-scheduled-picked-folded
@@ -403,8 +406,7 @@ assert_line "DEADLINE: <$YEAR-$MONTH-$PICK $DOW 09:30 -5d>" "deadline time writt
 
 # TODO keyword KEPT on an already-keyworded heading.
 open_schedule_overlay "sd keyword"
-pick_date_iso "$YEAR-$MONTH-$PICK2"
-e2e_wait_text "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" 10
+pick_date_iso "$YEAR-$MONTH-$PICK2" SCHEDULED
 tap_retry "Insert"
 sleep 2
 assert_line "* sd keyword kept" "existing TODO keyword kept" 1
@@ -414,7 +416,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" "scheduled written under ke
 open_schedule_overlay "sd planned"
 e2e_assert_text "09:30 +1w" 10
 shot_this_display 07-overlay-prefilled-folded
-pick_date_iso "$YEAR-$MONTH-$PICK3"
+pick_date_iso "$YEAR-$MONTH-$PICK3" SCHEDULED
 tap_retry "Insert"
 sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater preserved on date change" 1
@@ -424,7 +426,7 @@ open_schedule_overlay "sd closed"
 e2e_tap_text "Deadline"
 sleep 1
 e2e_assert_text "DEADLINE: <2026-01-10 Fri -3d>" 10
-pick_date_iso "$YEAR-$MONTH-$PICK2"
+pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
 tap_retry "Insert"
 sleep 2
 assert_line "DEADLINE: <$YEAR-$MONTH-$PICK2 $DOW2 -3d>  CLOSED: [2026-01-02 Thu 08:00]" \
@@ -446,7 +448,7 @@ shot_this_display 09-doc-unfolded
 
 open_schedule_overlay "sd planned"
 shot_this_display 10-overlay-unfolded
-pick_date_iso "$YEAR-$MONTH-$PICK2"
+pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
 tap_retry "Insert"
 sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2 09:30 +1w>" "insert works unfolded" 1
