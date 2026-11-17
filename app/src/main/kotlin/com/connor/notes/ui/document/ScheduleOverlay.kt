@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -145,7 +146,10 @@ fun ScheduleOverlay(
     // Keep the visible month tracking a date picked while a prefilled date
     // sat in another month — picking sets both, so nothing to do here.
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    // Full-height sheet: at the default partial detent the folded-posture
+    // sheet cap cut the calendar cells below the fold (untappable).
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier
                 .fillMaxWidth()
