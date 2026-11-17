@@ -99,8 +99,12 @@ swipe_left_on() { # TEXT — reveal the heading menu pane
 }
 
 # Tap Insert; verified by the sheet closing (Insert gone from the dump).
+# Closes the IME first: typing leaves the keyboard up and its in/out
+# animation re-lays the sheet between dump and tap (bounds go stale).
 insert_sheet() {
     local attempt mx my
+    adb_e shell input keyevent 111   # ESCAPE: hide the IME if it is up
+    sleep 1
     for attempt in 1 2 3; do
         if read -r mx my <<< "$(row_center "Insert")"; then
             adb_e shell input tap "$mx" "$my"
