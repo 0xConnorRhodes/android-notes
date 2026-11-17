@@ -93,6 +93,7 @@ fun CaptureEditScreen(
         initialText = "* ",
         title = "Capture → $displayName",
         textScale = prefs.textScale.toFloat(),
+        toolbar = prefs.toolbar,
         onChange = { latestText = it },
         onClose = { commit() },
     )
