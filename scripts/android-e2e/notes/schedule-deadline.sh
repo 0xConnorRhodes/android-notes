@@ -178,12 +178,16 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
     # spring entrance keeps moving rows after the calendar opens, so a tap
     # from a dump taken mid-settle can land one row off (wrong day, or
     # nothing). Verify-then-retry heals both.
-    local iso="$1" prefix="$2" attempt
+    local iso="$1" prefix="$2" attempt b
     for attempt in 1 2 3 4; do
+        if b=$(desc_bounds "Pick date"); then echo "e2e: pick attempt $attempt — Pick date at $b"; else echo "e2e: pick attempt $attempt — Pick date NOT FOUND"; fi
         tap_desc "Pick date" || { sleep 1; continue; }
         e2e_wait_text "2026" 5 || true   # month header → calendar settled
         sleep 1
+        e2e_screenshot "pick-$attempt-calopen"
+        if b=$(desc_bounds "$iso"); then echo "e2e: pick attempt $attempt — cell $iso at $b"; else echo "e2e: pick attempt $attempt — cell NOT FOUND"; fi
         tap_desc "$iso" || { sleep 1; continue; }
+        e2e_screenshot "pick-$attempt-after"
         if e2e_wait_text "$prefix: <$iso" 8; then return 0; fi
         sleep 1
     done
