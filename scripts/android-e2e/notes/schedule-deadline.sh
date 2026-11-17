@@ -123,12 +123,18 @@ open_schedule_menu() { # TEXT — swipe left, wait for menu with Schedule entry
 }
 
 # Open the overlay for a heading (menu → Schedule). Retry through races.
+# Success = the sheet's Insert button on screen — NOT the disappearance of
+# the menu item ("Schedule" substring-matches the sheet's "Scheduled" toggle,
+# so a gone-the-item check would never fire).
 open_schedule_overlay() { # TEXT
-    local attempt
+    local attempt mx my
     for attempt in 1 2 3; do
         open_schedule_menu "$1" || { sleep 1; continue; }
-        tap_retry "Schedule" "open_schedule_menu $1"
-        if row_bounds "Insert" >/dev/null 2>&1; then return 0; fi
+        if read -r mx my <<< "$(row_center 'Schedule')"; then
+            adb_e shell input tap "$mx" "$my"
+            sleep 1
+            if row_bounds 'Insert' >/dev/null 2>&1; then return 0; fi
+        fi
         sleep 1
     done
     echo "e2e: overlay did not open for: $1" >&2
@@ -337,7 +343,7 @@ assert_line "* sd bare" "seed intact: bare heading" 1
 open_schedule_menu "sd bare"
 e2e_assert_text "Refile" 5
 shot_this_display 02-menu-folded
-tap_retry "Schedule" "open_schedule_menu bare heading"
+open_schedule_overlay "sd bare"
 e2e_wait_text "Insert" 10
 e2e_assert_text "Scheduled" 5
 e2e_assert_text "Deadline" 5
