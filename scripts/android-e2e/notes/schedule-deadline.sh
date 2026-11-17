@@ -391,6 +391,9 @@ select_deadline_side
 e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 e2e_wait_text "Warning days" 10
 
+# Deadline date first (warning-start computes from it), then warning days.
+pick_date_iso "$YEAR-$MONTH-$PICK" DEADLINE
+
 # Warning days: -5d, and the computed warning-start preview.
 set_warning_days 5
 e2e_wait_text "Warning starts" 10
