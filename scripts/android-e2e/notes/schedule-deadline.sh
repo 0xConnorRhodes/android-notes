@@ -103,8 +103,10 @@ swipe_left_on() { # TEXT — reveal the heading menu pane
 # animation re-lays the sheet between dump and tap (bounds go stale).
 insert_sheet() {
     local attempt mx my
-    adb_e shell input keyevent 111   # ESCAPE: hide the IME if it is up
-    sleep 1
+    if adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
+        adb_e shell input keyevent 4   # BACK: the IME is up, so it goes to the keyboard
+        sleep 1
+    fi
     for attempt in 1 2 3; do
         if read -r mx my <<< "$(row_center "Insert")"; then
             adb_e shell input tap "$mx" "$my"
@@ -233,6 +235,7 @@ set_time() { # HHMM — toggle the time switch, clear the field, type the digits
                 for _ in 1 2 3 4 5 6; do adb_e shell input keyevent 67; done  # DEL ×6
                 sleep 0.5
                 adb_e shell input text "$digits"
+                adb_e shell input keyevent 66   # IME done → keyboard down
                 sleep 1
                 if e2e_dump | grep -q "09:30"; then return 0; fi
             fi
@@ -255,6 +258,7 @@ set_warning_days() { # DIGITS — the deadline side's warning field
             for _ in 1 2 3 4 5; do adb_e shell input keyevent 67; done
             sleep 0.5
             adb_e shell input text "$digits"
+            adb_e shell input keyevent 66   # IME done → keyboard down
             sleep 1
             if e2e_dump | grep -q "text=\"$digits\""; then return 0; fi
         fi
