@@ -1,6 +1,7 @@
 package com.connor.notes.ui.settings
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,7 +45,7 @@ import kotlinx.coroutines.launch
  *  toggles (save changes, remote images, local links, decrypt). */
 @OptIn(ExperimentalMaterial3Api::class, coil.annotation.ExperimentalCoilApi::class)
 @Composable
-fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
+fun SettingsScreen(app: NotesApp, onBack: () -> Unit, onOpenToolbarSettings: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
@@ -97,6 +98,17 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit) {
             }
             item {
                 LineSpacingRow(current = p.lineSpacing) { scope.launch { app.preferences.setLineSpacing(it.toDouble()) } }
+            }
+            item { HorizontalDivider() }
+            item { ListHeader("Editor") }
+            item {
+                ListItem(
+                    headlineContent = { Text("Edit toolbar") },
+                    supportingContent = { Text("Reorder, hide, or reset the editor button bar") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenToolbarSettings() },
+                )
             }
             item { HorizontalDivider() }
             item { ListHeader("Capture") }
