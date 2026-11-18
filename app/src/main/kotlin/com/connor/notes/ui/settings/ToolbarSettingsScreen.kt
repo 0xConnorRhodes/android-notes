@@ -1,7 +1,7 @@
 package com.connor.notes.ui.settings
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -207,7 +207,10 @@ private fun ToolbarSettingsRow(
                     modifier = Modifier
                         .size(32.dp)
                         .pointerInput(Unit) {
-                            detectDragGestures(
+                            // Long-press then drag: holds the pointer so the
+                            // LazyColumn's scroll never steals the gesture,
+                            // and the handle can never fight the switch.
+                            detectDragGesturesAfterLongPress(
                                 onDragStart = { dragOffsetY = 0f },
                                 onDrag = { change, drag ->
                                     change.consume()
