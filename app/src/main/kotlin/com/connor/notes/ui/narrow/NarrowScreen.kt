@@ -120,7 +120,6 @@ fun NarrowScreen(
             initialText = draft,
             title = state.title.ifBlank { "Edit section" },
             textScale = prefs.textScale.toFloat(),
-            toolbar = prefs.toolbar,
             initialScrollLine = editScrollLine,
             banner = state.error,
             attachScope = vm.viewModelScope,
