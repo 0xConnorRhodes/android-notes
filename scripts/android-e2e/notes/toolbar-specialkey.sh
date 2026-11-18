@@ -102,12 +102,12 @@ swipe_bar_left() {
     adb_e shell input swipe $((W - 60)) "$y" 40 "$y" 300
     sleep 0.6
 }
-bar_locate() {
+bar_locate() { # DESC → "x y", scrolling the bar EITHER way until DESC is fully visible
     local desc="$1" c i
-    for i in $(seq 1 10); do
+    for i in $(seq 1 12); do
         c=$(onscreen_desc_center "$desc")
         [ -n "$c" ] && { echo "$c"; return 0; }
-        swipe_bar_left
+        if [ $((i % 2)) = 0 ]; then swipe_bar_left; else swipe_bar_right; fi
     done
     echo "e2e: toolbar button not reachable: $desc" >&2
     return 1
@@ -115,6 +115,13 @@ bar_locate() {
 bar_tap() {
     local c; c=$(bar_locate "$1") || return 1
     read -r x y <<< "$c"
+    # The bar still has scroll momentum after bar_locate's swipes: a press
+    # fired now lands on a NEIGHBOR button (verified: taps meant for Undo
+    # hit Duplicate lines and tripled the line). Let it die, then re-verify
+    # the coordinates immediately before the press.
+    sleep 0.7
+    c=$(onscreen_desc_center "$1")
+    if [ -n "$c" ]; then read -r x y <<< "$c"; fi
     adb_e shell input tap "$x" "$y"
     settle
 }

@@ -107,10 +107,13 @@ longpress() { adb_e shell input swipe "$1" "$2" "$1" "$2" 900; sleep 0.8; }
 # ---------------------------------------------------------------- toolbar
 bar_locate() { # DESC → "x y", scrolling the bar until DESC is fully visible
     local desc="$1" c i
-    for i in $(seq 1 10); do
+    for i in $(seq 1 14); do
         c=$(onscreen_desc_center "$desc")
         if [ -n "$c" ]; then echo "$c"; return 0; fi
-        swipe_bar_left
+        # First sweep back toward the START (verify_bar_set parks the bar at
+        # the far right; alternating directions there just ping-pongs), then
+        # walk rightward in overlapping steps.
+        if [ "$i" -le 4 ]; then swipe_bar_right; else swipe_bar_left; fi
     done
     echo "e2e: toolbar button not reachable: $desc" >&2
     return 1
@@ -119,6 +122,13 @@ bar_tap() { # DESC — scroll the bar until DESC is fully on-screen, tap it
     local c
     c=$(bar_locate "$1") || return 1
     read -r x y <<< "$c"
+    # The bar still has scroll momentum after bar_locate's swipes: a press
+    # fired now lands on a NEIGHBOR button (verified: taps meant for Undo
+    # hit Duplicate lines and tripled the line). Let it die, then re-verify
+    # the coordinates immediately before the press.
+    sleep 0.7
+    c=$(onscreen_desc_center "$1")
+    if [ -n "$c" ]; then read -r x y <<< "$c"; fi
     adb_e shell input tap "$x" "$y"
     settle
 }
@@ -144,6 +154,13 @@ swipe_bar_left() { # reveal the bar's right side
     W=$(screen_w); y=$(bar_y)
     [ -z "$y" ] && { sleep 1; return 1; }
     adb_e shell input swipe $((W - 60)) "$y" 40 "$y" 300
+    sleep 0.6
+}
+swipe_bar_right() { # reveal the bar's left side
+    local W y
+    W=$(screen_w); y=$(bar_y)
+    [ -z "$y" ] && { sleep 1; return 1; }
+    adb_e shell input swipe 40 "$y" $((W - 60)) "$y" 300
     sleep 0.6
 }
 bar_y() { # vertical center of any visible toolbar button (desc-keyed)
@@ -187,7 +204,11 @@ with open(sys.argv[1], "w") as f:
     f.write("\n".join(sorted(seen)) + "\n")
 ' "$found"
         if [ "$(wc -l < "$found")" -ge 22 ]; then break; fi
-        swipe_bar_left
+        # Narrow overlapping swipes: a full-width swipe can skip a whole
+        # window of buttons (edge-clipped nodes drop out of the dump).
+        local y2; y2=$(bar_y)
+        [ -n "$y2" ] && adb_e shell input swipe $((W - 150)) "$y2" 150 "$y2" 300
+        sleep 0.6
     done
     local missing=0
     for d in Undo Redo "Insert headline" "Unordered list" "Ordered list" Outdent Indent Bold Italic Underline Strikethrough Code Link "Attach image" "Insert date" "Special Key" "Check list" "Duplicate lines" "Delete lines" "Insert snippet" "Start new line" Quote; do
