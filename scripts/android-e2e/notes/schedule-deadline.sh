@@ -174,7 +174,7 @@ open_schedule_overlay() { # TEXT
 }
 
 # Tap a node whose content-desc EQUALS the target (exact). Compose semantics
-# on the overlay's controls: "Pick date", "Time switch", "Time field",
+# on the overlay's controls: "Pick date", "Time field",
 # "Warning field", "<ISO date>" day cells, "Previous/Next month".
 desc_bounds() { # DESC — "x1 y1 x2 y2"
     e2e_dump | E2E_DESC="$1" python3 -c '
@@ -234,10 +234,6 @@ set_time() { # HHMM — switch the time on, focus the field, clear, type.
     # and retries.
     local digits="$1" attempt
     for attempt in 1 2 3 4; do
-        if ! desc_bounds "Time field" >/dev/null 2>&1; then
-            tap_desc "Time switch" || { sleep 1; continue; }
-            sleep 1
-        fi
         tap_desc "Time field" || { sleep 1; continue; }
         sleep 1
         if ! adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then

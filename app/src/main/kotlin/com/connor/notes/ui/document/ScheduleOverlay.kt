@@ -31,7 +31,6 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -209,36 +208,19 @@ fun ScheduleOverlay(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Schedule, contentDescription = null)
                 Spacer(Modifier.width(12.dp))
-                Switch(
-                    checked = state.timeDigits.isNotEmpty(),
-                    onCheckedChange = { on ->
-                        setState(
-                            if (on) {
-                                state.copy(timeDigits = state.timeDigits.ifEmpty { "0900" })
-                            } else {
-                                state.copy(timeDigits = "")
-                            },
-                        )
+                OutlinedTextField(
+                    value = state.displayTime(),
+                    onValueChange = { raw ->
+                        setState(state.copy(timeDigits = raw.filter { it.isDigit() }.take(4)))
                     },
-                    modifier = Modifier.semantics { contentDescription = "Time switch" },
+                    label = { Text("Time (HH:MM, 24h; blank = none)") },
+                    placeholder = { Text("e.g. 09:30") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier
+                        .weight(1f)
+                        .semantics { contentDescription = "Time field" },
                 )
-                Spacer(Modifier.width(12.dp))
-                if (state.timeDigits.isNotEmpty()) {
-                    OutlinedTextField(
-                        value = state.displayTime(),
-                        onValueChange = { raw ->
-                            setState(state.copy(timeDigits = raw.filter { it.isDigit() }.take(4)))
-                        },
-                        label = { Text("Time (HH:MM, 24h)") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier
-                            .width(180.dp)
-                            .semantics { contentDescription = "Time field" },
-                    )
-                } else {
-                    Text("no time", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
             }
 
             if (showDeadline) {
