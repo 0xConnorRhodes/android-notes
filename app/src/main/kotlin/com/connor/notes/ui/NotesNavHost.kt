@@ -22,7 +22,6 @@ import com.connor.notes.ui.document.DocumentScreen
 import com.connor.notes.ui.narrow.NarrowScreen
 import com.connor.notes.ui.narrow.NarrowViewModel
 import com.connor.notes.ui.settings.SettingsScreen
-import com.connor.notes.ui.settings.ToolbarSettingsScreen
 
 /** Navigation routes — mirrors the original's `routes.dart`. */
 object Routes {
@@ -31,7 +30,6 @@ object Routes {
     const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}&scrollLine={scrollLine}"
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
     const val settings = "settings"
-    const val toolbarSettings = "toolbarSettings"
     const val capture = "capture"
     const val captureEdit = "captureEdit/{path}"
 
@@ -292,14 +290,7 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 },
             )
         }
-        composable(Routes.settings) {
-            SettingsScreen(
-                app = app,
-                onBack = { nav.popBackStack() },
-                onOpenToolbarSettings = { nav.navigate(Routes.toolbarSettings) },
-            )
-        }
-        composable(Routes.toolbarSettings) { ToolbarSettingsScreen(app = app, onBack = { nav.popBackStack() }) }
+        composable(Routes.settings) { SettingsScreen(app = app, onBack = { nav.popBackStack() }) }
         composable(Routes.capture) {
             CaptureScreen(
                 app = app,
