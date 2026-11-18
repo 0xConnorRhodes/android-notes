@@ -50,7 +50,8 @@ for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
     if not b: continue
     x1, y1, x2, y2 = map(int, b.groups())
     if x1 >= 0 and x2 <= W and y2 > y1:
-        print((x1 + x2) // 2, (y1 + y2) // 2); sys.exit(0)
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
 '
 }
 tap_desc() {
