@@ -297,25 +297,6 @@ class DocumentViewModel(
         commitEdit(doc.replaceNode(old, parsed) as OrgDocument)
     }
 
-    /** Apply the Schedule/deadline overlay's picks to [section]: rewrite the
-     *  heading's planning line (SCHEDULED/DEADLINE set or replaced; CLOSED and
-     *  the rest of the line untouched; repeater/warning carried), add TODO to
-     *  a bare heading, persist. Returns null on success or the raw refusal
-     *  text for the overlay to show (Connor's standing preference: system
-     *  errors surface verbatim in the UI, never swallowed). */
-    fun applySchedule(
-        section: OrgSection,
-        scheduled: com.connor.notes.org.PlanningEdit.Pick?,
-        deadline: com.connor.notes.org.PlanningEdit.Pick?,
-    ): String? {
-        val doc = _state.value.doc ?: return "No document loaded"
-        if (source !is WritableDataSource) return "Note is not writable (source: ${source?.let { it.javaClass.simpleName } ?: "none"})"
-        val next = com.connor.notes.org.PlanningEdit.applyToSection(section, scheduled, deadline)
-            ?: return "Nothing to set: no date picked"
-        commitEdit(doc.replaceNode(section, next) as OrgDocument, immediate = true, announce = false)
-        return null
-    }
-
     /** Resolve citation keys against #+BIBLIOGRAPHY files; returns entries. */
     suspend fun resolveCitations(keys: List<String>): List<BibTeX.Entry> {
         val doc = _state.value.doc ?: return emptyList()

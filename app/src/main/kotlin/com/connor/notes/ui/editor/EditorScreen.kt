@@ -122,6 +122,7 @@ fun EditorScreen(
             initialCaret = caret,
             initialScrollLine = scrollLine,
             textScale = prefs.textScale.toFloat(),
+            toolbar = prefs.toolbar,
             attachScope = app.appScope,
             onChange = { text ->
                 latestText = text
