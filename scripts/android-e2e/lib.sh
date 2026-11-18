@@ -161,29 +161,17 @@ sys.exit(f"node not found: {target}")
 }
 
 e2e_tap_text() { # TEXT — tap the center of the matching node
-    # Retries: an animating control (a ticking seek slider, a spinner)
-    # keeps uiautomator from idling and a dump can fail several times
-    # in a row; one failed dump must not kill the whole scenario.
-    local center i
-    for i in 1 2 3 4 5; do
-        if center=$(e2e_node_center "$1" 2>/dev/null); then
-            adb_e shell input tap $center
-            return 0
-        fi
-        sleep 1
-    done
-    echo "e2e: node not found after retries: $1" >&2
-    return 1
+    local center
+    center=$(e2e_node_center "$1")
+    adb_e shell input tap $center
 }
 
 # Like e2e_tap_text, but matches a node whose text/content-desc
 # CONTAINS the target (for long banner/sentence nodes whose full text
 # the caller only knows a distinctive substring of).
 e2e_tap_text_substring() { # SUBSTRING
-    # Retries, same reason as e2e_tap_text.
-    local center i
-    for i in 1 2 3 4 5; do
-        if center=$(e2e_dump | E2E_TARGET="$1" python3 -c '
+    local center
+    center=$(e2e_dump | E2E_TARGET="$1" python3 -c '
 import os, re, sys
 xml = sys.stdin.read()
 target = os.environ["E2E_TARGET"]
@@ -200,14 +188,8 @@ for node in re.finditer(r"<node [^>]*>", xml):
     print((x1 + x2) // 2, (y1 + y2) // 2)
     sys.exit(0)
 sys.exit(f"node not found (substring): {target}")
-' 2>/dev/null); then
-            adb_e shell input tap $center
-            return 0
-        fi
-        sleep 1
-    done
-    echo "e2e: node not found (substring) after retries: $1" >&2
-    return 1
+')
+    adb_e shell input tap $center
 }
 
 e2e_launch() { # component (pkg/.Activity) or bare package
@@ -365,12 +347,7 @@ e2e_scroll_up_to_text() { # TARGET [MAX_TRIES]
 # first launch. Tolerant of the app not being installed (run-as fails).
 e2e_disable_app_sync() { # PKG
     local pkg="$1"
-    # mkdir -p files first: on the pooled harness (fresh userdata overlay
-    # every run, or after a pm clear) files/ does not exist until the app's
-    # first launch — a bare `touch files/e2e_no_sync` failed silently (||
-    # true) and the app synced the scratch DB on launch (found when
-    # schedule-deadline pulled other scenarios' zz seeds, 2026-11-17).
-    adb_e shell "run-as $pkg sh -c 'mkdir -p files && touch files/e2e_no_sync'" >/dev/null 2>&1 || true
+    adb_e shell "run-as $pkg touch files/e2e_no_sync" >/dev/null 2>&1 || true
     # Kill any running instance so the next launch picks the marker up (an
     # already-running process may have created its sync engine before the
     # marker appeared).
@@ -430,11 +407,8 @@ e2e_notification_count() { # PKG [DUMPFILE]
 # elsewhere on screen — e.g. a mini player's Play toggle (desc) vs an
 # album page's Play button (text).
 e2e_tap_desc() { # DESC
-    # Retries, same reason as e2e_tap_text (animating controls can keep
-    # the tree from idling for several dump attempts).
-    local center i
-    for i in 1 2 3 4 5; do
-        if center=$(e2e_dump | E2E_TARGET="$1" python3 -c '
+    local center
+    center=$(e2e_dump | E2E_TARGET="$1" python3 -c '
 import os, re, sys
 xml = sys.stdin.read()
 target = os.environ["E2E_TARGET"]
@@ -450,14 +424,8 @@ for node in re.finditer(r"<node [^>]*>", xml):
     print((x1 + x2) // 2, (y1 + y2) // 2)
     sys.exit(0)
 sys.exit(f"node not found (desc): {target}")
-' 2>/dev/null); then
-            adb_e shell input tap $center
-            return 0
-        fi
-        sleep 1
-    done
-    echo "e2e: node not found (desc) after retries: $1" >&2
-    return 1
+')
+    adb_e shell input tap $center
 }
 
 # Count of nodes whose content-desc equals DESC exactly.

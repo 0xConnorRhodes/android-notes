@@ -246,24 +246,6 @@ class NarrowViewModel(
         commitEdit(recalculateHeadlineStats(after, newHeadline))
     }
 
-    /** Apply the Schedule/deadline overlay's picks to [section] (any heading
-     *  shown inside the narrow view, including the narrowed root — unlike
-     *  refile, a planning-line rewrite needs no nav handoff). Same write
-     *  rules as the document view's [DocumentViewModel.applySchedule]; the
-     *  raw refusal text goes back to the overlay. */
-    fun applySchedule(
-        section: OrgSection,
-        scheduled: com.connor.notes.org.PlanningEdit.Pick?,
-        deadline: com.connor.notes.org.PlanningEdit.Pick?,
-    ): String? {
-        val doc = _state.value.doc ?: return "No document loaded"
-        if (source !is WritableDataSource) return "Note is not writable (source: ${source?.let { it.javaClass.simpleName } ?: "none"})"
-        val next = com.connor.notes.org.PlanningEdit.applyToSection(section, scheduled, deadline)
-            ?: return "Nothing to set: no date picked"
-        commitEdit(doc.replaceNode(section, next) as OrgDocument)
-        return null
-    }
-
     /** Refile a heading shown inside the narrowed view (a descendant) under
      *  [destination] — null = Top level. The view STAYS narrowed: the
      *  subtree is re-resolved from the rewritten doc. Goes through
