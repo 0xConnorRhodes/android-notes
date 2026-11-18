@@ -435,7 +435,7 @@ shot_this_display 05-overlay-deadline-folded
 # One Insert writes both.
 insert_sheet
 sleep 2
-assert_line "* TODO bare heading" "bare heading gained TODO" 1
+assert_line "* TODO sd bare" "bare heading gained TODO" 1
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>  DEADLINE: <$YEAR-$MONTH-$PICK $DOW -5d>" \
     "one Insert wrote both kinds + -5d warning" 1
 
