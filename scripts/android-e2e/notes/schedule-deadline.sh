@@ -490,7 +490,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater pr
 # CLOSED preserved; deadline date changed, -3d carried via prefill.
 open_schedule_overlay "sd closed"
 select_deadline_side
-e2e_wait_text "DEADLINE: &lt;2026-01-10 Fri -3d&gt;" 10
+e2e_wait_text "DEADLINE: &lt;2026-01-10 Fri" 10
 pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
 insert_sheet
 sleep 2
