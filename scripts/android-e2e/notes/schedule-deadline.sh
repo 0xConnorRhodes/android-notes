@@ -98,6 +98,28 @@ swipe_left_on() { # TEXT — reveal the heading menu pane
     adb_e shell input swipe "$((w - 80))" "$sy" "$((w - 560))" "$sy" 260
 }
 
+
+# Scroll the overlay sheet upward (revealing lower content) until TARGET is
+# on screen. KIND: text|desc. UPWARD ONLY: a downward drag inside the sheet
+# is its drag-to-dismiss — two of them dismissed the sheet and dropped the
+# run onto the launcher (2026-11-18). Flow steps are ordered calendar-first
+# so nothing ever needs to scroll back up.
+sheet_scroll_to() { # KIND TARGET
+    local kind="$1" target="$2" i w h y1 y2
+    read -r w h <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
+    for i in $(seq 1 8); do
+        if [ "$kind" = desc ]; then
+            desc_bounds "$target" >/dev/null 2>&1 && return 0
+        else
+            row_bounds "$target" >/dev/null 2>&1 && return 0
+        fi
+        y1=$((h*3/4)); y2=$((h*2/5))
+        adb_e shell input swipe "$((w/2))" "$y1" "$((w/2))" "$y2" 300
+        sleep 1
+    done
+    return 1
+}
+
 # Tap Insert; verified by the sheet closing (Insert gone from the dump).
 # Closes the IME first: typing leaves the keyboard up and its in/out
 # animation re-lays the sheet between dump and tap (bounds go stale).
@@ -110,6 +132,7 @@ insert_sheet() {
     for attempt in 1 2 3; do
         # EXACT match: row_center's substring would hit the "Inserts:" preview
         # label (a plain Text) ahead of the button.
+        sheet_scroll_to text "Insert" || true
         if center=$(e2e_node_center "Insert" 2>/dev/null); then
             adb_e shell input tap $center
             sleep 2
@@ -212,7 +235,6 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
     local iso="$1" prefix="$2" attempt b hops=0
     for attempt in $(seq 1 16); do
         tap_desc "Pick date" || { sleep 1; continue; }
-        e2e_wait_text "Next month" 6 || true   # content-desc of the header arrow: calendar is open
         sleep 1
         if tap_desc "$iso"; then
             if e2e_wait_text "$prefix: &lt;$iso" 8; then return 0; fi
@@ -241,6 +263,7 @@ set_time() { # HHMM — switch the time on, focus the field, clear, type.
     # and retries.
     local digits="$1" attempt
     for attempt in 1 2 3 4; do
+        sheet_scroll_to desc "Time field" || true
         tap_desc "Time field" || { sleep 1; continue; }
         sleep 1
         if ! adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
@@ -264,6 +287,7 @@ set_time() { # HHMM — switch the time on, focus the field, clear, type.
 set_warning_days() { # DIGITS — the deadline side's warning field
     local digits="$1" attempt b
     for attempt in 1 2 3; do
+        sheet_scroll_to text "Warning days" || true
         if b=$(desc_bounds "Warning field"); then
             local x1 y1 x2 y2; read -r x1 y1 x2 y2 <<< "$b"
             adb_e shell input tap $(((x1+x2)/2)) $(((y1+y2)/2))
@@ -291,6 +315,7 @@ select_deadline_side() { # tap the Deadline toggle until its side shows
             adb_e shell input tap "$mx" "$my"
         fi
         sleep 1
+        sheet_scroll_to text "Warning days" || true
     done
     e2e_wait_text "Warning days" 10 || {
         echo "e2e: Deadline side never appeared" >&2
@@ -309,6 +334,7 @@ calendar_auto_expanded() { # ISO_DAY LABEL — A: the calendar must already be
         exit 1
     fi
 }
+
 
 # --- posture helpers ---------------------------------------------------------
 wm_size() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r'; }
