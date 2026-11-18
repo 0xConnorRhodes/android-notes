@@ -468,7 +468,7 @@ open_schedule_overlay "sd keyword"
 pick_date_iso "$YEAR-$MONTH-$PICK2" SCHEDULED
 insert_sheet
 sleep 2
-assert_line "* sd keyword kept" "existing TODO keyword kept" 1
+assert_line "* TODO sd keyword kept" "existing TODO keyword kept" 1
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" "scheduled written under keyworded heading" 1
 
 # Date change preserves time + repeater (planned task: 09:30 +1w).
