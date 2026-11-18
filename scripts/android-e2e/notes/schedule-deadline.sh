@@ -212,7 +212,7 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
     local iso="$1" prefix="$2" attempt b hops=0
     for attempt in $(seq 1 16); do
         tap_desc "Pick date" || { sleep 1; continue; }
-        e2e_wait_text "2026" 5 || true   # month header → calendar settled
+        e2e_wait_text "Next month" 6 || true   # content-desc of the header arrow: calendar is open
         sleep 1
         if tap_desc "$iso"; then
             if e2e_wait_text "$prefix: &lt;$iso" 8; then return 0; fi

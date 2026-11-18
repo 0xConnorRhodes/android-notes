@@ -185,7 +185,7 @@ fun ScheduleOverlay(
                     label = state.date?.format(DateTimeFormatter.ofPattern("eee yyyy-MM-dd")) ?: "Pick date",
                     description = "Pick date",
                     modifier = Modifier,
-                ) { calendarOpen = !calendarOpen }
+                ) { calendarOpen = true }
             }
 
             if (calendarOpen) {
