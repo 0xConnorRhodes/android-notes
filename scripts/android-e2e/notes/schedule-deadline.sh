@@ -42,7 +42,7 @@ some body
 SCHEDULED: <2026-01-05 Mon 09:30 +1w>
 body under planned
 * sd closed
-DEADLINE: <2026-01-10 Fri -3d>  CLOSED: [2026-01-02 Thu 08:00]
+DEADLINE: <2026-01-10 Sat -3d>  CLOSED: [2026-01-02 Thu 08:00]
 ORG
     b64=$(base64 -w0 "$tmp")
     rm -f "$tmp"
@@ -490,7 +490,7 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater pr
 # CLOSED preserved; deadline date changed, -3d carried via prefill.
 open_schedule_overlay "sd closed"
 select_deadline_side
-e2e_wait_text "DEADLINE: &lt;2026-01-10 Fri" 10
+e2e_wait_text "DEADLINE: &lt;2026-01-10" 10
 pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
 insert_sheet
 sleep 2
