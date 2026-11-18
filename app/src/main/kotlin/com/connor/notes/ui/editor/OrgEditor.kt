@@ -28,24 +28,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.FormatIndentDecrease
-import androidx.compose.material.icons.automirrored.filled.FormatIndentIncrease
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.FormatBold
-import androidx.compose.material.icons.filled.FormatItalic
-import androidx.compose.material.icons.filled.FormatListNumbered
-import androidx.compose.material.icons.filled.FormatStrikethrough
-import androidx.compose.material.icons.filled.FormatUnderlined
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Subscript
-import androidx.compose.material.icons.filled.Superscript
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -90,6 +72,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connor.notes.attach.AttachmentUploader
+import com.connor.notes.data.ToolbarButton
+import com.connor.notes.data.ToolbarConfig
 import com.connor.notes.org.charOffsetOfSourceLine
 import com.connor.notes.org.sourceLineAtChar
 import com.connor.notes.telemetry.Telemetry
@@ -104,6 +88,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Calendar
 
 /** A reusable, full-screen org plain-text editor with a Flutter-parity
@@ -153,6 +138,10 @@ fun OrgEditor(
      *  its autosave first). Null (section/capture editors) disables the
      *  gesture entirely. */
     onOpenNote: ((String) -> Unit)? = null,
+    /** Toolbar customization snapshot (order, hidden buttons, whole bar).
+     *  Hosts pass the live prefs value so a settings change recomposes an
+     *  already-open editor's bar immediately. */
+    toolbar: ToolbarConfig = ToolbarConfig(),
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
@@ -271,6 +260,10 @@ fun OrgEditor(
         noteAppliedChange(fieldValue.text)
         fieldValue = undoStack.removeAt(undoStack.lastIndex)
         lastPushMs = 0L
+        // Stream the undone buffer to autosave like any other edit —
+        // otherwise an undo as the last action before closing is silently
+        // lost (the host screens persist only what came through onChange).
+        onChange(fieldValue.text.withTrailingLineBreak())
     }
     fun redo() {
         followCaret = true
@@ -279,6 +272,7 @@ fun OrgEditor(
         noteAppliedChange(fieldValue.text)
         fieldValue = redoStack.removeAt(redoStack.lastIndex)
         lastPushMs = 0L
+        onChange(fieldValue.text.withTrailingLineBreak())
     }
 
     // --- Date insertion (date + optional time pickers) -------------------
@@ -349,6 +343,46 @@ fun OrgEditor(
     }
     // Status line: caller banner takes precedence, then upload state.
     val statusLine = banner ?: uploadError ?: if (uploading) "Uploading image…" else null
+
+    // --- Toolbar dialogs (Special Key / Check list / Snippets) ---------------
+    // Dialog open/close state lives up here (the toolbar composable and the
+    // dialogs below both read it); the ACTION handlers that need the field's
+    // scroll/layout state live further down, after those are declared.
+    val snippetStore = remember { SnippetStore(File(context.filesDir, "snippets")) }
+    var specialKeyOpen by remember { mutableStateOf(false) }
+    // Which Special Key entry needs its own input dialog (go-to-line, select
+    // lines range); null = none.
+    var specialKeySub by remember { mutableStateOf<SpecialKeyEntry?>(null) }
+    var checklistOpen by remember { mutableStateOf(false) }
+    var snippetPickerOpen by remember { mutableStateOf(false) }
+
+    /** Caret-only move (no text change): no undo entry, no autosave. */
+    fun moveCaretTo(offset: Int) {
+        val text = fieldValue.text
+        val o = offset.coerceIn(0, text.length)
+        fieldValue = TextFieldValue(text, TextRange(o, o))
+    }
+
+    fun selectRange(a: Int, b: Int) {
+        val text = fieldValue.text
+        fieldValue = TextFieldValue(text, TextRange(a.coerceIn(0, text.length), b.coerceIn(0, text.length)))
+    }
+
+    fun insertSnippet(name: String) {
+        snippetPickerOpen = false
+        val content = snippetStore.read(name)
+        if (content.isNotEmpty()) {
+            transform { tv -> insertSnippetAt(tv, content) }
+            snippetStore.setLastUsed(name)
+        }
+    }
+
+    /** Long-press on Insert snippet: re-insert the most recently used snippet
+     *  with no picker (falls back to the picker when none exists). */
+    fun repeatLastSnippet() {
+        val last = snippetStore.lastUsed()
+        if (last != null) insertSnippet(last) else snippetPickerOpen = true
+    }
 
     val baseStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
@@ -426,6 +460,54 @@ fun OrgEditor(
                     (cursorTop - scrollMarginPx).toInt().coerceIn(0, scrollState.maxValue),
                 )
         }
+    }
+
+    // --- Special Key actions (need the field's scroll/layout state) ----------
+
+    /** Page up/down: move the caret one viewport height up/down (caret-follow
+     *  scrolling brings the view along). Needs the field's text layout. */
+    fun pageCaret(up: Boolean) {
+        val layout = layoutResult ?: return
+        val viewport = scrollState.viewportSize
+        if (viewport <= 0) return
+        val text = fieldValue.text
+        val caret = fieldValue.selection.end.coerceIn(0, text.length)
+        val y = layout.getLineTop(layout.getLineForOffset(caret)).toFloat()
+        val targetY = (if (up) y - viewport else y + viewport).coerceAtLeast(0f)
+        moveCaretTo(layout.getOffsetForPosition(Offset(0f, targetY)))
+    }
+
+    fun specialKey(entry: SpecialKeyEntry) {
+        val text = fieldValue.text
+        val caretEnd = maxOf(fieldValue.selection.start, fieldValue.selection.end).coerceIn(0, text.length)
+        when (entry) {
+            SpecialKeyEntry.PageUp -> pageCaret(up = true)
+            SpecialKeyEntry.PageDown -> pageCaret(up = false)
+            SpecialKeyEntry.LineStart -> moveCaretTo(lineStartOf(text, caretEnd))
+            SpecialKeyEntry.LineEnd -> moveCaretTo(lineEndOf(text, caretEnd))
+            SpecialKeyEntry.DocumentStart -> moveCaretTo(0)
+            SpecialKeyEntry.DocumentEnd -> moveCaretTo(text.length)
+            SpecialKeyEntry.SelectCurrentLine ->
+                selectRange(lineStartOf(text, caretEnd), lineEndOf(text, caretEnd))
+            SpecialKeyEntry.SelectAll -> selectRange(0, text.length)
+            SpecialKeyEntry.DuplicateLine -> transform { duplicateLines(it) }
+            SpecialKeyEntry.InsertTab -> transform { insertSnippetAt(it, "\t") }
+            SpecialKeyEntry.EmSpace -> transform { insertSnippetAt(it, "\u2003") }
+            SpecialKeyEntry.ZeroWidthSpace -> transform { insertSnippetAt(it, "\u200B") }
+            SpecialKeyEntry.PunctuationMarks -> transform { tv ->
+                val s = tv.selection.start.coerceIn(0, tv.text.length)
+                val t = tv.text.substring(0, s) + "»«" + tv.text.substring(s)
+                TextFieldValue(t, TextRange(s + 1, s + 1))
+            }
+            SpecialKeyEntry.Shrug -> transform { insertSnippetAt(it, "¯\\_(ツ)_/¯") }
+            // Sub-dialog entries: close the menu, open their input dialog.
+            SpecialKeyEntry.GoToLine, SpecialKeyEntry.SelectLines -> {
+                specialKeyOpen = false
+                specialKeySub = entry
+                return
+            }
+        }
+        specialKeyOpen = false
     }
 
     Box(modifier.fillMaxSize()) {
@@ -521,7 +603,9 @@ fun OrgEditor(
                     PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
                 }
             }
-            EditorToolbar(
+            // The whole-bar switch: settings can hide the bar entirely.
+            if (toolbar.visible) EditorToolbar(
+                config = toolbar,
                 canUndo = canUndo,
                 canRedo = canRedo,
                 onUndo = ::undo,
@@ -534,6 +618,11 @@ fun OrgEditor(
                     )
                 },
                 attachBusy = uploading,
+                onSpecialKey = { specialKeyOpen = true },
+                onChecklistDialog = { checklistOpen = true },
+                onSnippetPicker = { snippetPickerOpen = true },
+                onSnippetRepeat = ::repeatLastSnippet,
+                onStartNewLine = { above -> transform { startNewLine(it, above) } },
             )
         }
     }
@@ -557,6 +646,54 @@ fun OrgEditor(
                 onOpenNote?.invoke(path)
             },
             onDismiss = { noteSearchOpen = false },
+        )
+    }
+
+    // Toolbar dialogs. Composed at the editor level (not inside the toolbar
+    // composable) so they can reach fieldValue, layout/scroll state, and the
+    // transform pipeline directly.
+    if (specialKeyOpen) {
+        SpecialKeyDialog(onEntry = ::specialKey, onDismiss = { specialKeyOpen = false })
+    }
+    specialKeySub?.let { entry ->
+        val lineCount = fieldValue.text.count { it == '\n' } + 1
+        when (entry) {
+            SpecialKeyEntry.GoToLine -> GoToLineDialog(
+                lineCount = lineCount,
+                onGo = { n ->
+                    specialKeySub = null
+                    moveCaretTo(offsetOfLine(fieldValue.text, n - 1))
+                },
+                onDismiss = { specialKeySub = null },
+            )
+            SpecialKeyEntry.SelectLines -> SelectLinesDialog(
+                lineCount = lineCount,
+                onSelect = { from, to ->
+                    specialKeySub = null
+                    val text = fieldValue.text
+                    val start = offsetOfLine(text, from - 1)
+                    selectRange(start, lineEndOf(text, offsetOfLine(text, to - 1)))
+                },
+                onDismiss = { specialKeySub = null },
+            )
+            else -> {}
+        }
+    }
+    if (checklistOpen) {
+        ChecklistDialog(
+            items = checklistItems(fieldValue.text),
+            onPick = { offset ->
+                checklistOpen = false
+                moveCaretTo(offset)
+            },
+            onDismiss = { checklistOpen = false },
+        )
+    }
+    if (snippetPickerOpen) {
+        SnippetPickerDialog(
+            store = snippetStore,
+            onInsert = ::insertSnippet,
+            onDismiss = { snippetPickerOpen = false },
         )
     }
 }
@@ -602,18 +739,28 @@ private fun LaunchedEffectForDate(
     }
 }
 
-/** the Flutter original's editor toolbar — same buttons, same order, same functions.
- *  Undo/Redo, insert headline, lists, indent/outdent, bold/italic/underline/
- *  strikethrough/code(`~`), link, date (long-press → active timestamp),
- *  subscript/superscript, encrypt section (`:crypt:`). */
+/** The editor toolbar, rendered from the user's customization
+ *  ([config]: order + per-button visibility + whole-bar visibility). The
+ *  buttons: Undo/Redo, insert headline, unordered/ordered lists, outdent/
+ *  indent, bold/italic/underline/strikethrough/code(`~`), link, attach image,
+ *  date (long-press → active timestamp), Special Key menu, Check list
+ *  (long-press → document checklist dialog), duplicate/delete lines,
+ *  Insert snippet (long-press → last-used snippet), Start new line
+ *  (long-press → line above), and quote-block toggle. */
 @Composable
 private fun EditorToolbar(
+    config: ToolbarConfig,
     canUndo: Boolean,
     canRedo: Boolean,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onTransform: ((TextFieldValue) -> TextFieldValue) -> Unit,
     onInsertDate: (Boolean) -> Unit,
+    onSpecialKey: () -> Unit,
+    onChecklistDialog: () -> Unit,
+    onSnippetPicker: () -> Unit,
+    onSnippetRepeat: () -> Unit,
+    onStartNewLine: (Boolean) -> Unit,
     onAttachImage: (() -> Unit)? = null,
     attachBusy: Boolean = false,
 ) {
@@ -631,27 +778,47 @@ private fun EditorToolbar(
             horizontalArrangement = Arrangement.spacedBy(2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ToolbarBtn(Icons.AutoMirrored.Filled.Undo, "Undo", enabled = canUndo, onClick = onUndo)
-            ToolbarBtn(Icons.AutoMirrored.Filled.Redo, "Redo", enabled = canRedo, onClick = onRedo)
-            ToolbarBtn(Icons.Filled.Add, "Insert headline") { onTransform { insertHeadline(it) } }
-            ToolbarBtn(Icons.AutoMirrored.Filled.FormatListBulleted, "Unordered list") { onTransform { toggleLinePrefix(it, "- ") } }
-            ToolbarBtn(Icons.Filled.FormatListNumbered, "Ordered list") { onTransform { toggleLinePrefix(it, "1. ") } }
-            // Outdent = decrease indent; Indent = increase indent (was reversed).
-            ToolbarBtn(Icons.AutoMirrored.Filled.FormatIndentDecrease, "Outdent") { onTransform { changeIndent(it, increase = false) } }
-            ToolbarBtn(Icons.AutoMirrored.Filled.FormatIndentIncrease, "Indent") { onTransform { changeIndent(it, increase = true) } }
-            ToolbarBtn(Icons.Filled.FormatBold, "Bold") { onTransform { wrapSelection(it, "*", "*") } }
-            ToolbarBtn(Icons.Filled.FormatItalic, "Italic") { onTransform { wrapSelection(it, "/", "/") } }
-            ToolbarBtn(Icons.Filled.FormatUnderlined, "Underline") { onTransform { wrapSelection(it, "_", "_") } }
-            ToolbarBtn(Icons.Filled.FormatStrikethrough, "Strikethrough") { onTransform { wrapSelection(it, "+", "+") } }
-            ToolbarBtn(Icons.Filled.Code, "Code") { onTransform { wrapSelection(it, "~", "~") } }
-            ToolbarBtn(Icons.Filled.Link, "Link") { onTransform { insertLink(it) } }
-            if (onAttachImage != null) {
-                ToolbarBtn(Icons.Filled.Image, "Attach image (uploads to S2)", enabled = !attachBusy) { onAttachImage() }
+            config.shown.forEach { button ->
+                when (button) {
+                    ToolbarButton.Undo -> ToolbarBtn(button.icon(), button.label, enabled = canUndo, onClick = onUndo)
+                    ToolbarButton.Redo -> ToolbarBtn(button.icon(), button.label, enabled = canRedo, onClick = onRedo)
+                    ToolbarButton.Headline -> ToolbarBtn(button.icon(), button.label) { onTransform { insertHeadline(it) } }
+                    ToolbarButton.UnorderedList -> ToolbarBtn(button.icon(), button.label) { onTransform { toggleLinePrefix(it, "- ") } }
+                    ToolbarButton.OrderedList -> ToolbarBtn(button.icon(), button.label) { onTransform { toggleLinePrefix(it, "1. ") } }
+                    // Outdent = decrease indent; Indent = increase indent (was reversed).
+                    ToolbarButton.Outdent -> ToolbarBtn(button.icon(), button.label) { onTransform { changeIndent(it, increase = false) } }
+                    ToolbarButton.Indent -> ToolbarBtn(button.icon(), button.label) { onTransform { changeIndent(it, increase = true) } }
+                    ToolbarButton.Bold -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "*", "*") } }
+                    ToolbarButton.Italic -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "/", "/") } }
+                    ToolbarButton.Underline -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "_", "_") } }
+                    ToolbarButton.Strikethrough -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "+", "+") } }
+                    ToolbarButton.Code -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "~", "~") } }
+                    ToolbarButton.Link -> ToolbarBtn(button.icon(), button.label) { onTransform { insertLink(it) } }
+                    ToolbarButton.AttachImage -> if (onAttachImage != null) {
+                        ToolbarBtn(button.icon(), button.label, enabled = !attachBusy) { onAttachImage() }
+                    }
+                    ToolbarButton.InsertDate -> ToolbarBtn(
+                        button.icon(), button.label,
+                        onLongClick = { onInsertDate(true) },
+                    ) { onInsertDate(false) }
+                    ToolbarButton.SpecialKey -> ToolbarBtn(button.icon(), button.label) { onSpecialKey() }
+                    ToolbarButton.CheckList -> ToolbarBtn(
+                        button.icon(), button.label,
+                        onLongClick = onChecklistDialog,
+                    ) { onTransform { cycleCheckbox(it) } }
+                    ToolbarButton.DuplicateLines -> ToolbarBtn(button.icon(), button.label) { onTransform { duplicateLines(it) } }
+                    ToolbarButton.DeleteLines -> ToolbarBtn(button.icon(), button.label) { onTransform { deleteLines(it) } }
+                    ToolbarButton.InsertSnippet -> ToolbarBtn(
+                        button.icon(), button.label,
+                        onLongClick = onSnippetRepeat,
+                    ) { onSnippetPicker() }
+                    ToolbarButton.StartNewLine -> ToolbarBtn(
+                        button.icon(), button.label,
+                        onLongClick = { onStartNewLine(true) },
+                    ) { onStartNewLine(false) }
+                    ToolbarButton.Quote -> ToolbarBtn(button.icon(), button.label) { onTransform { toggleQuote(it) } }
+                }
             }
-            ToolbarBtn(Icons.Filled.CalendarToday, "Insert date", onLongClick = { onInsertDate(true) }) { onInsertDate(false) }
-            ToolbarBtn(Icons.Filled.Subscript, "Subscript") { onTransform { wrapSelection(it, "_{", "}") } }
-            ToolbarBtn(Icons.Filled.Superscript, "Superscript") { onTransform { wrapSelection(it, "^{", "}") } }
-            ToolbarBtn(Icons.Filled.Lock, "Encrypt section") { onTransform { encryptSection(it) } }
         }
     }
 }
@@ -685,19 +852,8 @@ private fun Modifier.combinedClickableSafe(enabled: Boolean, onClick: () -> Unit
     )
 
 // --- Selection-aware text transforms (faithful to the original's edits.dart) ----
-
-/** Wrap the selection (or caret) in [prefix]/[suffix], caret before [suffix].
- *  Mirrors the original's `_wrapSelection` exactly (including markers `~` for code,
- *  `_{…}`/`^{…}` for sub/superscript). */
-private fun wrapSelection(tv: TextFieldValue, prefix: String, suffix: String): TextFieldValue {
-    val sel = tv.selection
-    val selected = tv.text.substring(minOf(sel.start, sel.end), maxOf(sel.start, sel.end))
-    val (s, e) = minOf(sel.start, sel.end) to maxOf(sel.start, sel.end)
-    val replacement = "$prefix$selected$suffix"
-    val newText = tv.text.substring(0, s) + replacement + tv.text.substring(e)
-    val caret = s + replacement.length - suffix.length
-    return TextFieldValue(newText, TextRange(caret, caret))
-}
+// (Wrap transforms now live in ToolbarActions.kt as insertSurround — the
+// bounds-safe variant of the original's _wrapSelection.)
 
 /** the original's `insertLink`: if the selection is a URL, use it as the target;
  *  otherwise the selection becomes the description. */
@@ -745,7 +901,7 @@ private fun insertTimestamp(tv: TextFieldValue, active: Boolean, cal: Calendar, 
     val date = "%04d-%02d-%02d %s".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH), dayName)
     val time = if (hour != null && minute != null) " %02d:%02d".format(hour, minute) else ""
     val stamp = "$open$date$time$close"
-    val s = tv.selection.start
+    val s = tv.selection.start.coerceIn(0, tv.text.length)
     val newText = tv.text.substring(0, s) + stamp + tv.text.substring(s)
     return TextFieldValue(newText, TextRange(s + stamp.length, s + stamp.length))
 }
@@ -799,27 +955,9 @@ private fun changeIndent(tv: TextFieldValue, increase: Boolean): TextFieldValue 
     return TextFieldValue(newText, TextRange(newCaret, newCaret))
 }
 
-/** Add the `:crypt:` tag to the nearest enclosing headline (org-crypt). */
-private fun encryptSection(tv: TextFieldValue): TextFieldValue {
-    val text = tv.text
-    var pos = tv.selection.start.coerceIn(0, text.length)
-    var headlineStart = -1
-    while (true) {
-        val lineStart = if (pos <= 0) 0 else (text.lastIndexOf('\n', pos - 1) + 1)
-        if (lineStart < text.length && text.startsWith("*", lineStart)) {
-            headlineStart = lineStart
-            break
-        }
-        if (lineStart == 0) break
-        pos = lineStart - 1
-    }
-    if (headlineStart < 0) return tv
-    val lineEnd = text.indexOf('\n', headlineStart).let { if (it < 0) text.length else it }
-    if (text.substring(headlineStart, lineEnd).contains(":crypt:")) return tv
-    val insertion = " :crypt:"
-    val newText = text.substring(0, lineEnd) + insertion + text.substring(lineEnd)
-    return TextFieldValue(newText, TextRange(tv.selection.start + insertion.length, tv.selection.start + insertion.length))
-}
+// (The Encrypt-section button and its encryptSection transform were removed
+// in the 2026-11 toolbar rework; decrypt policy + Settings still handle
+// encrypted sections.)
 
 // --- List continuation on Enter -------------------------------------------
 
