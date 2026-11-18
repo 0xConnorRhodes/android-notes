@@ -36,7 +36,7 @@ seed_note() {
 #+title: Sched E2E
 * sd bare
 some body
-* sd keyword kept
+* TODO sd keyword kept
 some body
 * sd planned task
 SCHEDULED: <2026-01-05 Mon 09:30 +1w>
