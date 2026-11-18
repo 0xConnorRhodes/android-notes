@@ -1,34 +1,5 @@
 #+title: notes changelog
 
-* 2026-11-17 Schedule and deadline on every heading
-<2026-11-17 Tue>
-
-The swipe-left heading menu gained a Schedule entry next to Refile. It
-opens an overlay that sets a heading's SCHEDULED and/or DEADLINE without
-touching the editor: a Scheduled/Deadline toggle switches sides (each
-side keeps its own picked date and time), one Insert writes both into
-the planning line directly under the heading, and a heading with no TODO
-state gains TODO while an existing keyword (DONE, WAITING, whatever the
-file uses) is left alone.
-
-The picker is an inline month calendar plus an optional 24-hour time
-field per side; date only writes `SCHEDULED: <2026-11-16 Mon>`, with a
-time `SCHEDULED: <2026-11-16 Mon 09:00>`. The Deadline side adds a
-warning-days field that writes the org suffix (`DEADLINE: <2026-11-26
-Thu -5d>`) and previews the computed warning-start date; blank keeps
-org's default 14-day warning. A repeater (`+1w`) or an Emacs-set warning
-already on the date rides along when the date changes, a CLOSED
-timestamp on the planning line is untouched, and nothing is ever removed
-— clearing a date stays a text-edit job. The write logic lives in a pure
-JVM module (`PlanningEdit`) covered by unit tests (create, replace one
-kind, replace both, preserve CLOSED/repeater/warning, add TODO, keep an
-existing keyword); refusals surface verbatim in the overlay.
-
-Verified on the fold AVD in both postures: the scenario writes dates,
-times, and warnings through the real UI in folded and unfolded states,
-cycles fold→unfold→fold twice, reads the file back off disk after every
-Insert, and checks status-bar legibility on all sixteen screenshots.
-
 * 2026-11-16 Dictated text can no longer be reverted mid-insert by the keyboard
 <2026-11-16 Sun>
 
