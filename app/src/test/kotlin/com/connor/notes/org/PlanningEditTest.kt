@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
 
 /** Planning-line read/write rules behind the Schedule/deadline overlay. */
 class PlanningEditTest {
@@ -237,6 +238,63 @@ class PlanningEditTest {
     fun `warning start is deadline minus days`() {
         val start = PlanningEdit.warningStart(pick(y = 2026, m = 11, d = 26), 5)
         assertEquals("2026-11-21", start.toString())
+    }
+
+    // --- time field -------------------------------------------------------
+
+    @Test
+    fun `bare 4 digit entry parses as 24 hour time`() {
+        assertEquals(LocalTime.of(9, 30), PlanningEdit.parseTimeField("0930"))
+        assertEquals(LocalTime.of(16, 45), PlanningEdit.parseTimeField("1645"))
+        assertEquals(LocalTime.of(0, 5), PlanningEdit.parseTimeField("0005"))
+        assertEquals(LocalTime.of(23, 59), PlanningEdit.parseTimeField("2359"))
+    }
+
+    @Test
+    fun `colon form still parses`() {
+        assertEquals(LocalTime.of(9, 30), PlanningEdit.parseTimeField("09:30"))
+        assertEquals(LocalTime.of(16, 45), PlanningEdit.parseTimeField("16:45"))
+        assertEquals(LocalTime.of(0, 5), PlanningEdit.parseTimeField("00:05"))
+    }
+
+    @Test
+    fun `partial and invalid entries parse to null`() {
+        assertNull(PlanningEdit.parseTimeField(""))
+        assertNull(PlanningEdit.parseTimeField("09"))
+        assertNull(PlanningEdit.parseTimeField("093"))
+        assertNull(PlanningEdit.parseTimeField("ab:cd"))
+        // Out of range: not a time (the field keeps showing the digits).
+        assertNull(PlanningEdit.parseTimeField("9999"))
+        assertNull(PlanningEdit.parseTimeField("0999"))
+        assertNull(PlanningEdit.parseTimeField("2360"))
+    }
+
+    @Test
+    fun `time field renders the auto colon`() {
+        assertEquals("", PlanningEdit.formatTimeField(""))
+        assertEquals("0", PlanningEdit.formatTimeField("0"))
+        assertEquals("09", PlanningEdit.formatTimeField("09"))
+        assertEquals("09:3", PlanningEdit.formatTimeField("093"))
+        assertEquals("09:30", PlanningEdit.formatTimeField("0930"))
+        assertEquals("16:45", PlanningEdit.formatTimeField("1645"))
+    }
+
+    @Test
+    fun `typed colon collapses to the bare digit form`() {
+        // The field's digit filter drops typed colons, so "09:30" typed
+        // char-by-char reduces to "0930" — same parse either way.
+        val typed = "09:30".filter { it.isDigit() }
+        assertEquals("0930", typed)
+        assertEquals(LocalTime.of(9, 30), PlanningEdit.parseTimeField(typed))
+    }
+
+    @Test
+    fun `timestamp with parsed time writes HH MM`() {
+        val time = PlanningEdit.parseTimeField("1645")!!
+        val ts = PlanningEdit.formatTimestamp(
+            pick(d = 16, hour = time.hour, minute = time.minute), null,
+        )
+        assertEquals("<2026-11-16 Mon 16:45>", ts)
     }
 
     @Test

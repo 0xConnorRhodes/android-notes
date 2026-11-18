@@ -1,6 +1,7 @@
 package com.connor.notes.org
 
 import java.time.LocalDate
+import java.time.LocalTime
 
 /** Schedule/deadline overlay: planning-line read/write logic.
  *
@@ -67,6 +68,34 @@ object PlanningEdit {
      *  as due-warning from that day). */
     fun warningStart(pick: Pick, days: Int): LocalDate =
         LocalDate.of(pick.year, pick.month, pick.day).minusDays(days.toLong())
+
+    // --- Time field --------------------------------------------------------
+
+    /** The typed digits of the overlay's time field rendered with the
+     *  auto-colon: "" → "", "09" → "09", "093" → "09:3", "0930" → "09:30".
+     *  A colon typed by the user is dropped by the field's digit filter, so
+     *  the HH:MM and bare-digit forms converge on the same value. */
+    fun formatTimeField(digits: String): String = when (digits.length) {
+        0 -> ""
+        1, 2 -> digits
+        3 -> digits.take(2) + ":" + digits.last()
+        else -> digits.take(2) + ":" + digits.takeLast(2)
+    }
+
+    /** The time field's contents as a 24-hour time. Both entry forms parse:
+     *  the bare-digit "0930" / "1645" and the colon form "09:30" (colons are
+     *  dropped by the digit filter, so they reduce to the bare form). Fewer
+     *  than 4 digits is a work-in-progress entry → null; an out-of-range
+     *  4-digit entry (e.g. 9999) is not a time → null (the field keeps
+     *  showing what was typed; the write simply carries no time). */
+    fun parseTimeField(raw: String): LocalTime? {
+        val digits = raw.filter { it.isDigit() }
+        if (digits.length != 4) return null
+        val hour = digits.take(2).toInt()
+        val minute = digits.takeLast(2).toInt()
+        if (hour > 23 || minute > 59) return null
+        return LocalTime.of(hour, minute)
+    }
 
     // --- Write -------------------------------------------------------------
 

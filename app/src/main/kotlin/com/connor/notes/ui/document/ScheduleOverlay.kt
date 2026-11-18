@@ -66,14 +66,9 @@ private data class SideState(
     val warnDays: String = "",
 ) {
     val time: LocalTime?
-        get() = if (timeDigits.length == 4) LocalTime.of(timeDigits.take(2).toInt(), timeDigits.takeLast(2).toInt()) else null
+        get() = PlanningEdit.parseTimeField(timeDigits)
 
-    fun displayTime(): String = when (timeDigits.length) {
-        0 -> ""
-        1, 2 -> timeDigits
-        3 -> timeDigits.take(2) + ":" + timeDigits.last()
-        else -> timeDigits.take(2) + ":" + timeDigits.takeLast(2)
-    }
+    fun displayTime(): String = PlanningEdit.formatTimeField(timeDigits)
 }
 
 private fun fromTimestamp(ts: OrgTimestamp?): SideState {
@@ -111,7 +106,10 @@ fun ScheduleOverlay(
     var scheduledSide by remember { mutableStateOf(fromTimestamp(planning?.scheduled)) }
     var deadlineSide by remember { mutableStateOf(fromTimestamp(planning?.deadline)) }
     var side by remember { mutableStateOf(0) } // 0 = Scheduled (overlay always opens there)
-    var calendarOpen by remember { mutableStateOf(false) }
+    // The calendar is expanded from the start: a date is tappable with no
+    // extra tap, and switching sides re-expands it for the side now shown
+    // (a pick folds it away so time/warning/preview/Insert come into view).
+    var calendarOpen by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
     // The active side's state and its setter (a plain `val` so the calendar
@@ -119,6 +117,24 @@ fun ScheduleOverlay(
     val showDeadline = side == 1
     val state = if (showDeadline) deadlineSide else scheduledSide
     val setState: (SideState) -> Unit = { if (showDeadline) deadlineSide = it else scheduledSide = it }
+
+    // The calendar opens on the month of the prefilled side's date (the
+    // scheduled one when both exist), else the current month — so the day
+    // cell the user is most likely to tap is on screen immediately.
+    var calendarMonth by remember {
+        mutableStateOf(YearMonth.from((planning?.scheduled ?: planning?.deadline)?.let {
+            LocalDate.of(it.year, it.month, it.day)
+        } ?: LocalDate.now()))
+    }
+
+    fun showSide(which: Int) {
+        side = which
+        // The newly shown side's calendar opens on its date's month (or the
+        // current month when that side is unset) so its day cell is reachable.
+        calendarOpen = true
+        calendarMonth = YearMonth.from(if (which == 1) deadlineSide.date else scheduledSide.date
+            ?: LocalDate.now())
+    }
 
     fun pick(sideState: SideState): PlanningEdit.Pick? {
         val d = sideState.date ?: return null
@@ -136,14 +152,6 @@ fun ScheduleOverlay(
     }
     val warnDays = deadlineSide.warnDays.trim().toIntOrNull()
     val warningStart = deadlinePick?.let { p -> warnDays?.let { PlanningEdit.warningStart(p, it) } }
-
-    // The calendar starts on the month of the active side's date (prefilled
-    // or picked), else the current month.
-    var calendarMonth by remember {
-        mutableStateOf(YearMonth.from(state.date ?: LocalDate.now()))
-    }
-    // Keep the visible month tracking a date picked while a prefilled date
-    // sat in another month — picking sets both, so nothing to do here.
 
     // Full-height sheet: at the default partial detent the folded-posture
     // sheet cap cut the calendar cells below the fold (untappable).
@@ -166,13 +174,13 @@ fun ScheduleOverlay(
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 SegmentedButton(
                     selected = side == 0,
-                    onClick = { side = 0 },
+                    onClick = { showSide(0) },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
                     label = { Text("Scheduled") },
                 )
                 SegmentedButton(
                     selected = side == 1,
-                    onClick = { side = 1 },
+                    onClick = { showSide(1) },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
                     label = { Text("Deadline") },
                 )

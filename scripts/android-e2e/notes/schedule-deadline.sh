@@ -299,6 +299,17 @@ select_deadline_side() { # tap the Deadline toggle until its side shows
     }
 }
 
+calendar_auto_expanded() { # ISO_DAY LABEL — A: the calendar must already be
+    # expanded (day cell reachable) with no tap on "Pick date".
+    if desc_bounds "$1" >/dev/null 2>&1; then
+        echo "e2e: ok — calendar auto-expanded ($2)"
+    else
+        echo "e2e: FAIL — calendar not auto-expanded ($2): no cell $1" >&2
+        e2e_screenshot "fail-autoexpand-$3"
+        exit 1
+    fi
+}
+
 # --- posture helpers ---------------------------------------------------------
 wm_size() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r'; }
 
@@ -451,6 +462,9 @@ open_schedule_overlay "sd bare"
 e2e_wait_text "Insert" 10
 e2e_wait_text "Scheduled" 10
 e2e_assert_text "Deadline" 10
+# Change A: the overlay opens with the calendar expanded — day cell reachable
+# with no tap on "Pick date".
+calendar_auto_expanded "$YEAR-$MONTH-$PICK" "on open (folded)" 3a
 shot_this_display 03-overlay-scheduled-empty-folded
 
 # Pick the date via the calendar; preview shows the date-only line.
@@ -484,6 +498,8 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>  DEADLINE: <$YEAR-$MONTH-$PICK
 open_schedule_overlay "sd bare"
 e2e_assert_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
 select_deadline_side
+# Change A: the side switch re-expands the shown side's calendar.
+calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the side switch (folded)" 3b
 e2e_wait_text "Warning days" 10
 # prefilled warning from what the overlay wrote (-5d)
 if e2e_dump | grep -q 'text="5"'; then
@@ -541,6 +557,8 @@ if [ "$POSTURE" = fold ]; then
     shot_this_display 09-doc-unfolded
 
     open_schedule_overlay "sd planned"
+    # Change A: expanded on open in the unfolded posture too (prefilled month).
+    calendar_auto_expanded "$YEAR-$MONTH-$PICK3" "on open (unfolded)" 10
     shot_this_display 10-overlay-unfolded
     pick_date_iso "$YEAR-$MONTH-$PICK3" SCHEDULED
     insert_sheet
