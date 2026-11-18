@@ -210,7 +210,7 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
     # from a dump taken mid-settle can land one row off (wrong day, or
     # nothing). Verify-then-retry heals both.
     local iso="$1" prefix="$2" attempt b hops
-    for attempt in 1 2 3 4 5 6 7 8; do
+    for attempt in $(seq 1 16); do
         tap_desc "Pick date" || { sleep 1; continue; }
         e2e_wait_text "2026" 5 || true   # month header → calendar settled
         sleep 1
