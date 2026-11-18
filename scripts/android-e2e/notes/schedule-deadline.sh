@@ -102,16 +102,18 @@ swipe_left_on() { # TEXT — reveal the heading menu pane
 # Closes the IME first: typing leaves the keyboard up and its in/out
 # animation re-lays the sheet between dump and tap (bounds go stale).
 insert_sheet() {
-    local attempt mx my
+    local attempt center
     if adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
         adb_e shell input keyevent 4   # BACK: the IME is up, so it goes to the keyboard
         sleep 1
     fi
     for attempt in 1 2 3; do
-        if read -r mx my <<< "$(row_center "Insert")"; then
-            adb_e shell input tap "$mx" "$my"
+        # EXACT match: row_center's substring would hit the "Inserts:" preview
+        # label (a plain Text) ahead of the button.
+        if center=$(e2e_node_center "Insert" 2>/dev/null); then
+            adb_e shell input tap $center
             sleep 2
-            if ! row_bounds "Insert" >/dev/null 2>&1; then return 0; fi
+            if ! e2e_node_center "Insert" >/dev/null 2>&1; then return 0; fi
         fi
         sleep 1
     done
