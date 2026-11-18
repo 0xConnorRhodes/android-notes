@@ -132,8 +132,8 @@ fun ScheduleOverlay(
         // The newly shown side's calendar opens on its date's month (or the
         // current month when that side is unset) so its day cell is reachable.
         calendarOpen = true
-        calendarMonth = YearMonth.from(if (which == 1) deadlineSide.date else scheduledSide.date
-            ?: LocalDate.now())
+        val activeDate = if (which == 1) deadlineSide.date else scheduledSide.date
+        calendarMonth = YearMonth.from(activeDate ?: LocalDate.now())
     }
 
     fun pick(sideState: SideState): PlanningEdit.Pick? {
