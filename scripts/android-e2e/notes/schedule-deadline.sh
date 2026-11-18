@@ -227,21 +227,30 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
     exit 1
 }
 
-set_time() { # HHMM — toggle the time switch, clear the field, type the digits
+set_time() { # HHMM — switch the time on, focus the field, clear, type.
+    # The IME opening re-lays the sheet, so focus (not bounds) is what
+    # matters: keyevents ride on focus, but if the first tap missed, the
+    # IME never shows and the typing goes nowhere — hence the focus check
+    # and retries.
     local digits="$1" attempt
-    for attempt in 1 2 3; do
-        if tap_desc "Time switch"; then
+    for attempt in 1 2 3 4; do
+        if ! desc_bounds "Time field" >/dev/null 2>&1; then
+            tap_desc "Time switch" || { sleep 1; continue; }
             sleep 1
-            if tap_desc "Time field"; then
-                adb_e shell input keyevent 123   # MOVE_END
-                for _ in 1 2 3 4 5 6; do adb_e shell input keyevent 67; done  # DEL ×6
-                sleep 0.5
-                adb_e shell input text "$digits"
-                adb_e shell input keyevent 66   # IME done → keyboard down
-                sleep 1
-                if e2e_dump | grep -q "09:30"; then return 0; fi
-            fi
         fi
+        tap_desc "Time field" || { sleep 1; continue; }
+        sleep 1
+        if ! adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
+            tap_desc "Time field" || true
+            sleep 1
+        fi
+        adb_e shell input keyevent 123   # MOVE_END
+        for _ in 1 2 3 4 5 6 7 8; do adb_e shell input keyevent 67; done  # DEL
+        sleep 0.5
+        adb_e shell input text "$digits"
+        adb_e shell input keyevent 66   # IME done → keyboard down
+        sleep 1
+        if e2e_dump | grep -q "09:30"; then return 0; fi
         sleep 1
     done
     echo "e2e: could not set time $digits" >&2
