@@ -71,7 +71,13 @@ fun ToolbarSettingsScreen(app: NotesApp, onBack: () -> Unit) {
     // the flow round-trip can't interleave moves.
     var localOrder by remember(prefs.toolbar.order) { mutableStateOf(prefs.toolbar.order) }
 
-    fun move(from: Int, to: Int): Boolean {
+    /** Move [button] [delta] rows; the index is resolved per call so rapid
+     *  up/down taps and a drag's repeated threshold crossings (both arrive
+     *  between recompositions, holding a stale captured index) always move
+     *  the right row. */
+    fun moveButton(button: ToolbarButton, delta: Int): Boolean {
+        val from = localOrder.indexOf(button)
+        val to = from + delta
         if (from < 0 || to < 0 || from >= localOrder.size || to >= localOrder.size) return false
         val updated = localOrder.toMutableList()
         val item = updated.removeAt(from)
@@ -128,7 +134,7 @@ fun ToolbarSettingsScreen(app: NotesApp, onBack: () -> Unit) {
                             app.preferences.setToolbarHidden(updated)
                         }
                     },
-                    onMove = { delta -> move(index, index + delta) },
+                    onMove = { delta -> moveButton(button, delta) },
                 )
             }
             item { HorizontalDivider() }
