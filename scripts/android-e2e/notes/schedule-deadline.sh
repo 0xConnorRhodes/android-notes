@@ -365,9 +365,16 @@ for fn in sorted(os.listdir(out)):
         match = p
         break
 if not match:
-    sys.exit(f"no display screenshot matches {want}")
+    sys.exit("no match")
 os.replace(match, os.path.join(out, name + ".png"))
 PY
+    if [ ! -f "$E2E_OUT/$name.png" ]; then
+        # Single-display AVD (phone pool): no per-display listing needed —
+        # a plain capture is authoritative there.
+        adb_e shell "screencap -p /data/local/tmp/e2e_shot2.png" >/dev/null 2>&1 || true
+        adb_e pull /data/local/tmp/e2e_shot2.png "$E2E_OUT/$name.png" >/dev/null 2>&1 || true
+        adb_e shell rm -f /data/local/tmp/e2e_shot2.png >/dev/null 2>&1 || true
+    fi
     adb_e shell "rm -f /data/local/tmp/e2e_cap*.png" >/dev/null 2>&1 || true
     [ -f "$E2E_OUT/$name.png" ] && e2e_assert_status_bar_legible "$E2E_OUT/$name.png" "$name"
 }
