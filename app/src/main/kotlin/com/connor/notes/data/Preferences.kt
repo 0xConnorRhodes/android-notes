@@ -47,8 +47,6 @@ data class PreferencesData(
     /** Relative note path -> epoch millis it was last opened from the home
      *  list. Drives the home list's default "most recently opened" sort. */
     val lastOpened: Map<String, Long> = emptyMap(),
-    /** Editor toolbar customization (order, hidden buttons, whole-bar). */
-    val toolbar: ToolbarConfig = ToolbarConfig(),
 )
 
 enum class ThemeMode { System, Light, Dark }
@@ -84,22 +82,6 @@ class Preferences(private val context: Context) {
     suspend fun setRecentFilesSortOrder(value: SortOrder) = update { it[Keys.recentFilesSortOrder] = value.name }
     suspend fun setCaptureTarget(value: String) = update { it[Keys.captureTarget] = value }
     suspend fun setAgendaLeadMinutes(value: Int) = update { it[Keys.agendaLeadMinutes] = value.coerceIn(0, 7 * 24 * 60) }
-
-    suspend fun setToolbarOrder(order: List<ToolbarButton>) =
-        update { it[Keys.toolbarOrder] = ToolbarButton.serializeOrder(order) }
-
-    suspend fun setToolbarHidden(hidden: Set<ToolbarButton>) =
-        update { it[Keys.toolbarHidden] = ToolbarButton.serializeHidden(hidden) }
-
-    suspend fun setToolbarVisible(value: Boolean) = update { it[Keys.toolbarVisible] = value }
-
-    /** Factory reset of the toolbar customization only (order, visibility,
-     *  whole-bar switch) — everything back to the shipped defaults. */
-    suspend fun resetToolbar() = update { mut ->
-        mut.remove(Keys.toolbarOrder)
-        mut.remove(Keys.toolbarHidden)
-        mut.remove(Keys.toolbarVisible)
-    }
 
     /** Record that [path] was just opened from the home list (fires the list's
      *  most-recently-opened re-sort via the prefs flow). */
@@ -189,9 +171,6 @@ class Preferences(private val context: Context) {
         val captureTarget = stringPreferencesKey("capture_target")
         val agendaLeadMinutes = intPreferencesKey("agenda_lead_minutes")
         val lastOpenedJson = stringPreferencesKey("last_opened_json")
-        val toolbarOrder = stringPreferencesKey("toolbar_order")
-        val toolbarHidden = stringPreferencesKey("toolbar_hidden")
-        val toolbarVisible = booleanPreferencesKey("toolbar_visible")
     }
 
     private fun Preferences.toData(): PreferencesData {
@@ -219,11 +198,6 @@ class Preferences(private val context: Context) {
             lastOpened = this[Keys.lastOpenedJson]?.let {
                 runCatching { Json.decodeFromString(lastOpenedSerializer, it) }.getOrNull()
             } ?: emptyMap(),
-            toolbar = ToolbarConfig(
-                visible = this[Keys.toolbarVisible] ?: true,
-                order = ToolbarButton.parseOrder(this[Keys.toolbarOrder]),
-                hidden = ToolbarButton.parseHidden(this[Keys.toolbarHidden]),
-            ),
         )
     }
 }
