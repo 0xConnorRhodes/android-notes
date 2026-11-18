@@ -87,7 +87,12 @@ if best:
 '
 }
 focus_end() { # focus the field and put the caret at the doc end
-    local b; b=$(field_bounds)
+    local b i
+    for i in $(seq 1 8); do
+        b=$(field_bounds)
+        [ -n "$b" ] && break
+        sleep 1.5   # transient dump failures / window transitions
+    done
     [ -z "$b" ] && { echo "e2e: editor field not found" >&2; return 1; }
     read -r x1 y1 x2 y2 <<< "$b"
     adb_e shell input tap $(((x1 + x2) / 2)) $((y2 - 40))
@@ -120,7 +125,7 @@ dismiss_toolbar_dialog() {
 }
 bar_locate() { # DESC → "x y" — waits until DESC is visible AND stationary
     local desc="$1" c p="" i
-    for i in $(seq 1 30); do
+    for i in $(seq 1 40); do
         c=$(onscreen_desc_center "$desc")
         if [ -n "$c" ]; then
             # Chained swipes build fling momentum; a tap at coords from a
@@ -179,19 +184,21 @@ for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
         break
 '
 }
+# Gentle nudges, not full-width flings: a violent swipe flings the bar past
+# the target and the momentum never settles inside the search loop.
 swipe_bar_left() { # reveal the bar's right side
     local W y
     W=$(screen_w); y=$(bar_y)
     [ -z "$y" ] && { sleep 1; return 1; }
-    adb_e shell input swipe $((W - 60)) "$y" 40 "$y" 300
-    sleep 0.6
+    adb_e shell input swipe $((W - 350)) "$y" 150 "$y" 500
+    sleep 0.7
 }
 swipe_bar_right() { # reveal the bar's left side
     local W y
     W=$(screen_w); y=$(bar_y)
     [ -z "$y" ] && { sleep 1; return 1; }
-    adb_e shell input swipe 40 "$y" $((W - 60)) "$y" 300
-    sleep 0.6
+    adb_e shell input swipe 150 "$y" $((W - 350)) "$y" 500
+    sleep 0.7
 }
 bar_y() { # vertical center of any visible toolbar button (desc-keyed)
     e2e_dump | python3 -c '
