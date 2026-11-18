@@ -209,17 +209,24 @@ pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
     # spring entrance keeps moving rows after the calendar opens, so a tap
     # from a dump taken mid-settle can land one row off (wrong day, or
     # nothing). Verify-then-retry heals both.
-    local iso="$1" prefix="$2" attempt b
-    for attempt in 1 2 3 4; do
-        if b=$(desc_bounds "Pick date"); then echo "e2e: pick attempt $attempt — Pick date at $b"; else echo "e2e: pick attempt $attempt — Pick date NOT FOUND"; fi
+    local iso="$1" prefix="$2" attempt b hops
+    for attempt in 1 2 3 4 5 6 7 8; do
         tap_desc "Pick date" || { sleep 1; continue; }
         e2e_wait_text "2026" 5 || true   # month header → calendar settled
         sleep 1
-        e2e_screenshot "pick-$attempt-calopen"
-        if b=$(desc_bounds "$iso"); then echo "e2e: pick attempt $attempt — cell $iso at $b"; else echo "e2e: pick attempt $attempt — cell NOT FOUND"; fi
-        tap_desc "$iso" || { sleep 1; continue; }
-        e2e_screenshot "pick-$attempt-after"
-        if e2e_wait_text "$prefix: &lt;$iso" 8; then return 0; fi
+        if tap_desc "$iso"; then
+            if e2e_wait_text "$prefix: &lt;$iso" 8; then return 0; fi
+        else
+            # The calendar opens on the prefilled date's month — walk forward
+            # until the target month is on screen.
+            hops=$((hops + 1))
+            if [ "$hops" -le 13 ]; then
+                tap_desc "Next month" || true
+            else
+                echo "e2e: month walk exhausted" >&2
+                break
+            fi
+        fi
         sleep 1
     done
     echo "e2e: could not pick date $iso" >&2
@@ -506,10 +513,10 @@ shot_this_display 09-doc-unfolded
 
 open_schedule_overlay "sd planned"
 shot_this_display 10-overlay-unfolded
-pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
+pick_date_iso "$YEAR-$MONTH-$PICK3" SCHEDULED
 insert_sheet
 sleep 2
-assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2 09:30 +1w>" "insert works unfolded" 1
+assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "insert works unfolded" 1
 shot_this_display 11-doc-unfolded-after-write
 
 # --- fold/unfold cycling (insets bugs are stateful; two full cycles) --------
