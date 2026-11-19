@@ -72,6 +72,23 @@ buf_lacks() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if print
 buf_count_ge() { local i b n; for i in $(seq 1 10); do b=$(buf) || return 1; n=$(printf '%s' "$b" | grep -oF -- "$1" | wc -l); [ "$n" -ge "$2" ] && { echo "$n"; return 0; }; sleep 2.5; done; echo "e2e: buffer count $2 not reached for: $1" >&2; return 1; }
 buf_matches() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if printf '%s' "$b" | grep -qE -- "$1"; then return 0; fi; sleep 3; done; echo "e2e: buffer does not match: $1" >&2; return 1; }
 settle() { sleep 0.7; }
+# The display the notes task renders on. On the FOLD AVD folded, that is the
+# cover display — NOT display 0, which is where plain `input tap` injects
+# (taps silently land on the dead inner display and the pass self-destructs).
+notes_display() {
+    adb_e shell dumpsys activity activities 2>/dev/null | tr -d '\r' \
+        | python3 -c '
+import re, sys
+txt = sys.stdin.read()
+for block in txt.split("Task{"):
+    if "com.connor.notes" in block:
+        m = re.search(r"displayId=(\d+)", block)
+        if m:
+            print(m.group(1))
+            break
+'
+}
+INP_D="0"
 disk_has() { local i; for i in $(seq 1 60); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" && return 0; sleep 1; done; echo "e2e: disk missing: $1" >&2; return 1; }
 disk_lacks() { local i; for i in $(seq 1 60); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" || return 0; sleep 1; done; echo "e2e: disk should not have: $1" >&2; return 1; }
 
@@ -105,19 +122,21 @@ focus_end() { # focus the field and put the caret at the doc end
     done
     [ -z "$b" ] && fail "focus" "editor field not found (8 retries)"
     read -r x1 y1 x2 y2 <<< "$b"
-    adb_e shell input tap $(((x1 + x2) / 2)) $((y2 - 40))
+    adb_e shell input -d "$INP_D" tap $(((x1 + x2) / 2)) $((y2 - 40))
     sleep 0.4
-    adb_e shell input keyevent 123 # MOVE_END → end of last line = doc end
+    adb_e shell input -d "$INP_D" keyevent 123 # MOVE_END → end of last line = doc end
     sleep 0.3
+    INP_D=$(notes_display)
+    [ -z "$INP_D" ] && INP_D=0
 }
-newline() { adb_e shell input keyevent 66; sleep 0.25; }
-type_text() { adb_e shell input text "$1"; sleep 0.35; }
-up_lines() { for _ in $(seq 1 "${1:-1}"); do adb_e shell input keyevent 19; sleep 0.15; done; }
-home_key() { adb_e shell input keyevent 122; sleep 0.2; }   # MOVE_HOME (line start)
-sel_left() { for _ in $(seq 1 "${1:-1}"); do adb_e shell input keycombination SHIFT_LEFT DPAD_LEFT; sleep 0.15; done; }
-sel_right() { for _ in $(seq 1 "${1:-1}"); do adb_e shell input keycombination SHIFT_LEFT DPAD_RIGHT; sleep 0.15; done; }
-sel_up() { adb_e shell input keycombination SHIFT_LEFT DPAD_UP; sleep 0.2; }
-longpress() { adb_e shell input swipe "$1" "$2" "$1" "$2" 900; sleep 0.8; }
+newline() { adb_e shell input -d "$INP_D" keyevent 66; sleep 0.25; }
+type_text() { adb_e shell input -d "$INP_D" text "$1"; sleep 0.35; }
+up_lines() { for _ in $(seq 1 "${1:-1}"); do adb_e shell input -d "$INP_D" keyevent 19; sleep 0.15; done; }
+home_key() { adb_e shell input -d "$INP_D" keyevent 122; sleep 0.2; }   # MOVE_HOME (line start)
+sel_left() { for _ in $(seq 1 "${1:-1}"); do adb_e shell input -d "$INP_D" keycombination SHIFT_LEFT DPAD_LEFT; sleep 0.15; done; }
+sel_right() { for _ in $(seq 1 "${1:-1}"); do adb_e shell input -d "$INP_D" keycombination SHIFT_LEFT DPAD_RIGHT; sleep 0.15; done; }
+sel_up() { adb_e shell input -d "$INP_D" keycombination SHIFT_LEFT DPAD_UP; sleep 0.2; }
+longpress() { adb_e shell input -d "$INP_D" swipe "$1" "$2" "$1" "$2" 900; sleep 0.8; }
 
 # ---------------------------------------------------------------- toolbar
 # A mis-aimed tap can leave a toolbar dialog open; while it is up the dump
@@ -127,7 +146,7 @@ dismiss_toolbar_dialog() {
     adb_e shell uiautomator dump /data/local/tmp/tb.xml >/dev/null 2>&1
     if adb_e shell cat /data/local/tmp/tb.xml 2>/dev/null | grep -qE "text=\"(Special key|Check list|Insert snippet|Go to line|Select lines|New snippet|Edit snippet)\""; then
         echo "e2e: dialog detected — dismissing (BACK)" >&2
-        adb_e shell input keyevent 4
+        adb_e shell input -d "$INP_D" keyevent 4
         sleep 1
         return 0
     fi
@@ -173,7 +192,7 @@ reopen_editor() { # after a stray system back: re-enter from the document view
     local c; c=$(onscreen_desc_center 'Edit')
     [ -z "$c" ] && return 1
     read -r x y <<< "$c"
-    adb_e shell input tap "$x" "$y"
+    adb_e shell input -d "$INP_D" tap "$x" "$y"
     sleep 2.5
 }
 bar_tap() { # DESC — scroll the bar until DESC is fully on-screen, tap it
@@ -193,7 +212,7 @@ bar_tap() { # DESC — scroll the bar until DESC is fully on-screen, tap it
     sleep 0.7
     c=$(onscreen_desc_center "$1")
     if [ -n "$c" ]; then read -r x y <<< "$c"; fi
-    adb_e shell input tap "$x" "$y"
+    adb_e shell input -d "$INP_D" tap "$x" "$y"
     # A dump-free window: the tap only dispatches when this emulator's
     # starved UI thread gets a break from a11y tree fetches.
     sleep 3
@@ -221,14 +240,14 @@ swipe_bar_left() { # reveal the bar's right side
     local W y
     W=$(screen_w); y=$(bar_y)
     [ -z "$y" ] && { sleep 1; return 1; }
-    adb_e shell input swipe $((W - 350)) "$y" 150 "$y" 500
+    adb_e shell input -d "$INP_D" swipe $((W - 350)) "$y" 150 "$y" 500
     sleep 0.7
 }
 swipe_bar_right() { # reveal the bar's left side
     local W y
     W=$(screen_w); y=$(bar_y)
     [ -z "$y" ] && { sleep 1; return 1; }
-    adb_e shell input swipe 150 "$y" $((W - 350)) "$y" 500
+    adb_e shell input -d "$INP_D" swipe 150 "$y" $((W - 350)) "$y" 500
     sleep 0.7
 }
 bar_y() { # vertical center of any visible toolbar button (desc-keyed)
@@ -335,7 +354,7 @@ open_editor() {
     e2e_tap_text "Search"
     e2e_wait_text "Search notes" 15
     sleep 0.5
-    adb_e shell input text "$NOTE"
+    adb_e shell input -d "$INP_D" text "$NOTE"
     sleep 2
     e2e_wait_text "$NOTE" 15
     e2e_tap_text "$NOTE"
@@ -427,14 +446,14 @@ button_pass() { # LABEL
         fail "attach-$L" "photo picker did not open"
     fi
     capture "attach-picker-$L"
-    adb_e shell input keyevent 4; sleep 1.5
+    adb_e shell input -d "$INP_D" keyevent 4; sleep 1.5
     # Insert date tap → pick date OK → cancel time → inactive [stamp].
     bar_tap "Insert date"
     e2e_wait_text "OK" 15 || fail "date-$L" "date picker did not open"
     capture "date-picker-$L"
     e2e_tap_text "OK"
     sleep 1
-    adb_e shell input keyevent 4   # cancel time picker → date-only stamp
+    adb_e shell input -d "$INP_D" keyevent 4   # cancel time picker → date-only stamp
     settle
     buf_matches "\[20[0-9]{2}-" || fail "date-$L" "expected inactive [2026-..] stamp"
 
@@ -443,7 +462,7 @@ button_pass() { # LABEL
     bar_tap "Special Key"
     e2e_wait_text "Document end" 10 || fail "specialkey-$L" "Special Key menu did not open"
     capture "specialkey-menu-$L"
-    adb_e shell input keyevent 4; settle
+    adb_e shell input -d "$INP_D" keyevent 4; settle
     # Check list: plain line → [ ] → [X] → [ ].
     focus_end; newline; type_text "CK1"; home_key
     bar_tap "Check list"
@@ -511,9 +530,9 @@ DQ2" || fail "dup-sel-$L" "expected both lines duplicated"
     e2e_tap_text "Edit snippet e2esig"
     e2e_wait_text "Name" 20 || fail "snippet-edit-open-$L" "edit dialog did not open"
     e2e_tap_text "Name"
-    adb_e shell input keyevent 123   # MOVE_END in name field
-    for _ in 1 2 3 4 5 6 7; do adb_e shell input keyevent 67; done   # DEL x7 → empty
-    adb_e shell input text "sig2"
+    adb_e shell input -d "$INP_D" keyevent 123   # MOVE_END in name field
+    for _ in 1 2 3 4 5 6 7; do adb_e shell input -d "$INP_D" keyevent 67; done   # DEL x7 → empty
+    adb_e shell input -d "$INP_D" text "sig2"
     sleep 2
     e2e_tap_text "Save"
     settle
@@ -528,11 +547,11 @@ DQ2" || fail "dup-sel-$L" "expected both lines duplicated"
     e2e_wait_text "Name" 20 || fail "snippet-new2-$L" "new-snippet dialog did not open"
     e2e_tap_text "Name"
     sleep 1.5   # field focus must settle before the first keystroke
-    adb_e shell input text "sig3"
+    adb_e shell input -d "$INP_D" text "sig3"
     sleep 2
     e2e_tap_text_substring "Text to insert"
     sleep 1.5
-    adb_e shell input text "CREATED3"
+    adb_e shell input -d "$INP_D" text "CREATED3"
     sleep 2
     e2e_tap_text "Save"
     settle
