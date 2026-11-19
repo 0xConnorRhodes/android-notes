@@ -72,6 +72,14 @@ buf_lacks() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if print
 buf_count_ge() { local i b n; for i in $(seq 1 10); do b=$(buf) || return 1; n=$(printf '%s' "$b" | grep -oF -- "$1" | wc -l); [ "$n" -ge "$2" ] && { echo "$n"; return 0; }; sleep 2.5; done; echo "e2e: buffer count $2 not reached for: $1" >&2; return 1; }
 buf_matches() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if printf '%s' "$b" | grep -qE -- "$1"; then return 0; fi; sleep 3; done; echo "e2e: buffer does not match: $1" >&2; return 1; }
 settle() { sleep 0.7; }
+tap_text() { # TEXT — tap_text with retries (a busy host's dumps fail transiently)
+    local i
+    for i in $(seq 1 8); do
+        if tap_text "$1" 2>/dev/null; then settle; return 0; fi
+        sleep 1.5
+    done
+    fail "tap-$1" "not found after 8 tries"
+}
 # The display the notes task renders on. On the FOLD AVD folded, that is the
 # cover display — NOT display 0, which is where plain `input tap` injects
 # (taps silently land on the dead inner display and the pass self-destructs).
@@ -338,8 +346,13 @@ seed_note() {
 adb_e shell "run-as $PKG sh -c 'cd files/notes && rm -f zz*.org'" 2>/dev/null || true
     printf '* Toolbar test\n' > "$tmp"
     b64=$(base64 -w0 "$tmp"); rm -f "$tmp"
-    adb_e shell "run-as $PKG mkdir -p files/notes"
-    adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/${NOTE}.org'"
+    # A busy host can fail the first adb calls right after boot — retry.
+    local rc=1
+    for i in 1 2 3 4 5; do
+        adb_e shell "run-as $PKG mkdir -p files/notes" && adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/${NOTE}.org'" && rc=0 && break
+        sleep 3
+    done
+    [ "$rc" = 0 ] || { echo "e2e: seed_note failed" >&2; return 1; }
 }
 open_editor() {
     # The home list groups this (large) vault into folders, so the seeded
@@ -351,16 +364,16 @@ open_editor() {
     e2e_launch "$PKG"
     adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
     e2e_wait_text "New note" 60
-    e2e_tap_text "Search"
+    tap_text "Search"
     e2e_wait_text "Search notes" 15
     sleep 0.5
     adb_e shell input -d "$INP_D" text "$NOTE"
     sleep 2
     e2e_wait_text "$NOTE" 15
-    e2e_tap_text "$NOTE"
+    tap_text "$NOTE"
     e2e_wait_text "Toolbar test" 20
     sleep 1
-    e2e_tap_text "Edit"
+    tap_text "Edit"
     e2e_wait_text "Insert headline" 20   # toolbar present
     focus_end
 }
@@ -451,7 +464,7 @@ button_pass() { # LABEL
     bar_tap "Insert date"
     e2e_wait_text "OK" 15 || fail "date-$L" "date picker did not open"
     capture "date-picker-$L"
-    e2e_tap_text "OK"
+    tap_text "OK"
     sleep 1
     adb_e shell input -d "$INP_D" keyevent 4   # cancel time picker → date-only stamp
     settle
@@ -513,7 +526,7 @@ DQ2" || fail "dup-sel-$L" "expected both lines duplicated"
     adb_e shell "run-as $PKG sh -c 'echo $b64s | base64 -d > files/snippets/e2esig.txt'"
     bar_tap "Insert snippet"
     e2e_wait_text "New snippet" 20 || fail "snippet-open-$L" "snippet picker did not open"
-    e2e_tap_text "e2esig"
+    tap_text "e2esig"
     settle
     buf_has "REPEATME" || fail "snippet-insert-$L" "snippet text not inserted"
     # MRU long-press: no picker, inserted again.
@@ -527,25 +540,25 @@ DQ2" || fail "dup-sel-$L" "expected both lines duplicated"
     # Rename via the edit dialog (single field — deterministic).
     bar_tap "Insert snippet"
     e2e_wait_text "New snippet" 20 || fail "snippet-reopen-$L" "picker did not reopen"
-    e2e_tap_text "Edit snippet e2esig"
+    tap_text "Edit snippet e2esig"
     e2e_wait_text "Name" 20 || fail "snippet-edit-open-$L" "edit dialog did not open"
-    e2e_tap_text "Name"
+    tap_text "Name"
     adb_e shell input -d "$INP_D" keyevent 123   # MOVE_END in name field
     for _ in 1 2 3 4 5 6 7; do adb_e shell input -d "$INP_D" keyevent 67; done   # DEL x7 → empty
     adb_e shell input -d "$INP_D" text "sig2"
     sleep 2
-    e2e_tap_text "Save"
+    tap_text "Save"
     settle
     e2e_wait_text "sig2" 20 || fail "snippet-rename-$L" "renamed row missing"
     if e2e_text_on_screen "e2esig"; then fail "snippet-rename-$L" "old row still present"; fi
-    e2e_tap_text "Delete snippet sig2"
+    tap_text "Delete snippet sig2"
     settle
     if e2e_text_on_screen "sig2"; then fail "snippet-delete-$L" "row not deleted"; fi
     sleep 1.5
     # Create a snippet through the dialog (name + content, generous settles).
-    e2e_tap_text "New snippet"
+    tap_text "New snippet"
     e2e_wait_text "Name" 20 || fail "snippet-new2-$L" "new-snippet dialog did not open"
-    e2e_tap_text "Name"
+    tap_text "Name"
     sleep 1.5   # field focus must settle before the first keystroke
     adb_e shell input -d "$INP_D" text "sig3"
     sleep 2
@@ -553,10 +566,10 @@ DQ2" || fail "dup-sel-$L" "expected both lines duplicated"
     sleep 1.5
     adb_e shell input -d "$INP_D" text "CREATED3"
     sleep 2
-    e2e_tap_text "Save"
+    tap_text "Save"
     settle
     e2e_wait_text "sig3" 20 || fail "snippet-create-$L" "created row missing"
-    e2e_tap_text "sig3"
+    tap_text "sig3"
     settle
     buf_has "CREATED3" || fail "snippet-created-insert-$L" "created snippet did not insert"
     # (Inserting closes the picker itself — no BACK here: an extra BACK would
@@ -592,8 +605,10 @@ SL1" || fail "newline-above-$L" "expected an empty line above SL1 with the caret
 }
 
 # ---------------------------------------------------------------- run
-seed_note
+echo "e2e: seeding + folding"
+seed_note || fail "seed" "seed_note failed"
 set_posture fold || exit 1
+echo "e2e: opening editor (fold)"
 open_editor
 verify_bar_set "fold"
 button_pass "fold"
