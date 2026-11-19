@@ -347,9 +347,15 @@ adb_e shell "run-as $PKG sh -c 'cd files/notes && rm -f zz*.org'" 2>/dev/null ||
     printf '* Toolbar test\n' > "$tmp"
     b64=$(base64 -w0 "$tmp"); rm -f "$tmp"
     # A busy host can fail the first adb calls right after boot — retry.
-    local rc=1
+    local rc=1 i
     for i in 1 2 3 4 5; do
-        adb_e shell "run-as $PKG mkdir -p files/notes" && adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/${NOTE}.org'" && rc=0 && break
+        # NOT a bare && chain: under set -e the first failing adb call would
+        # kill the scenario silently (an extra empty loop pass costs nothing).
+        if adb_e shell "run-as $PKG mkdir -p files/notes" \
+           && adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/${NOTE}.org'"; then
+            rc=0
+            break
+        fi
         sleep 3
     done
     [ "$rc" = 0 ] || { echo "e2e: seed_note failed" >&2; return 1; }
