@@ -176,7 +176,7 @@ bar_tap() { # DESC — scroll the bar until DESC is fully on-screen, tap it
         # retry once before giving up.
         field_visible || reopen_editor
         field_visible || return 1
-        c=$(bar_locate "$1") || return 1
+        c=$(bar_locate "$1") || { fail "tap-$1" "button not reachable after reopen"; }
     fi
     read -r x y <<< "$c"
     # The bar still has scroll momentum after bar_locate's swipes: a press
@@ -294,7 +294,7 @@ with open(sys.argv[1], "w") as f:
     # (verified: taps meant for Undo hit Special Key / Duplicate lines).
     for _ in $(seq 1 10); do
         if [ -n "$(onscreen_desc_center 'Undo')" ]; then break; fi
-        swipe_bar_right
+        swipe_bar_right || true
     done
     sleep 1
 }
