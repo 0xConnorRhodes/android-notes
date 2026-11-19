@@ -154,6 +154,7 @@ bar_locate() { # DESC → "x y" — waits until DESC is visible AND stationary
         if [ "$i" -le 5 ]; then swipe_bar_right; else swipe_bar_left; fi
     done
     e2e_dump > "$E2E_OUT/unreachable-$desc.xml" 2>/dev/null || true
+    capture "unreachable-$desc" 2>/dev/null || true
     echo "e2e: toolbar button not reachable: $desc" >&2
     return 1
 }
