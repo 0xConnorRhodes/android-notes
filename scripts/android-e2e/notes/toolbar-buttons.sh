@@ -72,8 +72,8 @@ buf_lacks() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if print
 buf_count_ge() { local i b n; for i in $(seq 1 10); do b=$(buf) || return 1; n=$(printf '%s' "$b" | grep -oF -- "$1" | wc -l); [ "$n" -ge "$2" ] && { echo "$n"; return 0; }; sleep 2.5; done; echo "e2e: buffer count $2 not reached for: $1" >&2; return 1; }
 buf_matches() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if printf '%s' "$b" | grep -qE -- "$1"; then return 0; fi; sleep 3; done; echo "e2e: buffer does not match: $1" >&2; return 1; }
 settle() { sleep 0.7; }
-disk_has() { local i; for i in $(seq 1 25); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" && return 0; sleep 1; done; echo "e2e: disk missing: $1" >&2; return 1; }
-disk_lacks() { local i; for i in $(seq 1 45); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" || return 0; sleep 1; done; echo "e2e: disk should not have: $1" >&2; return 1; }
+disk_has() { local i; for i in $(seq 1 60); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" && return 0; sleep 1; done; echo "e2e: disk missing: $1" >&2; return 1; }
+disk_lacks() { local i; for i in $(seq 1 60); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" || return 0; sleep 1; done; echo "e2e: disk should not have: $1" >&2; return 1; }
 
 # ---------------------------------------------------------------- caret / keys
 screen_w() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1 | cut -d x -f1; }
@@ -308,6 +308,7 @@ with open(sys.argv[1], "w") as f:
 # ---------------------------------------------------------------- setup
 e2e_disable_app_sync "$PKG"
 adb_e logcat -c 2>/dev/null || true
+sleep 30   # cold-boot warmup: swiftshader's first minutes dispatch input pathologically late
 
 seed_note() {
     local tmp b64
