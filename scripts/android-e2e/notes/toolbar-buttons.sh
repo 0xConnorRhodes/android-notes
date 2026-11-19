@@ -347,7 +347,7 @@ open_editor() {
     # overlay (the path every notes scenario uses). The `sleep 2` after
     # typing matters: `input text` delivers per-char events slowly, and taps
     # fired before all events land race the navigation.
-    adb_e shell am force-stop "$PKG"
+    adb_e shell am force-stop "$PKG" 2>/dev/null || true
     e2e_launch "$PKG"
     adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
     e2e_wait_text "New note" 60
