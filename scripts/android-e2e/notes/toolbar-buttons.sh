@@ -247,12 +247,12 @@ with open(sys.argv[1], "w") as f:
     f.write("\n".join(sorted(seen)) + "\n")
 ' "$found"
         if [ "$(wc -l < "$found")" -ge 22 ]; then break; fi
-        # Narrow overlapping swipes: a full-width swipe can skip a whole
-        # window of buttons (edge-clipped nodes drop out of the dump).
+        # The set is unordered: full-width flings sweep the whole bar fast.
+        # (Order-sensitive checks use the settings screen's nudges instead.)
         local y2; y2=$(bar_y)
         # Start 300px in: a swipe beginning near the screen edge can be
         # claimed by the system's gesture-navigation BACK dispatch.
-        [ -n "$y2" ] && adb_e shell input swipe $((W - 300)) "$y2" $((W - 750)) "$y2" 350
+        [ -n "$y2" ] && adb_e shell input swipe $((W - 300)) "$y2" 100 "$y2" 300
         sleep 0.6
     done
     local missing=0
