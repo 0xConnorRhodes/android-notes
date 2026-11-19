@@ -1,5 +1,49 @@
 #+title: notes changelog
 
+* 2026-11-19 Editor toolbar rework: 22 buttons, toolbar settings screen, undo/redo autosave fix
+<2026-11-19 Wed>
+
+The edit toolbar grew from 18 to 22 buttons. Cut: subscript, superscript
+and encrypt-section (the last only ever added a :crypt: tag). Kept: the
+15 original buttons in their historical order. Added, modeled on Markor:
+Special Key (a 16-entry menu — page up/down, line/document start and end,
+go to line, current-line and range selection, select all, duplicate line,
+Tab, em space, zero-width space, »« with the caret between the marks, and
+the shrug), Check list (cycles [ ]/[X] on the current line; plain lines
+gain the checkbox; long-press lists every checkbox line in the document
+and jumps the caret to the tapped one), Duplicate lines (every selection-
+touched line, selection moves onto the copy), Delete lines (with their
+newline), Insert snippet (user snippets stored as files in the app;
+picker, per-row edit/delete, long-press re-inserts the most recently used
+snippet), Start new line (end-of-line break; long-press inserts an empty
+line ABOVE), and Quote (#+begin_quote/#+end_quote toggle, unwrapping when
+the caret sits inside or on a block boundary).
+
+Undo and redo now stream through autosave like any other edit — an undo or
+redo as the last action before closing a note used to be silently lost
+(undo()/redo() never called onChange, so the host screen persisted the
+pre-undo text on close).
+
+Every wrap/insert transform now coerces the selection into bounds before
+substring indexing — the same class as the recorded August 2026
+StringIndexOutOfBoundsException in the indent path.
+
+New "Edit toolbar" settings screen (Settings → Editor → Edit toolbar): one
+row per button with its real icon, a show/hide switch per row (hidden
+buttons keep their slot and return to it), drag-handle and up/down
+reordering, a whole-bar switch, a header explaining the screen, and a TRUE
+factory reset ("Reset toolbar to defaults") that confirms first and
+restores the shipped order — fixing Markor's reset, which only undid the
+current visit and lied about it. Changes persist immediately and reach
+already-composed editors through the prefs flow.
+
+All 22 buttons verified end-to-end in the AVD at the caret and with
+selections, including long-press variants, every Special Key entry, the
+snippet add/insert/rename/delete flows, reorder (drag and arrows),
+hide/show with position return, whole-bar off/on, the factory reset, and
+the undo/redo autosave fix — folded and unfolded on the fold AVD, with 39
+new JVM tests for the transforms and config round trip.
+
 * 2026-11-16 Dictated text can no longer be reverted mid-insert by the keyboard
 <2026-11-16 Sun>
 
