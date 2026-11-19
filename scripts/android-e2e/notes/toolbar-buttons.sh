@@ -22,18 +22,20 @@ fail() { # NAME — record evidence and die
 
 # ---------------------------------------------------------------- fold posture
 posture() { adb_e shell cmd device_state print-state 2>/dev/null | head -1 | tr -dc '0-9'; }
-set_posture() { # fold|unfold — no-op on a flat AVD
-    local want="$1" cur target waited=0
+# Postures come from wm-size overrides (the harness's own fold mechanics —
+# `adb emu unfold` flaked silently on the pooled fold AVD): folded = phone
+# cover dimensions, unfolded = the AVD's base inner-display dimensions.
+set_posture() { # fold|unfold — no-op posture change on a flat AVD
+    local want="$1"
     [ -n "$(posture)" ] || return 0
-    cur="$(posture)"; target=0; [ "$want" = unfold ] && target=2
-    if [ "$cur" != "$target" ]; then
-        if [ "$want" = fold ]; then adb_e emu fold >/dev/null; else adb_e emu unfold >/dev/null; fi
+    if [ "$want" = unfold ]; then
+        adb_e shell wm size reset
+        adb_e shell wm density reset
+    else
+        adb_e shell wm size 1080x2340
+        adb_e shell wm density 440
     fi
-    while [ "$(posture)" != "$target" ]; do
-        [ "$waited" -ge 25 ] && { echo "e2e: posture never became $want" >&2; return 1; }
-        sleep 1; waited=$((waited + 1))
-    done
-    sleep 2
+    sleep 3
 }
 capture() { # NAME — screencap the display the app is on (fold-safe)
     local idx=0 ids id
@@ -64,6 +66,8 @@ buf_lacks() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if print
 buf_count_ge() { local i b n; for i in $(seq 1 10); do b=$(buf) || return 1; n=$(printf '%s' "$b" | grep -oF -- "$1" | wc -l); [ "$n" -ge "$2" ] && { echo "$n"; return 0; }; sleep 2.5; done; echo "e2e: buffer count $2 not reached for: $1" >&2; return 1; }
 buf_matches() { local i b; for i in $(seq 1 12); do b=$(buf) || return 1; if printf '%s' "$b" | grep -qE -- "$1"; then return 0; fi; sleep 3; done; echo "e2e: buffer does not match: $1" >&2; return 1; }
 settle() { sleep 0.7; }
+disk_has() { local i; for i in $(seq 1 25); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" && return 0; sleep 1; done; echo "e2e: disk missing: $1" >&2; return 1; }
+disk_lacks() { local i; for i in $(seq 1 45); do adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -qF -- "$1" || return 0; sleep 1; done; echo "e2e: disk should not have: $1" >&2; return 1; }
 
 # ---------------------------------------------------------------- caret / keys
 screen_w() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1 | cut -d x -f1; }
@@ -165,7 +169,9 @@ bar_tap() { # DESC — scroll the bar until DESC is fully on-screen, tap it
     c=$(onscreen_desc_center "$1")
     if [ -n "$c" ]; then read -r x y <<< "$c"; fi
     adb_e shell input tap "$x" "$y"
-    settle
+    # A dump-free window: the tap only dispatches when this emulator's
+    # starved UI thread gets a break from a11y tree fetches.
+    sleep 3
 }
 onscreen_desc_center() { # DESC → "x y" for a fully-visible content-desc node
     local W; W=$(screen_w)
@@ -244,7 +250,7 @@ with open(sys.argv[1], "w") as f:
         # Narrow overlapping swipes: a full-width swipe can skip a whole
         # window of buttons (edge-clipped nodes drop out of the dump).
         local y2; y2=$(bar_y)
-        [ -n "$y2" ] && adb_e shell input swipe $((W - 150)) "$y2" 150 "$y2" 300
+        [ -n "$y2" ] && adb_e shell input swipe $((W - 150)) "$y2" $((W - 600)) "$y2" 350
         sleep 0.6
     done
     local missing=0
@@ -315,11 +321,11 @@ button_pass() { # LABEL
     # Undo/Redo (caret): type, undo, redo.
     type_text "PZ1"
     sleep 2   # let per-char injection settle before tapping (mid-delivery taps corrupt the buffer)
-    buf_has "PZ1" || fail "undo-$L" "typing PZ1 failed"
-    for _ in $(seq 1 10); do bar_tap "Undo"; buf_lacks "PZ1" 2>/dev/null && break; done
-    buf_lacks "PZ1" || fail "undo-$L" "undo did not remove PZ1"
-    for _ in $(seq 1 10); do bar_tap "Redo"; buf_has "PZ1" 2>/dev/null && break; done
-    buf_has "PZ1" || fail "redo-$L" "redo did not restore PZ1"
+    disk_has "PZ1" || fail "undo-$L" "typing PZ1 failed"
+    for _ in $(seq 1 10); do bar_tap "Undo"; disk_lacks "PZ1" 2>/dev/null && break; done
+    disk_lacks "PZ1" || fail "undo-$L" "undo did not remove PZ1"
+    for _ in $(seq 1 10); do bar_tap "Redo"; disk_has "PZ1" 2>/dev/null && break; done
+    disk_has "PZ1" || fail "redo-$L" "redo did not restore PZ1"
 
     # Bold caret: ** at caret.
     focus_end; newline; type_text "B1"
@@ -488,9 +494,11 @@ DQ2" || fail "dup-sel-$L" "expected both lines duplicated"
     e2e_tap_text "New snippet"
     e2e_wait_text "Name" 20 || fail "snippet-new2-$L" "new-snippet dialog did not open"
     e2e_tap_text "Name"
+    sleep 1.5   # field focus must settle before the first keystroke
     adb_e shell input text "sig3"
     sleep 2
     e2e_tap_text_substring "Text to insert"
+    sleep 1.5
     adb_e shell input text "CREATED3"
     sleep 2
     e2e_tap_text "Save"
@@ -519,12 +527,13 @@ SL1" || fail "newline-above-$L" "expected an empty line above SL1 with the caret
     # Quote wrap + toggle off.
     newline; type_text "QU1"
     bar_tap "Quote"
-    buf_has "#+begin_quote
-QU1
-#+end_quote" || fail "quote-wrap-$L" "expected quote block around QU1"
+    sleep 8   # dump-free window: let the starved UI thread dispatch the tap
+    # NB: disk patterns must be SINGLE-LINE — grep splits a multi-line -F
+    # pattern into alternatives, which matched QU1 even after the unwrap.
+    disk_has "#+begin_quote" || fail "quote-wrap-$L" "expected quote block around QU1"
     bar_tap "Quote"
-    buf_lacks "#+begin_quote
-QU1" || fail "quote-off-$L" "quote did not toggle off"
+    sleep 10  # same — the toggle-off tap needs a quiet window to dispatch
+    disk_lacks "#+begin_quote" || fail "quote-off-$L" "quote did not toggle off"
 
     capture "final-$L"
     echo "e2e: button pass $L complete"

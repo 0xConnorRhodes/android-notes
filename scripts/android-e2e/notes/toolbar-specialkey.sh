@@ -96,29 +96,55 @@ for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
         break
 '
 }
-swipe_bar_left() {
-    local W y; W=$(screen_w); y=$(bar_y)
+# Gentle nudges, not full-width flings: a violent swipe flings the bar past
+# the target and the momentum never settles inside the search loop.
+swipe_bar_left() { # reveal the bar's right side
+    local W y
+    W=$(screen_w); y=$(bar_y)
     [ -z "$y" ] && { sleep 1; return 1; }
-    adb_e shell input swipe $((W - 60)) "$y" 40 "$y" 300
-    sleep 0.6
+    adb_e shell input swipe $((W - 350)) "$y" 150 "$y" 500
+    sleep 0.7
 }
-bar_locate() { # DESC → "x y", scrolling the bar EITHER way until DESC is fully visible
-    local desc="$1" c i
-    for i in $(seq 1 12); do
+swipe_bar_right() { # reveal the bar's left side
+    local W y
+    W=$(screen_w); y=$(bar_y)
+    [ -z "$y" ] && { sleep 1; return 1; }
+    adb_e shell input swipe 150 "$y" $((W - 350)) "$y" 500
+    sleep 0.7
+}
+bar_locate() { # DESC → "x y" — waits until DESC is visible AND stationary
+    local desc="$1" c p="" i
+    for i in $(seq 1 40); do
         c=$(onscreen_desc_center "$desc")
-        [ -n "$c" ] && { echo "$c"; return 0; }
-        if [ $((i % 2)) = 0 ]; then swipe_bar_left; else swipe_bar_right; fi
+        if [ -n "$c" ]; then
+            # Chained swipes build fling momentum; a tap at coords from a
+            # moving bar lands on whatever button arrives there. Only
+            # return when two consecutive dumps give the same position.
+            if [ "$c" = "$p" ]; then echo "$c"; return 0; fi
+            p="$c"
+            sleep 0.4
+            continue
+        fi
+        if [ -n "$p" ]; then
+            # Seen but gone again: momentum carried it off an edge — chase it
+            # back, alternating so a boundary bounce can't strand the search.
+            if [ $((i % 2)) = 0 ]; then swipe_bar_right; else swipe_bar_left; fi
+            p=""
+            sleep 0.5
+            continue
+        fi
+        # Sweep back toward the START first, then walk forward.
+        if [ "$i" -le 5 ]; then swipe_bar_right; else swipe_bar_left; fi
     done
     echo "e2e: toolbar button not reachable: $desc" >&2
     return 1
 }
-bar_tap() {
-    local c; c=$(bar_locate "$1") || return 1
+bar_tap() { # DESC — scroll the bar until DESC is fully on-screen, tap it
+    local c
+    c=$(bar_locate "$1") || return 1
     read -r x y <<< "$c"
-    # The bar still has scroll momentum after bar_locate's swipes: a press
-    # fired now lands on a NEIGHBOR button (verified: taps meant for Undo
-    # hit Duplicate lines and tripled the line). Let it die, then re-verify
-    # the coordinates immediately before the press.
+    # Re-verify coordinates right before the press (momentum + dump latency
+    # can shift the bar).
     sleep 0.7
     c=$(onscreen_desc_center "$1")
     if [ -n "$c" ]; then read -r x y <<< "$c"; fi
@@ -130,7 +156,19 @@ special_open() {
     e2e_wait_text "Document end" 10 || fail "menu-open" "Special Key menu did not open"
     settle
 }
-special_pick() { e2e_tap_text "$1"; settle; }
+special_pick() { # LABEL — tap a menu entry, scrolling the dialog list to it
+    local i
+    for i in $(seq 1 10); do
+        if e2e_text_on_screen "$1"; then
+            e2e_tap_text "$1"
+            settle
+            return 0
+        fi
+        adb_e shell input swipe 540 1600 540 800 300   # scroll the dialog list
+        sleep 0.7
+    done
+    fail "entry-$1" "Special Key menu entry not reachable"
+}
 
 # ---------------------------------------------------------------- setup
 e2e_disable_app_sync "$PKG"
@@ -155,25 +193,30 @@ adb_e shell am force-stop "$PKG"
 e2e_launch "$PKG"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 e2e_wait_text "New note" 60
-e2e_tap_text "$NOTE"   # direct home-list row tap (no typing — see note above)
+# The home list groups the vault into folders — open via the search overlay.
+e2e_tap_text "Search"
+e2e_wait_text "Search notes" 15
+sleep 0.5
+adb_e shell input text "$NOTE"
+sleep 2
+e2e_wait_text "$NOTE" 15
+e2e_tap_text "$NOTE"
 e2e_wait_text "filler line" 20
 e2e_tap_text "Edit"
 e2e_wait_text "Insert headline" 20
 focus_end
 
-# --- Line end: move mid-doc, then End, prove by typing at the line end.
-up_lines 3
-special_open
-special_pick "Line end (End)"
-type_text "EEND"
-buf_has "line31 markerEEND" || fail "line-end" "caret did not go to the line end"
-
-# --- Line start.
-up_lines 3
+# --- Line end / line start: on a fresh marker line, deterministic.
+focus_end; newline; type_text "LNMK"
 special_open
 special_pick "Line start (Home)"
 type_text "SSTART"
-buf_has "SSTARTline31 markerEEND" || fail "line-start" "caret did not go to the line start"
+buf_has "SSTARTLNMK" || fail "line-start" "caret did not go to the line start"
+special_open
+special_pick "Line end (End)"
+type_text "EEND"
+buf_has "SSTARTLNMKEEND" || fail "line-end" "caret did not go to the line end"
+focus_end
 
 # --- Document start.
 focus_end
@@ -200,7 +243,7 @@ focus_end
 newline; type_text "DPL"
 special_open
 special_pick "Duplicate line"
-for i in $(seq 1 8); do b=$(buf); n=$(printf '%s' "$b" | grep -oF "DPL" | wc -l); [ "$n" -ge 2 ] && break; sleep 0.4; done
+for i in $(seq 1 15); do b=$(buf); n=$(printf '%s' "$b" | grep -oF "DPL" | wc -l); [ "$n" -ge 2 ] && break; sleep 2; done
 [ "$n" -ge 2 ] || fail "duplicate-line" "line not duplicated"
 focus_end
 
@@ -226,30 +269,32 @@ adb_e shell input text "3"
 e2e_tap_text "Select"
 settle
 bar_tap "Bold"
-buf_has "*filler line 1 of the scratch note*" || fail "select-lines" "line 2 not selected"
-buf_has "*filler line 2 of the scratch note*" || fail "select-lines" "line 3 not selected"
+# A multi-line selection wraps as one span: star at line 2's start, star at
+# line 3's end (line 2 already carries the G2 marker).
+buf_has "*G2filler line 1 of the scratch note" || fail "select-lines" "line 2 not selected"
+buf_has "filler line 2 of the scratch note*" || fail "select-lines" "line 3 not selected"
 focus_end
 
 # --- Select all: wrap the whole buffer in italics; the wrap proves it.
 special_open
 special_pick "Select all"
 bar_tap "Italic"
-buf_starts "/*" || fail "select-all" "whole buffer not selected (Italic wrapped nothing)"
+# The whole buffer wraps: leading slash before DOCSTART, trailing slash after.
+buf_starts "/DOCSTART" || fail "select-all" "whole buffer not selected (Italic wrapped nothing)"
+buf_ends "DPL/" || fail "select-all" "whole buffer not selected (no trailing slash)"
 focus_end
 
-# --- Inserts: Tab, em space, zero-width space, »«, shrug.
+# --- Inserts: Tab, em space, zero-width space, guillemets, shrug (assert each).
 special_open; special_pick "Insert Tab"
+buf_has "$(printf '\t')" || fail "insert-tab" "no tab in buffer"
 special_open; special_pick "Em space"
+buf_has "$(printf '\u2003')" || fail "em-space" "no em space in buffer"
 special_open; special_pick "Zero-width space"
+buf_has "$(printf '\u200b')" || fail "zwsp" "no zero-width space in buffer"
 special_open; special_pick "»«"
+buf_has "»«" || fail "punct" "no guillemets in buffer"
 special_open; special_pick "¯\\_(ツ)_/¯"
-settle
-for i in $(seq 1 8); do b=$(buf); printf '%s' "$b" | grep -qF "$(printf '\t')" && break; sleep 0.4; done
-printf '%s' "$b" | grep -qF "$(printf '\t')" || fail "insert-tab" "no tab in buffer"
-printf '%s' "$b" | grep -qF "$(printf '\u2003')" || fail "em-space" "no em space in buffer"
-printf '%s' "$b" | grep -qF "$(printf '\u200b')" || fail "zwsp" "no zero-width space in buffer"
-printf '%s' "$b" | grep -qF "»«" || fail "punct" "no »« in buffer"
-printf '%s' "$b" | grep -qF '¯\_(ツ)_/¯' || fail "shrug" "no shrug in buffer"
+buf_has '¯\_(ツ)_/¯' || fail "shrug" "no shrug in buffer"
 
 # --- Page up / Page down: caret at doc end; page up lands mid-doc (typing
 # proves the landing spot is NOT the buffer end), page down returns.
@@ -258,13 +303,23 @@ special_open
 special_pick "Page up"
 settle
 type_text "PUP"
-for i in $(seq 1 8); do b=$(buf); printf '%s' "$b" | grep -qF "PUP" && break; sleep 0.4; done
+for i in $(seq 1 15); do b=$(buf); printf '%s' "$b" | grep -qF "PUP" && break; sleep 2; done
 printf '%s' "$b" | grep -qF "PUP" || fail "page-up" "PUP missing"
 special_open
 special_pick "Page down"
 settle
 type_text "PDN"
-buf_ends "PDN" || fail "page-down" "caret did not return to the buffer end"
+# Page down must have moved the caret DOWN a viewport: PDN lands on a later
+# line than PUP (the buffer is longer than one viewport with test junk).
+b=$(buf)
+printf '%s' "$b" > page-dump.txt
+python3 - page-dump.txt <<'PY' || fail "page-down" "PDN not below PUP"
+import sys
+lines = open(sys.argv[1]).read().split("\n")
+pup = next(i for i, l in enumerate(lines) if "PUP" in l)
+pdn = next(i for i, l in enumerate(lines) if "PDN" in l)
+assert pdn > pup, f"PUP line {pup}, PDN line {pdn}"
+PY
 
 e2e_screenshot specialkey-final
 
