@@ -5,12 +5,20 @@
      (commitText → ACTION_SET_TEXT → delayed ACTION_SET_SELECTION) against
      the focused field of this app's own window, driven by an adb broadcast,
      so the scenario can exercise the exact dictation transport without the
-     float_dictate app, audio fixtures, or network. -->
+     float_dictate app, audio fixtures, or network.
+
+     notes ships the debug BUILD TYPE, so "debug" alone doesn't keep this out
+     of the phone APK: the service is additionally android:enabled-gated on
+     the -Papp.e2e gradle property (e2eInsertDriverEnabled placeholder, set
+     in app/build.gradle.kts). Shipped builds get enabled="false" — the
+     component can never be bound as an accessibility service; e2e builds
+     (scripts/bin/android-e2e passes -Papp.e2e=true) get "true". -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
         <service
             android:name=".debugtools.InsertDriverService"
+            android:enabled="${e2eInsertDriverEnabled}"
             android:exported="false"
             android:label="Notes Insert Driver (e2e)"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

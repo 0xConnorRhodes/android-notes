@@ -213,7 +213,7 @@ fun OrgEditor(
     var followCaret by remember { mutableStateOf(initialScrollLine < 0) }
 
     fun onType(tv: TextFieldValue) {
-        if (BuildConfig.DEBUG) {
+        if (BuildConfig.E2E) {
             Log.d(
                 SCROLL_TRACE_TAG,
                 "onType in ${fieldValue.selection.start}-${fieldValue.selection.end} -> " +
@@ -263,7 +263,7 @@ fun OrgEditor(
             lastPushMs = now
             onChange(effective.text.withTrailingLineBreak())
             noteAppliedChange(fieldValue.text)
-            if (BuildConfig.DEBUG) {
+            if (BuildConfig.E2E) {
                 Log.d(
                     SCROLL_TRACE_TAG,
                     "applied sel=${effective.selection.start}-${effective.selection.end} " +
@@ -429,7 +429,7 @@ fun OrgEditor(
     // Debug builds only: trace every scroll change so e2e scenarios can assert
     // exact viewport offsets around insertions (scripts/android-e2e/notes/
     // dictate-scroll.sh). No ticking — fires only when the value changes.
-    if (BuildConfig.DEBUG) {
+    if (BuildConfig.E2E) {
         LaunchedEffect(Unit) {
             snapshotFlow { scrollState.value }.collect { v ->
                 Log.d(SCROLL_TRACE_TAG, "scroll=$v max=${scrollState.maxValue}")
@@ -492,7 +492,7 @@ fun OrgEditor(
         val cursorBottom = padTopPx + layout.getLineBottom(line)
         val viewTop = scrollState.value
         val viewBottom = scrollState.value + scrollState.viewportSize
-        if (BuildConfig.DEBUG &&
+        if (BuildConfig.E2E &&
             (cursorBottom > viewBottom - scrollMarginPx || cursorTop < viewTop + scrollMarginPx)
         ) {
             Log.d(

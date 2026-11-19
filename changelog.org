@@ -13,9 +13,11 @@ splice shape and re-anchors the caret at the end of the inserted span
 (spliceCaretFix, unit-tested), so caret-follow never fires and the
 delayed caret restore becomes a no-op: the viewport holds the exact
 prior offset. Verified end-to-end in both fold postures + phone AVD with
-a debug-only insert-driver service and a scroll trace (new dictate-scroll
-scenario); typing, tapping, gesture scrolling and the v86 echo-revert
-guard are unchanged.
+an e2e-only insert-driver service and a scroll trace (new dictate-scroll
+scenario; both gated on the e2e build flag — notes ships its debug build
+type, so plain "debug" gating would have shipped them to the phone);
+typing, tapping, gesture scrolling and the v86 echo-revert guard are
+unchanged.
 
 * 2026-11-19 Editor toolbar rework: 22 buttons, toolbar settings screen, undo/redo autosave fix
 <2026-11-19 Wed>
