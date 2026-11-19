@@ -22,20 +22,26 @@ fail() { # NAME — record evidence and die
 
 # ---------------------------------------------------------------- fold posture
 posture() { adb_e shell cmd device_state print-state 2>/dev/null | head -1 | tr -dc '0-9'; }
-# Postures come from wm-size overrides (the harness's own fold mechanics —
-# `adb emu unfold` flaked silently on the pooled fold AVD): folded = phone
-# cover dimensions, unfolded = the AVD's base inner-display dimensions.
-set_posture() { # fold|unfold — no-op posture change on a flat AVD
-    local want="$1"
+# Postures come from the REAL hinge state (adb emu fold/unfold), matching
+# reminders/fold-insets.sh. NEVER wm size overrides here: with an override
+# active, uiautomator dumps report logical coords while input injection uses
+# the physical panel — every tap lands ~2x off and the pass self-destructs.
+set_posture() { # fold|unfold — no-op on a flat AVD; retries the flip
+    local want="$1" cur target attempt waited
     [ -n "$(posture)" ] || return 0
-    if [ "$want" = unfold ]; then
-        adb_e shell wm size reset
-        adb_e shell wm density reset
-    else
-        adb_e shell wm size 1080x2340
-        adb_e shell wm density 440
-    fi
-    sleep 3
+    target=0; [ "$want" = unfold ] && target=2
+    for attempt in 1 2 3 4 5; do
+        cur="$(posture)"
+        if [ "$cur" != "$target" ]; then
+            if [ "$want" = fold ]; then adb_e emu fold >/dev/null 2>&1; else adb_e emu unfold >/dev/null 2>&1; fi
+        fi
+        waited=0
+        while [ "$(posture)" != "$target" ] && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited+1)); done
+        [ "$(posture)" = "$target" ] && { sleep 3; return 0; }
+        sleep 3   # posture flips can silently fail on a busy AVD — retry
+    done
+    echo "e2e: posture never became $want" >&2
+    return 1
 }
 capture() { # NAME — screencap the display the app is on (fold-safe)
     local idx=0 ids id
