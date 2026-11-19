@@ -229,7 +229,7 @@ for node in re.finditer(r"<node [^>]*>", xml):
 verify_bar_set() { # LABEL
     local i d W; W=$(screen_w)
     local found="$E2E_OUT/bar-buttons-$1.txt"; : > "$found"
-    for i in $(seq 1 26); do
+    for i in $(seq 1 44); do
         e2e_dump > bar-dump.xml
         python3 -c '
 import re, sys
@@ -250,7 +250,9 @@ with open(sys.argv[1], "w") as f:
         # Narrow overlapping swipes: a full-width swipe can skip a whole
         # window of buttons (edge-clipped nodes drop out of the dump).
         local y2; y2=$(bar_y)
-        [ -n "$y2" ] && adb_e shell input swipe $((W - 150)) "$y2" $((W - 600)) "$y2" 350
+        # Start 300px in: a swipe beginning near the screen edge can be
+        # claimed by the system's gesture-navigation BACK dispatch.
+        [ -n "$y2" ] && adb_e shell input swipe $((W - 300)) "$y2" $((W - 750)) "$y2" 350
         sleep 0.6
     done
     local missing=0
