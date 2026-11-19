@@ -3,6 +3,7 @@ package com.connor.notes.ui.editor
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.net.Uri
+import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -71,6 +73,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.connor.notes.BuildConfig
 import com.connor.notes.attach.AttachmentUploader
 import com.connor.notes.data.ToolbarButton
 import com.connor.notes.data.ToolbarConfig
@@ -156,6 +159,8 @@ fun OrgEditor(
     var fieldValue by remember {
         mutableStateOf(TextFieldValue(initialText, TextRange(startCaret, startCaret)))
     }
+    // Declared before onType so the debug trace below can capture it.
+    val scrollState = rememberScrollState()
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -208,6 +213,14 @@ fun OrgEditor(
     var followCaret by remember { mutableStateOf(initialScrollLine < 0) }
 
     fun onType(tv: TextFieldValue) {
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                SCROLL_TRACE_TAG,
+                "onType in ${fieldValue.selection.start}-${fieldValue.selection.end} -> " +
+                    "${tv.selection.start}-${tv.selection.end} len=${tv.text.length} " +
+                    "scroll=${scrollState.value}",
+            )
+        }
         followCaret = true
         if (tv.text != fieldValue.text) {
             val now = System.currentTimeMillis()
@@ -232,11 +245,31 @@ fun OrgEditor(
                     Telemetry.event("list_cont_miss", it)
                 }
             }
-            val effective = continued ?: tv
+            // IME/a11y whole-buffer transports (dictation via ACTION_SET_TEXT
+            // is DeleteAll + CommitText(wholeBuffer) inside the IME session)
+            // report the caret at END of the new buffer even when the real
+            // edit spliced text at the old caret. Trusting that caret makes
+            // caret-follow chase the bottom of the note and back when the
+            // inserter's follow-up selection action lands (the dictate-scroll
+            // viewport jump). Re-anchor the caret at the splice point.
+            val effective = continued ?: spliceCaretFix(
+                old = fieldValue.text,
+                selStart = fieldValue.selection.start,
+                selEnd = fieldValue.selection.end,
+                new = tv.text,
+                reported = tv.selection,
+            )?.let { fixed -> TextFieldValue(tv.text, fixed) } ?: tv
             if (now - lastPushMs > 400) pushHistory()
             lastPushMs = now
             onChange(effective.text.withTrailingLineBreak())
             noteAppliedChange(fieldValue.text)
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    SCROLL_TRACE_TAG,
+                    "applied sel=${effective.selection.start}-${effective.selection.end} " +
+                        "len=${effective.text.length} spliceFixed=${tv.selection != effective.selection}",
+                )
+            }
             fieldValue = effective
         } else {
             fieldValue = tv
@@ -391,8 +424,18 @@ fun OrgEditor(
         color = MaterialTheme.colorScheme.onSurface,
     )
     val highlighted = remember(fieldValue.text, colors) { highlightOrg(fieldValue.text, colors) }
-    val scrollState = rememberScrollState()
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
+    // Debug builds only: trace every scroll change so e2e scenarios can assert
+    // exact viewport offsets around insertions (scripts/android-e2e/notes/
+    // dictate-scroll.sh). No ticking — fires only when the value changes.
+    if (BuildConfig.DEBUG) {
+        LaunchedEffect(Unit) {
+            snapshotFlow { scrollState.value }.collect { v ->
+                Log.d(SCROLL_TRACE_TAG, "scroll=$v max=${scrollState.maxValue}")
+            }
+        }
+    }
     var didInitialScroll by remember { mutableStateOf(initialScrollLine < 0) }
 
     // Keep the scrollable text area pinned to the caret so the line being typed
@@ -449,6 +492,15 @@ fun OrgEditor(
         val cursorBottom = padTopPx + layout.getLineBottom(line)
         val viewTop = scrollState.value
         val viewBottom = scrollState.value + scrollState.viewportSize
+        if (BuildConfig.DEBUG &&
+            (cursorBottom > viewBottom - scrollMarginPx || cursorTop < viewTop + scrollMarginPx)
+        ) {
+            Log.d(
+                SCROLL_TRACE_TAG,
+                "follow sel=$offset scroll=$viewTop " +
+                    "cursor=$cursorTop..$cursorBottom view=$viewTop..$viewBottom",
+            )
+        }
         when {
             cursorBottom > viewBottom - scrollMarginPx ->
                 scrollState.animateScrollTo(
@@ -876,6 +928,57 @@ private fun looksLikeUrl(s: String): Boolean {
 /** How long after an applied edit an IME echo-revert of that same edit is
  *  still recognized and rejected (see OrgEditor's echo-revert guard). */
 internal const val ECHO_REVERT_WINDOW_MS = 1000L
+
+/** Logcat tag for the debug-build scroll trace (see the snapshotFlow logger in
+ *  OrgEditor; consumed by scripts/android-e2e/notes/dictate-scroll.sh). */
+const val SCROLL_TRACE_TAG = "NotesEditorScroll"
+
+/** Correct the caret for an accepted text edit whose reported caret is at
+ *  END of the new buffer.
+ *
+ *  Accessibility-style whole-buffer transports (the dictation driver's
+ *  ACTION_SET_TEXT, which Compose routes through the IME session as
+ *  DeleteAll + CommitText(wholeBuffer, cursor=1)) report the caret at end of
+ *  the new buffer even when the real edit spliced text at the old caret.
+ *  Trusting that caret throws the viewport to the bottom of the note and
+ *  back when the inserter's delayed caret-restore lands (the dictate-scroll
+ *  viewport jump).
+ *
+ *  Given the pre-edit buffer/selection and the new text, if the net change is
+ *  a splice anchored at the old selection (prefix/suffix preserved around it)
+ *  that grew the buffer, the true caret is the end of the inserted span — not
+ *  the reported end-of-buffer. Returns null (keep the reported caret) when
+ *  the shape doesn't match: any edit that isn't an end-of-buffer-caret
+ *  insertion (typing, paste, completion — their reported caret is already
+ *  correct), an edit at the true buffer tail, or a non-splice rewrite.
+ *  Pure function over strings; see SpliceCaretFixTest. */
+internal fun spliceCaretFix(
+    old: String,
+    selStart: Int,
+    selEnd: Int,
+    new: String,
+    reported: TextRange,
+): TextRange? {
+    if (reported.end != new.length) return null
+    val delta = new.length - old.length
+    if (delta <= 0) return null
+    val lo = minOf(selStart, selEnd).coerceIn(0, old.length)
+    val hi = maxOf(selStart, selEnd).coerceIn(0, old.length)
+    // Edit at the true tail: the end-of-buffer caret is real.
+    if (hi >= old.length) return null
+    // The transport's net shape: everything before the selection start and
+    // everything after the selection end preserved, a longer span spliced in
+    // between (the dictation driver's DictationText.insert — caret splice or
+    // selection replacement). Anchoring on the preserved tail keeps the
+    // re-anchored caret exact even when the transcript repeats surrounding
+    // text (naive common-prefix/suffix splitting would mis-split there).
+    val head = old.substring(0, lo)
+    val tail = old.substring(hi)
+    if (new.startsWith(head) && new.endsWith(tail)) {
+        return TextRange(new.length - tail.length)
+    }
+    return null
+}
 
 /** Insert an org image link (`[[url]]`) for an attached/uploaded image.
  *  The link goes on its own line (newline padding unless the caret is at a

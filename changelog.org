@@ -1,5 +1,22 @@
 #+title: notes changelog
 
+* 2026-11-19 Dictation no longer throws the editor viewport to the end of the note and back
+<2026-11-19 Wed>
+
+Dictating into a long note (the dictation driver's ACTION_SET_TEXT insertion)
+landed the text at the right caret but moved the viewport twice: the
+transport reports the caret at end-of-buffer, so caret-follow chased the
+bottom of the note, and the dictation driver's 250ms-later caret restore yanked
+the view back up to a slightly wrong offset — losing your place after
+every dictated sentence. The editor now recognizes the whole-buffer
+splice shape and re-anchors the caret at the end of the inserted span
+(spliceCaretFix, unit-tested), so caret-follow never fires and the
+delayed caret restore becomes a no-op: the viewport holds the exact
+prior offset. Verified end-to-end in both fold postures + phone AVD with
+a debug-only insert-driver service and a scroll trace (new dictate-scroll
+scenario); typing, tapping, gesture scrolling and the v86 echo-revert
+guard are unchanged.
+
 * 2026-11-19 Editor toolbar rework: 22 buttons, toolbar settings screen, undo/redo autosave fix
 <2026-11-19 Wed>
 

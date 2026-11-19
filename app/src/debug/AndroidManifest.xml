@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug-build-only additions for the dictate-scroll e2e scenario. The
+     release APK never contains these (src/debug is not packaged for
+     release). The service mirrors the dictation driver's insertion ladder
+     (commitText → ACTION_SET_TEXT → delayed ACTION_SET_SELECTION) against
+     the focused field of this app's own window, driven by an adb broadcast,
+     so the scenario can exercise the exact dictation transport without the
+     float_dictate app, audio fixtures, or network. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <service
+            android:name=".debugtools.InsertDriverService"
+            android:exported="false"
+            android:label="Notes Insert Driver (e2e)"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/insert_driver_service_config" />
+        </service>
+    </application>
+</manifest>
