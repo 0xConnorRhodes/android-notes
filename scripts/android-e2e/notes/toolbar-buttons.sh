@@ -157,9 +157,27 @@ bar_locate() { # DESC → "x y" — waits until DESC is visible AND stationary
     echo "e2e: toolbar button not reachable: $desc" >&2
     return 1
 }
+field_visible() {
+    adb_e shell uiautomator dump /data/local/tmp/tb.xml >/dev/null 2>&1
+    adb_e shell cat /data/local/tmp/tb.xml 2>/dev/null | grep -q "android.widget.EditText"
+}
+reopen_editor() { # after a stray system back: re-enter from the document view
+    echo "e2e: editor closed — re-opening" >&2
+    local c; c=$(onscreen_desc_center 'Edit')
+    [ -z "$c" ] && return 1
+    read -r x y <<< "$c"
+    adb_e shell input tap "$x" "$y"
+    sleep 2.5
+}
 bar_tap() { # DESC — scroll the bar until DESC is fully on-screen, tap it
     local c
-    c=$(bar_locate "$1") || return 1
+    if ! c=$(bar_locate "$1"); then
+        # A stray system BACK can close the editor mid-pass; re-open and
+        # retry once before giving up.
+        field_visible || reopen_editor
+        field_visible || return 1
+        c=$(bar_locate "$1") || return 1
+    fi
     read -r x y <<< "$c"
     # The bar still has scroll momentum after bar_locate's swipes: a press
     # fired now lands on a NEIGHBOR button (verified: taps meant for Undo
