@@ -150,6 +150,9 @@ fun DocumentScreen(
     // are stale after a structural move.
     var refileMoving by remember { mutableStateOf<OrgSection?>(null) }
     var refileScrollTo by remember { mutableStateOf<OrgSection?>(null) }
+    // Schedule/deadline overlay target: the heading whose swipe-left menu
+    // picked "Schedule".
+    var scheduleFor by remember { mutableStateOf<OrgSection?>(null) }
     // Pull down at the top of the note → the note-switcher search overlay
     // (same gesture as the files screen's pull-to-search).
     var noteSearchOpen by remember { mutableStateOf(false) }
@@ -423,6 +426,7 @@ fun DocumentScreen(
                                 onCitationTap = { pendingCitation = it },
                                 onImageTap = { imageViewer = it },
                                 onCycleTodo = { vm.cycleTodo(it) },
+                                onSchedule = { scheduleFor = it },
                                 onRefile = { refileMoving = it },
                                 revision = state.revision,
                                 modifier = Modifier.weight(1f),
@@ -462,6 +466,14 @@ fun DocumentScreen(
                 onDismiss = { refileMoving = null },
             )
         }
+    }
+
+    scheduleFor?.let { schedSection ->
+        ScheduleOverlay(
+            section = schedSection,
+            onInsert = { scheduled, deadline -> vm.applySchedule(schedSection, scheduled, deadline) },
+            onDismiss = { scheduleFor = null },
+        )
     }
 
     // Rename / move the open note. On success the note lives at a new path —

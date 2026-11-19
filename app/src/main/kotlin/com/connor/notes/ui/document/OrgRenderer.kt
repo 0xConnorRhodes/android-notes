@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -404,6 +405,8 @@ private class RowInteractions(
     val onCitationTap: (List<String>) -> Unit,
     val onImageTap: (String) -> Unit,
     val onCycleTodo: (OrgSection) -> Unit,
+    /** Swipe-left menu → Schedule/deadline overlay for this heading. */
+    val onSchedule: (OrgSection) -> Unit = {},
     /** Swipe-left menu → Refile: open the target picker for this heading. */
     val onRefile: (OrgSection) -> Unit = {},
     /** When false, NEITHER swipe gesture is installed on headlines — no
@@ -428,6 +431,8 @@ fun OrgDocumentView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
+    /** Swipe-left on a headline → per-heading action menu (Schedule, Refile). */
+    onSchedule: (OrgSection) -> Unit = {},
     /** Swipe left on a headline → per-heading action menu (Refile today). */
     onRefile: (OrgSection) -> Unit = {},
     /** When false, headlines don't install the swipe gestures (right to
@@ -445,9 +450,9 @@ fun OrgDocumentView(
     val colors = orgColors()
     val ix = remember(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
-        onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo,
+        onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo,
     ) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo)
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo)
     }
     LazyColumn(
         state = listState,
@@ -475,6 +480,7 @@ fun OrgSubtreeView(
     onCitationTap: (List<String>) -> Unit = {},
     onImageTap: (String) -> Unit = {},
     onCycleTodo: (OrgSection) -> Unit = {},
+    onSchedule: (OrgSection) -> Unit = {},
     onRefile: (OrgSection) -> Unit = {},
     enableSwipeTodo: Boolean = true,
     revision: Int = 0,
@@ -483,8 +489,8 @@ fun OrgSubtreeView(
 ) {
     val rows = remember(section, revision) { flattenSubtreeLive(section) }
     val colors = orgColors()
-    val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onRefile, enableSwipeTodo)
+    val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo) {
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
@@ -728,6 +734,10 @@ private fun HeadlineComposable(
             HeadingActionMenu(
                 expanded = true,
                 onDismiss = { headingMenuOpen = false },
+                onSchedule = {
+                    headingMenuOpen = false
+                    ix.onSchedule(section)
+                },
                 onRefile = {
                     headingMenuOpen = false
                     ix.onRefile(section)
@@ -748,12 +758,13 @@ private val MENU_SLIDE_WIDTH = 130
 
 /** The per-heading action menu. Opens anchored to the heading row (swipe
  *  left) or under the narrow top bar's button — at the heading's position on
- *  screen, never as a bottom sheet. Today's only entry is Refile; other
- *  lesser-used heading functions belong here as they arrive. */
+ *  screen, never as a bottom sheet. Schedule/deadline and Refile today;
+ *  other lesser-used heading functions belong here as they arrive. */
 @Composable
 fun HeadingActionMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
+    onSchedule: () -> Unit = {},
     onRefile: () -> Unit,
     offsetX: Dp = 0.dp,
 ) {
@@ -768,6 +779,13 @@ fun HeadingActionMenu(
                 Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null)
             },
             onClick = onRefile,
+        )
+        DropdownMenuItem(
+            text = { Text("Schedule") },
+            leadingIcon = {
+                Icon(Icons.Filled.Event, contentDescription = null)
+            },
+            onClick = onSchedule,
         )
     }
 }

@@ -48,6 +48,7 @@ import com.connor.notes.org.targetString
 import com.connor.notes.ui.document.ImageViewerOverlay
 import com.connor.notes.ui.document.HeadingActionMenu
 import com.connor.notes.ui.document.RefilePicker
+import com.connor.notes.ui.document.ScheduleOverlay
 import com.connor.notes.ui.document.alignToSource
 import com.connor.notes.ui.document.flattenSubtreeLive
 import com.connor.notes.ui.document.headlineRowIndex
@@ -108,6 +109,7 @@ fun NarrowScreen(
     // stale after a structural move).
     var refileMoving by remember { mutableStateOf<OrgSection?>(null) }
     var refileMovingIsRoot by remember { mutableStateOf(false) }
+    var scheduleFor by remember { mutableStateOf<OrgSection?>(null) }
     var refileScrollTo by remember { mutableStateOf<OrgSection?>(null) }
     var rootMenuOpen by remember { mutableStateOf(false) }
 
@@ -192,6 +194,10 @@ fun NarrowScreen(
                             HeadingActionMenu(
                                 expanded = rootMenuOpen,
                                 onDismiss = { rootMenuOpen = false },
+                                onSchedule = {
+                                    rootMenuOpen = false
+                                    state.section?.let { scheduleFor = it }
+                                },
                                 onRefile = {
                                     rootMenuOpen = false
                                     state.section?.let {
@@ -244,6 +250,7 @@ fun NarrowScreen(
                     onLinkTap = { target -> scope.launch { openNarrowLink(context, target, onNarrow) } },
                     onCheckboxToggle = { vm.toggleCheckbox(it) },
                     onCycleTodo = { vm.cycleTodo(it) },
+                    onSchedule = { scheduleFor = it },
                     onRefile = { sub ->
                         refileMovingIsRoot = sub === state.section
                         refileMoving = sub
@@ -294,6 +301,14 @@ fun NarrowScreen(
                 onDismiss = { refileMoving = null },
             )
         }
+    }
+
+    scheduleFor?.let { schedSection ->
+        ScheduleOverlay(
+            section = schedSection,
+            onInsert = { scheduled, deadline -> vm.applySchedule(schedSection, scheduled, deadline) },
+            onDismiss = { scheduleFor = null },
+        )
     }
     }
 }

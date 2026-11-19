@@ -44,6 +44,76 @@ hide/show with position return, whole-bar off/on, the factory reset, and
 the undo/redo autosave fix — folded and unfolded on the fold AVD, with 39
 new JVM tests for the transforms and config round trip.
 
+* 2026-11-18 Schedule calendar shows where today is
+<2026-11-18 Tue>
+
+The Schedule overlay's month calendar now marks today: today's cell gets
+a teal ring, days before today are dimmed, and days after today render
+normally — past, today and future read at a glance with no legend. The
+states are relative to today, not to the displayed month: a future month
+shows all-normal days, a past month all-dimmed. The selected day keeps
+its filled circle, distinct from the today ring, and when today is also
+the selected day both show together (fill + ring). Past days stay fully
+pickable and insertable — a past schedule or deadline is legitimate, and
+the e2e scenario now changes a scheduled date to yesterday and inserts
+it, in folded and unfolded postures.
+
+The past/today/future logic lives in the pure PlanningEdit module
+(`dayState`) with unit tests — including the relative-to-today month
+rule. While testing, a compareTo trap surfaced: matching the comparison
+result against exactly -1 silently misclassifies days more than one step
+away (compareTo returns the delta); fixed with isBefore/==.
+
+* 2026-11-18 Schedule overlay: calendar is always open; time accepts bare digits
+<2026-11-18 Tue>
+
+The Schedule overlay's month calendar now starts expanded and stays
+expanded through side switches: opening the overlay puts a tappable
+calendar on screen with no extra tap, and switching between the
+Scheduled and Deadline sides re-expands it for the side now shown, aimed
+at that side's date's month. A pick still folds the calendar away so the
+time, warning and Insert controls come into view. Also fixed here: the
+side switch crashed the app (YearMonth NPE) when the newly shown side
+had no date yet.
+
+The time field's parsing moved into the pure PlanningEdit module with
+unit tests: a bare 4-digit entry is parsed as a 24-hour time (0930 →
+09:30, 1645 → 16:45), the colon form (09:30) keeps working, partial
+entries and out-of-range digits (9999) carry no time instead of crashing
+— typing 9999 previously threw DateTimeException and took the app down.
+
+Calendar auto-expansion asserted in the e2e scenario on overlay open
+(folded and unfolded postures) and after a side switch (folded).
+
+* 2026-11-17 Schedule and deadline on every heading
+<2026-11-17 Tue>
+
+The swipe-left heading menu gained a Schedule entry next to Refile. It
+opens an overlay that sets a heading's SCHEDULED and/or DEADLINE without
+touching the editor: a Scheduled/Deadline toggle switches sides (each
+side keeps its own picked date and time), one Insert writes both into
+the planning line directly under the heading, and a heading with no TODO
+state gains TODO while an existing keyword (DONE, WAITING, whatever the
+file uses) is left alone.
+
+The picker is an inline month calendar plus an optional 24-hour time
+field per side; date only writes `SCHEDULED: <2026-11-16 Mon>`, with a
+time `SCHEDULED: <2026-11-16 Mon 09:00>`. The Deadline side adds a
+warning-days field that writes the org suffix (`DEADLINE: <2026-11-26
+Thu -5d>`) and previews the computed warning-start date; blank keeps
+org's default 14-day warning. A repeater (`+1w`) or an Emacs-set warning
+already on the date rides along when the date changes, a CLOSED
+timestamp on the planning line is untouched, and nothing is ever removed
+— clearing a date stays a text-edit job. The write logic lives in a pure
+JVM module (`PlanningEdit`) covered by unit tests (create, replace one
+kind, replace both, preserve CLOSED/repeater/warning, add TODO, keep an
+existing keyword); refusals surface verbatim in the overlay.
+
+Verified on the fold AVD in both postures: the scenario writes dates,
+times, and warnings through the real UI in folded and unfolded states,
+cycles fold→unfold→fold twice, reads the file back off disk after every
+Insert, and checks status-bar legibility on all sixteen screenshots.
+
 * 2026-11-16 Dictated text can no longer be reverted mid-insert by the keyboard
 <2026-11-16 Sun>
 
