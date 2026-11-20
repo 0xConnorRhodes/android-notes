@@ -233,21 +233,21 @@ seed_note() { # CONTENT-FILE — rewrite the scratch note (app stopped first)
     [ "$rc" = 0 ] || fail "seed" "seed_note failed"
 }
 open_editor() {
-    e2e_launch "$PKG"
+    e2e_launch "$PKG" || fail "launch" "am start / monkey failed"
     adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
-    e2e_wait_text "New note" 60
+    e2e_wait_text "New note" 60 || fail "home" "notes home list did not appear"
     e2e_dismiss_cling
     tap_text "Search"
-    e2e_wait_text "Search notes" 15
+    e2e_wait_text "Search notes" 15 || fail "search-open" "search overlay did not open"
     sleep 0.5
     adb_e shell input -d "$INP_D" text "$NOTE"
     sleep 2
-    e2e_wait_text "$NOTE" 15
+    e2e_wait_text "$NOTE" 15 || fail "search-hit" "note row did not appear in search"
     tap_text "$NOTE"
-    e2e_wait_text "target" 20   # document view rendered
+    e2e_wait_text "target" 20 || fail "doc-open" "document view did not open"
     sleep 1
     tap_text "Edit"
-    e2e_wait_text "Insert headline" 20   # toolbar present
+    e2e_wait_text "Insert headline" 20 || fail "edit" "editor toolbar did not appear"
     focus_end
 }
 tap_text() { # TEXT — tap_text with retries
