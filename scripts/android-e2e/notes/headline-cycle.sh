@@ -142,8 +142,11 @@ focus_end() { # focus the field and put the caret at the doc end (the target
     sleep 0.4
     adb_e shell input -d "$INP_D" keyevent 123 # MOVE_END → end of last line
     sleep 0.3
+    # No `[ -z "$INP_D" ] && INP_D=0` here: as a function's last line that
+    # && guard returns 1 when INP_D is already set, and the caller's bare
+    # call dies silently under lib.sh's set -euo pipefail.
     INP_D=$(notes_display)
-    [ -z "$INP_D" ] && INP_D=0
+    INP_D=${INP_D:-0}
 }
 newline() { adb_e shell input -d "$INP_D" keyevent 66; sleep 0.25; }
 type_text() { adb_e shell input -d "$INP_D" text "$1"; sleep 0.35; }
@@ -271,7 +274,7 @@ headline_pass() { # LABEL — all four phases in the current posture
     local L="$1"
 
     echo "e2e: [$L] phase 1 — plain line under an H2 (H2,H3,H1,H2,H3)"
-    printf '* Top level\n** Second\ntarget line under h2\n' > /tmp/hc-seed.txt
+    printf '* Top level\n** Second\ntarget line under h2' > /tmp/hc-seed.txt
     seed_note /tmp/hc-seed.txt
     open_editor
     capture "p1-underh2-editor-$L"
@@ -293,7 +296,7 @@ headline_pass() { # LABEL — all four phases in the current posture
     capture "p1-underh2-final-$L"
 
     echo "e2e: [$L] phase 2 — plain line under an H4 (H4,H5,H1,H2)"
-    printf '* Top level\n** Second\n*** Third\n**** Fourth\ntarget line under h4\n' > /tmp/hc-seed.txt
+    printf '* Top level\n** Second\n*** Third\n**** Fourth\ntarget line under h4' > /tmp/hc-seed.txt
     seed_note /tmp/hc-seed.txt
     open_editor
     press '* Top level
@@ -319,7 +322,7 @@ headline_pass() { # LABEL — all four phases in the current posture
     capture "p2-underh4-final-$L"
 
     echo "e2e: [$L] phase 3 — top of file, no heading above (H1,H2,H1)"
-    printf 'target line at top\n' > /tmp/hc-seed.txt
+    printf 'target line at top' > /tmp/hc-seed.txt
     seed_note /tmp/hc-seed.txt
     open_editor
     press '* target line at top'
@@ -328,7 +331,7 @@ headline_pass() { # LABEL — all four phases in the current posture
     capture "p3-top-final-$L"
 
     echo "e2e: [$L] phase 4 — out-of-cycle H6 under an H2 folds in"
-    printf '* A\n** B\n****** deep target line\n' > /tmp/hc-seed.txt
+    printf '* A\n** B\n****** deep target line' > /tmp/hc-seed.txt
     seed_note /tmp/hc-seed.txt
     open_editor
     press '* A

@@ -181,12 +181,16 @@ print(len(have), lasty)
     }
     # Three leftward passes with narrow overlapping swipes; each pass resets
     # to the bar's start first, so window boundaries can't permanently skip a
-    # button (the merge dedupes, first-seen order wins).
+    # button (the merge dedupes, first-seen order wins). The reset swipe must
+    # NOT start near the left edge: on the pooled AVDs' gesture nav an
+    # edge-adjacent swipe IS the system back gesture and closes the editor
+    # mid-collect (the failure mode toolbar-buttons' verify_bar_set avoids by
+    # never swiping). x=150 is past the inset zone on every device class.
     for pass in 1 2 3; do
         for _ in $(seq 1 10); do
             read -r _c lasty < <(collect_bar_row "$1")
             if [ -z "$lasty" ] || [ "$lasty" -le 0 ]; then break; fi
-            adb_e shell input swipe 40 "$lasty" $((W - 60)) "$lasty" 250
+            adb_e shell input swipe 150 "$lasty" $((W - 60)) "$lasty" 250
             sleep 0.5
         done
         for _ in $(seq 1 16); do
@@ -225,36 +229,49 @@ done
 e2e_screenshot 01-settings-screen
 
 # --- Reorder via the UP button: "Move Italic up" swaps Bold/Italic.
+# Tap-and-verify retry: under load a tap can land while the list is still
+# settling and no-op (same treatment toggle_switch_and_verify gives switches).
 scroll_until_text "Move Italic up" || fail "up-btn" "Move Italic up not reachable"
-e2e_tap_text "Move Italic up"
-settle
+for i in 1 2 3 4 5 6; do
+    if pos_before "Italic" "Bold"; then break; fi
+    e2e_tap_text "Move Italic up"
+    settle
+done
 pos_before "Italic" "Bold" || fail "reorder-up" "Italic did not move above Bold"
 e2e_screenshot 02-after-move-italic-up
 
 # --- Reorder via DRAG: long-press Bold's handle, then drag down several rows.
+# Whole-drag retry: a drag whose MOVE stream races the long-press window can
+# scroll the list instead of lifting the row; verify the move and retry.
 scroll_until_text "Drag to reorder Bold" || fail "drag-handle" "Bold handle not reachable"
 p1=$(label_pos Bold)
-read -r hx hy <<< "$(onscreen_desc_center 'Drag to reorder Bold')"
-adb_e shell input motionevent DOWN "$hx" "$hy"
-sleep 0.9   # long-press window
-for dy in 20 40 60 80 100 120 140 160 180 200 220 240 260 280 300 320; do
-    adb_e shell input motionevent MOVE "$hx" $((hy + dy))
-sleep 0.05
+dragged=0
+for attempt in 1 2 3; do
+    read -r hx hy <<< "$(onscreen_desc_center 'Drag to reorder Bold')"
+    [ -n "$hy" ] || { scroll_until_text "Drag to reorder Bold" || fail "drag-handle" "Bold handle lost"; continue; }
+    adb_e shell input motionevent DOWN "$hx" "$hy"
+    sleep 0.9   # long-press window
+    for dy in 20 40 60 80 100 120 140 160 180 200 220 240 260 280 300 320; do
+        adb_e shell input motionevent MOVE "$hx" $((hy + dy))
+        sleep 0.05
+    done
+    adb_e shell input motionevent UP "$hx" $((hy + 320))
+    sleep 1.5
+    # A dump can transiently fail (rc 141 family) and label_pos reads that as
+    # "not found", so retry each measurement.
+    p2=-1
+    for _ in 1 2 3 4 5 6; do
+        p2=$(label_pos Bold)
+        [ "$p2" -ge 0 ] && break
+        adb_e shell input swipe 540 $(( $(screen_h) - 400 )) 540 600 300
+        sleep 1
+    done
+    echo "e2e: Bold row $p1 -> $p2 after drag (attempt $attempt)"
+    [ "$p2" -ge $((p1 + 2)) ] && { dragged=1; break; }
+    p1=$p2
+    scroll_until_text "Drag to reorder Bold" || fail "drag-handle" "Bold handle lost"
 done
-adb_e shell input motionevent UP "$hx" $((hy + 320))
-sleep 1.5
-# Bold moved DOWN, possibly past the fold — scroll it back into view first.
-# A dump can transiently fail (rc 141 family) and label_pos reads that as
-# "not found", so retry each measurement.
-p2=-1
-for _ in 1 2 3 4 5 6; do
-    p2=$(label_pos Bold)
-    [ "$p2" -ge 0 ] && break
-    adb_e shell input swipe 540 $(( $(screen_h) - 400 )) 540 600 300
-    sleep 1
-done
-echo "e2e: Bold row $p1 -> $p2 after drag"
-[ "$p2" -ge $((p1 + 2)) ] || fail "reorder-drag" "Bold did not move down (drag handle)"
+[ "$dragged" = 1 ] || fail "reorder-drag" "Bold did not move down (drag handle)"
 e2e_screenshot 03-after-drag-bold-down
 
 # --- Persisted order applies to the editor bar (settings → editor round trip).
@@ -272,29 +289,38 @@ echo "e2e: reorder (up + drag) applied to the editor bar"
 
 # --- Reorder via ROW LONG-PRESS (2026-11-21): lift the Italic ROW itself —
 # pressing on its label, NOT on the drag handle — and drag it UP two-plus
-# rows. The row gesture and the handle must behave identically.
+# rows. The row gesture and the handle must behave identically. Same
+# whole-drag retry as the handle section above.
 open_settings_toolbar
 scroll_until_text "Italic" || fail "row-drag" "Italic row not reachable"
-p1=$(label_pos Italic)
-read -r ix iy <<< "$(onscreen_text_center Italic)"
-[ -n "$iy" ] || fail "row-drag" "Italic label not on screen for the drag"
-adb_e shell input motionevent DOWN "$ix" "$iy"
-sleep 0.9   # long-press window
-for dy in 20 40 60 80 100 120 140 160; do
-    adb_e shell input motionevent MOVE "$ix" $((iy - dy))
-    sleep 0.05
+row_dragged=0
+for attempt in 1 2 3; do
+    p1=$(label_pos Italic)
+    read -r ix iy <<< "$(onscreen_text_center Italic)"
+    [ -n "$iy" ] || { scroll_until_text "Italic" || fail "row-drag" "Italic row lost"; continue; }
+    adb_e shell input motionevent DOWN "$ix" "$iy"
+    sleep 0.9   # long-press window
+    # 400px: each swap crossing consumes half a row and the swap's own
+    # full-row compensation cancels most of the remaining travel, so 160px
+    # only ever yields ONE swap; 400px reliably yields three.
+    for dy in $(seq 20 20 400); do
+        adb_e shell input motionevent MOVE "$ix" $((iy - dy))
+        sleep 0.05
+    done
+    adb_e shell input motionevent UP "$ix" $((iy - 400))
+    sleep 1.5
+    p2=-1
+    for _ in 1 2 3 4 5 6; do
+        p2=$(label_pos Italic)
+        [ "$p2" -ge 0 ] && break
+        adb_e shell input swipe 540 $(( $(screen_h) - 400 )) 540 600 300
+        sleep 1
+    done
+    echo "e2e: Italic row $p1 -> $p2 after row long-press drag (attempt $attempt)"
+    [ "$p2" -ge 0 ] && [ "$p2" -le $((p1 - 2)) ] && { row_dragged=1; break; }
+    scroll_until_text "Italic" || fail "row-drag" "Italic row lost"
 done
-adb_e shell input motionevent UP "$ix" $((iy - 160))
-sleep 1.5
-p2=-1
-for _ in 1 2 3 4 5 6; do
-    p2=$(label_pos Italic)
-    [ "$p2" -ge 0 ] && break
-    adb_e shell input swipe 540 $(( $(screen_h) - 400 )) 540 600 300
-    sleep 1
-done
-echo "e2e: Italic row $p1 -> $p2 after row long-press drag"
-[ "$p2" -le $((p1 - 2)) ] || fail "row-drag" "Italic did not move up 2+ rows (row long-press)"
+[ "$row_dragged" = 1 ] || fail "row-drag" "Italic did not move up 2+ rows (row long-press)"
 e2e_screenshot 03b-after-row-drag
 
 # --- Row-drag persisted and applies to the editor bar.
