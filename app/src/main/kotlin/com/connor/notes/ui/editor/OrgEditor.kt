@@ -793,7 +793,7 @@ private fun LaunchedEffectForDate(
 
 /** The editor toolbar, rendered from the user's customization
  *  ([config]: order + per-button visibility + whole-bar visibility). The
- *  buttons: Undo/Redo, insert headline, unordered/ordered lists, outdent/
+ *  buttons: Undo/Redo, headline cycle, unordered/ordered lists, outdent/
  *  indent, bold/italic/underline/strikethrough/code(`~`), link, attach image,
  *  date (long-press → active timestamp), Special Key menu, Check list
  *  (long-press → document checklist dialog), duplicate/delete lines,
@@ -834,7 +834,7 @@ private fun EditorToolbar(
                 when (button) {
                     ToolbarButton.Undo -> ToolbarBtn(button.icon(), button.label, enabled = canUndo, onClick = onUndo)
                     ToolbarButton.Redo -> ToolbarBtn(button.icon(), button.label, enabled = canRedo, onClick = onRedo)
-                    ToolbarButton.Headline -> ToolbarBtn(button.icon(), button.label) { onTransform { insertHeadline(it) } }
+                    ToolbarButton.Headline -> ToolbarBtn(button.icon(), button.label) { onTransform { cycleHeadline(it) } }
                     ToolbarButton.UnorderedList -> ToolbarBtn(button.icon(), button.label) { onTransform { toggleLinePrefix(it, "- ") } }
                     ToolbarButton.OrderedList -> ToolbarBtn(button.icon(), button.label) { onTransform { toggleLinePrefix(it, "1. ") } }
                     // Outdent = decrease indent; Indent = increase indent (was reversed).
@@ -1009,21 +1009,9 @@ private fun insertTimestamp(tv: TextFieldValue, active: Boolean, cal: Calendar, 
     return TextFieldValue(newText, TextRange(s + stamp.length, s + stamp.length))
 }
 
-/** Insert a headline: on a `*`-line add a star (demote), else insert `* ` at
- *  the start of the current line. (the original's is AST-aware; this is a robust
- *  line-based equivalent.) */
-private fun insertHeadline(tv: TextFieldValue): TextFieldValue {
-    val text = tv.text
-    val (s, _) = lineRangeFor(text, tv.selection.start, tv.selection.end)
-    val line = text.substring(s, text.indexOf('\n', s).let { if (it < 0) text.length else it })
-    return if (line.startsWith("*")) {
-        val newText = text.substring(0, s) + "*" + text.substring(s)
-        TextFieldValue(newText, TextRange(tv.selection.start + 1, tv.selection.start + 1))
-    } else {
-        val newText = text.substring(0, s) + "* " + text.substring(s)
-        TextFieldValue(newText, TextRange(s + 2, s + 2))
-    }
-}
+/** The Insert headline button is the in-place level cycle
+ *  (`cycleHeadline` in ToolbarActions.kt); the old insert-a-new-heading
+ *  behavior was removed in the 2026-11-21 rework. */
 
 /** Toggle a per-line [prefix] on every selected line (the original's list toggle). */
 private fun toggleLinePrefix(tv: TextFieldValue, prefix: String): TextFieldValue {

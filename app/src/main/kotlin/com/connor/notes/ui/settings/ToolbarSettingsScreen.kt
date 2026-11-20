@@ -51,7 +51,8 @@ import kotlinx.coroutines.launch
 
 /** Editor-toolbar customization (modeled on Markor's "Action order" screen,
  *  with its verified flaws fixed): one row per button with the bar's real
- *  icon, a show/hide switch per row, drag-handle + up/down reordering, a
+ *  icon, a show/hide switch per row, three reorder methods (long-press a row
+ *  anywhere and drag it, the drag handle, and the up/down buttons), a
  *  whole-bar switch, and a true factory reset. Every change persists
  *  immediately and applies to already-open editors (the editor bar renders
  *  from the prefs flow).
@@ -100,7 +101,7 @@ fun ToolbarSettingsScreen(app: NotesApp, onBack: () -> Unit) {
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
             item {
                 Text(
-                    "Reorder the buttons on the editor toolbar, hide the ones you don't use, or hide the whole toolbar. Changes apply to open editors immediately.",
+                    "Reorder the buttons on the editor toolbar, hide the ones you don't use, or hide the whole toolbar. Long-press a row and drag to move it, or use the handle or the arrows. Changes apply to open editors immediately.",
                     Modifier.padding(16.dp),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -184,7 +185,37 @@ private fun ToolbarSettingsRow(
         modifier = Modifier
             .fillMaxWidth()
             .zIndex(if (dragOffsetY != 0f) 1f else 0f)
-            .graphicsLayer { translationY = dragOffsetY },
+            .graphicsLayer { translationY = dragOffsetY }
+            .pointerInput(Unit) {
+                // Long-press ANYWHERE on the row lifts it; dragging then moves
+                // it (2026-11-21 — third reorder method, same as the mockup).
+                // The drag-handle icon stays as the visual affordance but the
+                // gesture deliberately lives on the whole row: one handler, so
+                // a long-press on/near the handle behaves identically. Quick
+                // taps on the switch and up/down buttons consume their events
+                // and cancel the pending long-press, so the three reorder
+                // methods can never fight.
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { dragOffsetY = 0f },
+                    onDrag = { change, drag ->
+                        change.consume()
+                        dragOffsetY += drag.y
+                        // Swap one row per half-row of travel; the swap is
+                        // applied (and persisted) the moment the threshold is
+                        // crossed, so the dragged row tracks the finger.
+                        while (dragOffsetY <= -rowHeightPx / 2) {
+                            if (!onMove(-1)) { dragOffsetY = 0f; break }
+                            dragOffsetY += rowHeightPx
+                        }
+                        while (dragOffsetY >= rowHeightPx / 2) {
+                            if (!onMove(1)) { dragOffsetY = 0f; break }
+                            dragOffsetY -= rowHeightPx
+                        }
+                    },
+                    onDragEnd = { dragOffsetY = 0f },
+                    onDragCancel = { dragOffsetY = 0f },
+                )
+            },
         leadingContent = { Icon(button.icon(), button.label) },
         headlineContent = { Text(button.label) },
         trailingContent = {
@@ -212,34 +243,7 @@ private fun ToolbarSettingsRow(
                 Icon(
                     Icons.Filled.DragHandle,
                     "Drag to reorder ${button.label}",
-                    modifier = Modifier
-                        .size(32.dp)
-                        .pointerInput(Unit) {
-                            // Long-press then drag: holds the pointer so the
-                            // LazyColumn's scroll never steals the gesture,
-                            // and the handle can never fight the switch.
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = { dragOffsetY = 0f },
-                                onDrag = { change, drag ->
-                                    change.consume()
-                                    dragOffsetY += drag.y
-                                    // Swap one row per half-row of travel; the
-                                    // swap is applied (and persisted) the moment
-                                    // the threshold is crossed, so the dragged row
-                                    // tracks the finger.
-                                    while (dragOffsetY <= -rowHeightPx / 2) {
-                                        if (!onMove(-1)) { dragOffsetY = 0f; break }
-                                        dragOffsetY += rowHeightPx
-                                    }
-                                    while (dragOffsetY >= rowHeightPx / 2) {
-                                        if (!onMove(1)) { dragOffsetY = 0f; break }
-                                        dragOffsetY -= rowHeightPx
-                                    }
-                                },
-                                onDragEnd = { dragOffsetY = 0f },
-                                onDragCancel = { dragOffsetY = 0f },
-                            )
-                        },
+                    modifier = Modifier.size(32.dp),
                 )
             }
         },

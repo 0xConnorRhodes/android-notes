@@ -93,6 +93,23 @@ for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
         break
 '
 }
+onscreen_text_center() { # TEXT — center of a fully-visible text node
+    local W; W=$(screen_w)
+    e2e_dump | TEXT="$1" E2E_W="$W" python3 -c '
+import os, re, sys
+want, W = os.environ["TEXT"], int(os.environ["E2E_W"])
+for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
+    tag = node.group(0)
+    m = re.search(r" text=\"([^\"]*)\"", tag)
+    if not m or m.group(1) != want: continue
+    b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not b: continue
+    x1, y1, x2, y2 = map(int, b.groups())
+    if x1 >= 0 and x2 <= W and y2 > y1:
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+'
+}
 
 toggle_switch_and_verify() { # DESC WANT(true|false) — tap until checked==WANT
     # Only tap when the switch reads the SAME state across two dumps (the
@@ -252,6 +269,45 @@ assert order.index("Bold") > order.index("Underline"), "Bold did not move past U
 assert len(order) == 22, f"bar shows {len(order)} buttons, not 22"
 PY
 echo "e2e: reorder (up + drag) applied to the editor bar"
+
+# --- Reorder via ROW LONG-PRESS (2026-11-21): lift the Italic ROW itself —
+# pressing on its label, NOT on the drag handle — and drag it UP two-plus
+# rows. The row gesture and the handle must behave identically.
+open_settings_toolbar
+scroll_until_text "Italic" || fail "row-drag" "Italic row not reachable"
+p1=$(label_pos Italic)
+read -r ix iy <<< "$(onscreen_text_center Italic)"
+[ -n "$iy" ] || fail "row-drag" "Italic label not on screen for the drag"
+adb_e shell input motionevent DOWN "$ix" "$iy"
+sleep 0.9   # long-press window
+for dy in 20 40 60 80 100 120 140 160; do
+    adb_e shell input motionevent MOVE "$ix" $((iy - dy))
+    sleep 0.05
+done
+adb_e shell input motionevent UP "$ix" $((iy - 160))
+sleep 1.5
+p2=-1
+for _ in 1 2 3 4 5 6; do
+    p2=$(label_pos Italic)
+    [ "$p2" -ge 0 ] && break
+    adb_e shell input swipe 540 $(( $(screen_h) - 400 )) 540 600 300
+    sleep 1
+done
+echo "e2e: Italic row $p1 -> $p2 after row long-press drag"
+[ "$p2" -le $((p1 - 2)) ] || fail "row-drag" "Italic did not move up 2+ rows (row long-press)"
+e2e_screenshot 03b-after-row-drag
+
+# --- Row-drag persisted and applies to the editor bar.
+open_editor_and_bar "$E2E_OUT/bar-rowdrag.txt"
+python3 - "$E2E_OUT/bar-rowdrag.txt" <<'PY' || { echo "e2e: bar order wrong after row drag" >&2; exit 1; }
+import sys
+order = open(sys.argv[1]).read().splitlines()
+assert len(order) == 22, f"bar shows {len(order)} buttons, not 22"
+# The row drag moved Italic up 2+ slots: past Outdent (its pre-drag slot
+# sat directly below Indent).
+assert order.index("Italic") < order.index("Outdent"), "Italic not above Outdent after row drag"
+PY
+echo "e2e: reorder (row long-press drag) applied to the editor bar"
 
 # --- Hide Quote: switch off → gone from the bar; on → back in its slot.
 open_settings_toolbar

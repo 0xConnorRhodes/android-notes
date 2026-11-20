@@ -278,4 +278,99 @@ class ToolbarTransformsTest {
         assertTrue(ToolbarButton.Bold !in config.shown)
         assertEquals(ToolbarButton.entries.size - 2, config.shown.size)
     }
+
+    // --- Insert headline level cycle ----------------------------------------
+
+    /** Walk the cycle from a plain line, collecting every level. */
+    private fun cycle(levelAbove: Int, presses: Int): List<Int> {
+        var level: Int? = null
+        return List(presses) { level = nextHeadlineLevel(level, levelAbove); level!! }
+    }
+
+    @Test fun headlineCycleUnderH2() {
+        // Connor-verified sequence (2026-11-20 mockup): H2, H3, H1, H2, …
+        assertEquals(listOf(2, 3, 1, 2, 3, 1, 2), cycle(2, 7))
+    }
+
+    @Test fun headlineCycleUnderH4() {
+        assertEquals(listOf(4, 5, 1, 2, 3, 4, 5), cycle(4, 7))
+    }
+
+    @Test fun headlineCycleNoHeadingAbove() {
+        // A defaults to 1 when nothing is above: H1, H2, H1, H2, …
+        assertEquals(listOf(1, 2, 1, 2, 1), cycle(1, 5))
+    }
+
+    @Test fun headlineOutOfCycleFoldsIn() {
+        // An H6 under an H2 (A=2) is past the cycle: next press folds to H1,
+        // then the ordinary below-A steps take over (H1 → H2 → H3 …).
+        assertEquals(1, nextHeadlineLevel(6, 2))
+        assertEquals(2, nextHeadlineLevel(1, 2))
+        assertEquals(3, nextHeadlineLevel(2, 2))
+    }
+
+    @Test fun headlineLevelAboveFindsNearestAndDefaultsToOne() {
+        // Offset 15 = the START of the "plain" line (the only offsets
+        // cycleHeadline ever passes — a caret line's start).
+        assertEquals(3, headlineLevelAbove("* a\n** b\n*** c\nplain", 15))
+        assertEquals(1, headlineLevelAbove("** top", 0))          // nothing above → 1
+        // Offset 16 = start of the last line: the PLAIN line directly above
+        // doesn't set A — the scan skips it and finds "* h0".
+        assertEquals(1, headlineLevelAbove("* h0\nplain text\nbottom", 16))
+        assertEquals(1, headlineLevelAbove("", 0))
+    }
+
+    @Test fun headlineCyclePromotesPlainLineInPlaceUnderH2() {
+        val doc = "* Top\n** Sec\nsome text here\n"
+        val caret = doc.indexOf("some text")
+        val out = cycleHeadline(tv(doc, caret))
+        // Same line, same text, same line count — only the stars were added.
+        assertEquals("* Top\n** Sec\n** some text here\n", out.text)
+        assertEquals(4, out.text.split('\n').size)
+        val ls = out.text.indexOf("** some")
+        assertTrue(out.selection.start >= ls && out.selection.start <= ls + 3)
+    }
+
+    @Test fun headlineCycleReplacesStarsOnHeadingLine() {
+        // `*** target` sits under `** Sec` (A=2): L=3 ≥ A+1 folds to H1.
+        val doc = "* Top\n** Sec\n*** target\n"
+        val caret = doc.indexOf("*** target") + 2   // mid-line caret
+        val out = cycleHeadline(tv(doc, caret))
+        assertEquals("* Top\n** Sec\n* target\n", out.text)
+        // Caret stays on the cycled line.
+        val ls = out.text.indexOf("* target")
+        assertTrue(out.selection.start >= ls && out.selection.start < out.text.indexOf('\n', ls))
+    }
+
+    @Test fun headlineCycleSequenceInText() {
+        // Full press sequence under an H2, caret parked on the last line:
+        // H2 → H3 → H1 → H2, line count 3 throughout.
+        var doc = "* Top\n** Sec\ntarget line"
+        var caret = doc.indexOf("target")
+        for (expected in listOf("** target line", "*** target line", "* target line", "** target line")) {
+            val out = cycleHeadline(tv(doc, caret))
+            assertEquals(expected, out.text.substringAfter("** Sec\n"))
+            assertEquals(3, out.text.split('\n').size)
+            doc = out.text
+            caret = out.selection.start
+        }
+    }
+
+    @Test fun headlineCycleOnHeadingUnderH1CyclesToH1() {
+        // Cursor ON a heading: the heading ABOVE it defines A, not the line
+        // itself. `** B` under `* A`: L=2 ≥ A+1 → H1, then back to H2.
+        val doc = "* A\n** B\n"
+        val caret = doc.indexOf("** B") + 1
+        assertEquals("* A\n* B\n", cycleHeadline(tv(doc, caret)).text)
+        val doc2 = "* A\n* B\n"
+        assertEquals("* A\n** B\n", cycleHeadline(tv(doc2, doc2.indexOf("* B") + 1)).text)
+    }
+
+    @Test fun headlineCycleBoundsSafeOnDegenerateBuffers() {
+        // Empty buffer (top of a new file): plain → H1.
+        assertEquals("* ", cycleHeadline(tv("", 0)).text)
+        // A stale out-of-range caret must clamp, not throw (TextRange cannot
+        // represent negative offsets, so only the too-large case is real).
+        assertEquals("* x", cycleHeadline(tv("x", 99)).text)
+    }
 }

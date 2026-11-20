@@ -152,6 +152,64 @@ internal fun deleteLines(tv: TextFieldValue): TextFieldValue {
     return TextFieldValue(newText, TextRange(caret, caret))
 }
 
+/** Matches a parser-consistent org headline: `OrgParser.headlineRe` —
+ *  stars at column 0, whitespace, then the (possibly empty) title.
+ *  Group 1 = the stars. */
+internal val HeadlineLineRe = Regex("""^(\*+)\s+.*$""")
+
+/** The Insert-headline button's level cycle (2026-11-21 in-place rework).
+ *  [currentLevel] is the caret line's own heading level, null when the line
+ *  is not a heading; [levelAbove] is the level of the nearest heading
+ *  strictly above the caret line, 1 when there is none (A).
+ *
+ *  A plain line becomes a heading at A; then the level cycles: at A → A+1,
+ *  past A (≥ A+1) → 1, below A → +1 (folds back into the cycle). Verified
+ *  against Connor's animated mockup: under an H2 → H2,H3,H1,…; under an
+ *  H4 → H4,H5,H1,H2,H3,…; no heading above → H1,H2,H1,…. */
+internal fun nextHeadlineLevel(currentLevel: Int?, levelAbove: Int): Int = when {
+    currentLevel == null -> levelAbove
+    currentLevel == levelAbove -> currentLevel + 1
+    currentLevel > levelAbove -> 1
+    else -> currentLevel + 1 // below A: step up into the cycle
+}
+
+/** Level of the nearest heading strictly above [lineStart] (the scan never
+ *  looks at the caret's own line), 1 when there is none. Lines above are
+ *  matched with the parser's own headline shape, so a line of bare stars
+ *  (not a real heading to the parser) does not set A. */
+internal fun headlineLevelAbove(text: String, lineStart: Int): Int {
+    if (lineStart <= 0) return 1
+    val lines = text.substring(0, lineStart).split('\n')
+    // The final split element is the empty fragment after the last '\n'.
+    for (i in lines.size - 2 downTo 0) {
+        val m = HeadlineLineRe.matchEntire(lines[i]) ?: continue
+        return m.groupValues[1].length
+    }
+    return 1
+}
+
+/** The Insert-headline button: cycle the caret line's heading level IN
+ *  PLACE — the button never inserts a line. The caret line's existing text
+ *  becomes the heading text; on a heading line the stars are replaced, on a
+ *  plain line stars + a space are prepended (the parser needs `\*+ \s` to
+ *  see a heading, so a stars line keeps its whitespace run verbatim and a
+ *  plain line gains exactly one separator space). Line count never changes.
+ *  The caret stays on the same line so repeated presses keep cycling it. */
+internal fun cycleHeadline(tv: TextFieldValue): TextFieldValue {
+    val text = tv.text
+    val s = lineStartOf(text, tv.selection.start)
+    val e = lineEndOf(text, tv.selection.start)
+    val line = text.substring(s, e)
+    val m = HeadlineLineRe.matchEntire(line)
+    val level = nextHeadlineLevel(m?.groupValues?.get(1)?.length, headlineLevelAbove(text, s))
+    val stars = "*".repeat(level)
+    val newLine = if (m != null) stars + line.substring(m.groupValues[1].length)
+                  else "$stars $line"
+    val newText = text.substring(0, s) + newLine + text.substring(e)
+    val caret = s + (tv.selection.start - s).coerceIn(0, newLine.length)
+    return TextFieldValue(newText, TextRange(caret, caret))
+}
+
 /** Insert a newline after the current line ([above] = false — the caret ends
  *  on the new empty line below) or before it ([above] = true — the caret ends
  *  on the new empty line above). Deliberately bypasses list continuation:
