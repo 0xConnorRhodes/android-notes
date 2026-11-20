@@ -1,5 +1,39 @@
 #+title: notes changelog
 
+* 2026-11-20 Insert headline cycles the caret line's level in place; toolbar settings rows drag anywhere
+<2026-11-20 Fri>
+
+The editor toolbar's Insert headline button no longer inserts a line.
+It acts on the line the cursor is on: a plain line becomes a heading at
+the level of the nearest heading above it (1 when there is none), and
+further presses cycle the level. At the level above, the next press
+goes one deeper; past it, back to H1; below it, one deeper. Under an
+H2 that reads H2, H3, H1, H2, H3, H1, ...; under an H4 it reads H4,
+H5, H1, H2, H3, ...; with nothing above, H1, H2, H1, .... A heading
+outside the cycle (an H6 under an H2) folds in to H1 on its next
+press. Stars are replaced in place: the line's text becomes the
+heading text, the document's line count never changes, and the caret
+stays on the line so repeated presses keep cycling it. The level
+function and the whole-buffer transform are unit-tested
+(ToolbarTransformsTest) against the confirmed mockup sequences.
+
+The toolbar settings screen gained a third reorder method: long-press
+any row to lift it, then drag it up or down. The two existing methods
+(the drag handle and the up/down arrows) are unchanged, and all three
+write the same persisted order, so an already-open editor bar updates
+live no matter which one was used.
+
+Verified in the AVD with a new headline-cycle scenario: plain line
+under an H2 pressed through H2, H3, H1, H2, H3; under an H4 through
+H4, H5, H1, H2; at the top of a file through H1, H2, H1; and an
+out-of-cycle H6 folding in, every press asserting the whole editor
+buffer exactly (level, surviving text, line count) in both fold
+postures with screenshots read. The extended toolbar-settings scenario
+reorders by row long-press drag and verifies the new order persisted
+and live on the editor bar, re-verifies the handle and arrow methods,
+and re-verifies the per-button hide/show switch removing a button from
+the bar and returning it to its slot. Logcat clean in both runs.
+
 * 2026-11-19 Dictation no longer throws the editor viewport to the end of the note and back
 <2026-11-19 Wed>
 
