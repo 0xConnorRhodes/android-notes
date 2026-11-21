@@ -227,20 +227,21 @@ tap_desc() { # DESC
     return 1
 }
 
-pick_date_iso() { # ISO_DATE LINE_PREFIX — tap the day cell until the
-    # preview line shows the date. Re-dumps on every attempt: the sheet's
-    # spring entrance keeps moving rows after the calendar opens, so a tap
-    # from a dump taken mid-settle can land one row off (wrong day, or
-    # nothing). Verify-then-retry heals both.
-    local iso="$1" prefix="$2" attempt b hops=0
-    for attempt in $(seq 1 16); do
-        tap_desc "Pick date" || { sleep 1; continue; }
-        sleep 1
-        if tap_desc "$iso"; then
-            if e2e_wait_text "$prefix: &lt;$iso" 8; then return 0; fi
+pick_date_iso() { # ISO_DATE DOW — tap the day cell; verified by the date
+    # row label above the calendar (the preview sits below the sheet fold now
+    # that the calendar is permanently expanded, so preview greps are done
+    # by the caller after scrolling). The calendar never folds, so the cell
+    # stays on screen; retry-heals mid-spring taps. Month walk for targets
+    # in other months.
+    local iso="$1" dow="$2" attempt center hops=0
+    for attempt in $(seq 1 10); do
+        e2e_wait_text "Next month" 6 || true   # calendar on screen + settled
+        if center=$(desc_bounds "$iso"); then
+            read -r x1 y1 x2 y2 <<< "$center"
+            adb_e shell input tap $(((x1+x2)/2)) $(((y1+y2)/2))
+            sleep 1
+            if e2e_wait_text "$dow $iso" 8; then return 0; fi   # date row updated
         else
-            # The calendar opens on the prefilled date's month — walk forward
-            # until the target month is on screen.
             hops=$((hops + 1))
             if [ "$hops" -le 13 ]; then
                 tap_desc "Next month" || true
@@ -307,21 +308,22 @@ set_warning_days() { # DIGITS — the deadline side's warning field
     exit 1
 }
 
-select_deadline_side() { # tap the Deadline toggle until its side shows
-    local attempt mx my
+select_deadline_side() { # EXPECTED_DATE_ROW_LABEL — tap the Deadline toggle;
+    # the side switch is verified by the date-row label at the top of the
+    # sheet (the warning field sits below the fold with the calendar
+    # permanently expanded, and scrolling down here would leave the calendar
+    # unreachable for the pick — downward drags dismiss the sheet).
+    local want="$1" attempt mx my
     for attempt in 1 2 3 4; do
-        if e2e_wait_text "Warning days" 3; then return 0; fi
         if read -r mx my <<< "$(row_center "Deadline")"; then
             adb_e shell input tap "$mx" "$my"
         fi
         sleep 1
-        sheet_scroll_to text "Warning days" || true
+        if e2e_wait_text "$want" 4; then return 0; fi
     done
-    e2e_wait_text "Warning days" 10 || {
-        echo "e2e: Deadline side never appeared" >&2
-        e2e_screenshot fail-deadline-side
-        exit 1
-    }
+    echo "e2e: Deadline side never appeared (wanted date row: $want)" >&2
+    e2e_screenshot fail-deadline-side
+    exit 1
 }
 
 calendar_auto_expanded() { # ISO_DAY LABEL — A: the calendar must already be
@@ -471,6 +473,14 @@ PICK3=$(( TODAY == 17 ? 18 : 17 ))
 DOW=$(DOW_OF "$YEAR-$MONTH-$PICK")
 DOW2=$(DOW_OF "$YEAR-$MONTH-$PICK2")
 DOW3=$(DOW_OF "$YEAR-$MONTH-$PICK3")
+# A dedicated PAST day (yesterday) for the round-3 states: today's highlight,
+# dimmed past, and proof a past date is still pickable + insertable. On the
+# 1st of a month there is no in-month past day — that sub-step is skipped.
+PAST=""; DOWP=""
+if [ "$TODAY" -ge 2 ]; then
+    PAST=$((TODAY - 1))
+    DOWP=$(DOW_OF "$YEAR-$MONTH-$PAST")
+fi
 
 seed_note
 
@@ -493,22 +503,30 @@ e2e_assert_text "Deadline" 10
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "on open (folded)" 3a
 shot_this_display 03-overlay-scheduled-empty-folded
 
-# Pick the date via the calendar; preview shows the date-only line.
-pick_date_iso "$YEAR-$MONTH-$PICK" SCHEDULED
-sleep 1
-e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
-shot_this_display 04-overlay-scheduled-picked-folded
+# Pick the date; the calendar stays up (Change: it never folds away).
+pick_date_iso "$YEAR-$MONTH-$PICK" "$DOW"
+calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the pick (folded)" 4a
+shot_this_display 04-overlay-picked-calendar-up-folded
 
-# Switch to Deadline: the scheduled pick must survive the side switch.
-select_deadline_side
-e2e_wait_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
-e2e_wait_text "Warning days" 10
+# Second pick, different date, calendar on screen throughout.
+pick_date_iso "$YEAR-$MONTH-$PICK2" "$DOW2"
+calendar_auto_expanded "$YEAR-$MONTH-$PICK2" "after the second pick (folded)" 4b
+shot_this_display 04b-second-pick-calendar-up-folded
+
+# Switch to Deadline: the scheduled pick must survive the side switch
+# (verified by the date row switching to the unset deadline side).
+select_deadline_side "No date picked"
+calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the side switch (folded)" 4c
 
 # Deadline date first (warning-start computes from it), then warning days.
-pick_date_iso "$YEAR-$MONTH-$PICK" DEADLINE
+pick_date_iso "$YEAR-$MONTH-$PICK" "$DOW"
+calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the deadline pick (folded)" 4d
 
-# Warning days: -5d, and the computed warning-start preview.
+# Warning days: -5d, and the computed warning-start preview (below the
+# calendar — scroll down, upward-only).
+sheet_scroll_to text "Warning days" || true
 set_warning_days 5
+sheet_scroll_to text "Insert" || true
 e2e_wait_text "Warning starts" 10
 shot_this_display 05-overlay-deadline-folded
 
@@ -516,17 +534,30 @@ shot_this_display 05-overlay-deadline-folded
 insert_sheet
 sleep 2
 assert_line "* TODO sd bare" "bare heading gained TODO" 1
-assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK $DOW>  DEADLINE: <$YEAR-$MONTH-$PICK $DOW -5d>" \
+assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>  DEADLINE: <$YEAR-$MONTH-$PICK $DOW -5d>" \
     "one Insert wrote both kinds + -5d warning" 1
+
+# Past day still fully usable: change the scheduled date to yesterday and
+# insert — a past schedule is legitimate, and the calendar must not resist.
+if [ -n "$PAST" ]; then
+    open_schedule_overlay "sd bare"
+    pick_date_iso "$YEAR-$MONTH-$PAST" "$DOWP"
+    insert_sheet
+    sleep 2
+    assert_line "SCHEDULED: <$YEAR-$MONTH-$PAST $DOWP>  DEADLINE: <$YEAR-$MONTH-$PICK $DOW -5d>" \
+        "past day picked and inserted" 1
+else
+    echo "e2e: skipping past-day pick (1st of month)"
+fi
 
 # Side switch preserves the OTHER pick while editing: reopen, switch to
 # Deadline, change nothing, switch back — scheduled still prefilled.
 open_schedule_overlay "sd bare"
-e2e_assert_text "SCHEDULED: &lt;$YEAR-$MONTH-$PICK $DOW&gt;" 10
-select_deadline_side
-# Change A: the side switch re-expands the shown side's calendar.
+# The scheduled side is prefilled with the past date; the date row shows it.
+e2e_wait_text "$DOWP $YEAR-$MONTH-$PAST" 10
+# Side switch: the date row flips to the deadline side's picked date.
+select_deadline_side "$DOW $YEAR-$MONTH-$PICK"
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the side switch (folded)" 3b
-e2e_wait_text "Warning days" 10
 # prefilled warning from what the overlay wrote (-5d)
 if e2e_dump | grep -q 'text="5"'; then
     echo "e2e: ok — warning field prefilled from -5d"
@@ -542,7 +573,7 @@ assert_line "DEADLINE: <$YEAR-$MONTH-$PICK $DOW 09:30 -5d>" "deadline time writt
 
 # TODO keyword KEPT on an already-keyworded heading.
 open_schedule_overlay "sd keyword"
-pick_date_iso "$YEAR-$MONTH-$PICK2" SCHEDULED
+pick_date_iso "$YEAR-$MONTH-$PICK2" "$DOW2"
 insert_sheet
 sleep 2
 assert_line "* TODO sd keyword kept" "existing TODO keyword kept" 1
@@ -550,18 +581,20 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>" "scheduled written under ke
 
 # Date change preserves time + repeater (planned task: 09:30 +1w).
 open_schedule_overlay "sd planned"
+pick_date_iso "$YEAR-$MONTH-$PICK3" "$DOW3"
+sheet_scroll_to text "Insert" || true
 e2e_wait_text "09:30 +1w" 10
 shot_this_display 07-overlay-prefilled-folded
-pick_date_iso "$YEAR-$MONTH-$PICK3" SCHEDULED
 insert_sheet
 sleep 2
 assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "time+repeater preserved on date change" 1
 
 # CLOSED preserved; deadline date changed, -3d carried via prefill.
 open_schedule_overlay "sd closed"
-select_deadline_side
-e2e_wait_text "DEADLINE: &lt;2026-01-10" 10
-pick_date_iso "$YEAR-$MONTH-$PICK2" DEADLINE
+select_deadline_side "Sat 2026-01-10"
+pick_date_iso "$YEAR-$MONTH-$PICK2" "$DOW2"
+sheet_scroll_to text "Insert" || true
+e2e_wait_text "DEADLINE: &lt;$YEAR-$MONTH-$PICK2 $DOW2 -3d" 10
 insert_sheet
 sleep 2
 assert_line "DEADLINE: <$YEAR-$MONTH-$PICK2 $DOW2 -3d>  CLOSED: [2026-01-02 Thu 08:00]" \
@@ -586,10 +619,12 @@ if [ "$POSTURE" = fold ]; then
     # Change A: expanded on open in the unfolded posture too (prefilled month).
     calendar_auto_expanded "$YEAR-$MONTH-$PICK3" "on open (unfolded)" 10
     shot_this_display 10-overlay-unfolded
-    pick_date_iso "$YEAR-$MONTH-$PICK3" SCHEDULED
+    pick_date_iso "$YEAR-$MONTH-$PAST" "$DOWP"
+    # Change: the calendar stays expanded after the pick (unfolded posture).
+    calendar_auto_expanded "$YEAR-$MONTH-$PAST" "after the pick (unfolded)" 10b
     insert_sheet
     sleep 2
-    assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK3 $DOW3 09:30 +1w>" "insert works unfolded" 1
+    assert_line "SCHEDULED: <$YEAR-$MONTH-$PAST $DOWP 09:30 +1w>" "insert works unfolded (past day)" 1
     shot_this_display 11-doc-unfolded-after-write
 
     # --- fold/unfold cycling (insets bugs are stateful; two full cycles) ------
