@@ -1,5 +1,18 @@
 #+title: notes changelog
 
+* 2026-11-20 Schedule calendar never folds away
+<2026-11-20 Fri>
+
+The Schedule overlay's month calendar is now a permanent part of the
+overlay: tapping a date no longer folds the calendar away. Repeated taps
+keep re-picking in place with the calendar on screen throughout, the
+calendar stays up after picks and side switches, and the time field,
+warning field, preview and Insert remain reachable below it (the sheet
+scrolls). The e2e scenario's fold assertions inverted accordingly: after
+every pick the calendar must still be expanded, with a second pick on a
+different date showing the calendar up and the picked date changed —
+checked in folded and unfolded postures.
+
 * 2026-11-20 Insert headline cycles the caret line's level in place; toolbar settings rows drag anywhere
 <2026-11-20 Fri>
 
