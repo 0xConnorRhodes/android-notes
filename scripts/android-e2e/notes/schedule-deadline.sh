@@ -338,6 +338,31 @@ calendar_auto_expanded() { # ISO_DAY LABEL — A: the calendar must already be
 }
 
 
+# The calendar header's top y — the stable reference for the no-jump rule:
+# picking a day must not move the calendar (the preview/warning lines
+# reserve their height, so the sheet never grows on a pick).
+header_y() {
+    sleep 1   # let the sheet spring settle before reading bounds
+    desc_bounds "Next month" 2>/dev/null | awk '{print $2}'
+}
+
+assert_header_stable() { # BEFORE_Y LABEL
+    local before="$1" label="$2" now d
+    now=$(header_y)
+    if [ -z "$now" ]; then
+        echo "e2e: FAIL — calendar header gone after $label" >&2
+        e2e_screenshot "fail-$label"
+        exit 1
+    fi
+    d=$((now - before)); d=${d#-}
+    if [ "$d" -gt 8 ]; then
+        echo "e2e: FAIL — calendar moved ${d}px on $label (${before} -> ${now})" >&2
+        e2e_screenshot "fail-$label"
+        exit 1
+    fi
+    echo "e2e: ok — calendar stable on $label (y ${before} -> ${now})"
+}
+
 # --- posture helpers ---------------------------------------------------------
 wm_size() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r'; }
 
@@ -504,13 +529,16 @@ calendar_auto_expanded "$YEAR-$MONTH-$PICK" "on open (folded)" 3a
 shot_this_display 03-overlay-scheduled-empty-folded
 
 # Pick the date; the calendar stays up (Change: it never folds away).
+Y0=$(header_y)
 pick_date_iso "$YEAR-$MONTH-$PICK" "$DOW"
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the pick (folded)" 4a
+assert_header_stable "$Y0" "the first pick (folded)"
 shot_this_display 04-overlay-picked-calendar-up-folded
 
 # Second pick, different date, calendar on screen throughout.
 pick_date_iso "$YEAR-$MONTH-$PICK2" "$DOW2"
 calendar_auto_expanded "$YEAR-$MONTH-$PICK2" "after the second pick (folded)" 4b
+assert_header_stable "$Y0" "the second pick (folded)"
 shot_this_display 04b-second-pick-calendar-up-folded
 
 # Switch to Deadline: the scheduled pick must survive the side switch
@@ -521,6 +549,7 @@ calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the side switch (folded)" 4c
 # Deadline date first (warning-start computes from it), then warning days.
 pick_date_iso "$YEAR-$MONTH-$PICK" "$DOW"
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the deadline pick (folded)" 4d
+assert_header_stable "$Y0" "the deadline pick (folded)"
 
 # Warning days: -5d, and the computed warning-start preview (below the
 # calendar — scroll down, upward-only).
@@ -619,9 +648,11 @@ if [ "$POSTURE" = fold ]; then
     # Change A: expanded on open in the unfolded posture too (prefilled month).
     calendar_auto_expanded "$YEAR-$MONTH-$PICK3" "on open (unfolded)" 10
     shot_this_display 10-overlay-unfolded
+    Y0=$(header_y)
     pick_date_iso "$YEAR-$MONTH-$PAST" "$DOWP"
     # Change: the calendar stays expanded after the pick (unfolded posture).
     calendar_auto_expanded "$YEAR-$MONTH-$PAST" "after the pick (unfolded)" 10b
+    assert_header_stable "$Y0" "the pick (unfolded)"
     insert_sheet
     sleep 2
     assert_line "SCHEDULED: <$YEAR-$MONTH-$PAST $DOWP 09:30 +1w>" "insert works unfolded (past day)" 1

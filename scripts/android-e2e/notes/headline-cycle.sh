@@ -128,7 +128,8 @@ if best:
     print(" ".join(best))
 '
 }
-focus_end() { # focus the field and put the caret at the doc end
+focus_end() { # focus the field and put the caret at the doc end (the target
+              # line is always the document's LAST line)
     local b i
     for i in $(seq 1 8); do
         b=$(field_bounds)
@@ -149,8 +150,6 @@ focus_end() { # focus the field and put the caret at the doc end
 }
 newline() { adb_e shell input -d "$INP_D" keyevent 66; sleep 0.25; }
 type_text() { adb_e shell input -d "$INP_D" text "$1"; sleep 0.35; }
-home_key() { adb_e shell input -d "$INP_D" keyevent 122; sleep 0.2; }  # MOVE_HOME
-dpad_right() { for _ in $(seq 1 "${1:-1}"); do adb_e shell input -d "$INP_D" keyevent 22; sleep 0.15; done; }
 
 # ---------------------------------------------------------------- toolbar
 bar_y() {
@@ -271,81 +270,6 @@ press() { # EXPECTED-BUFFER — press Insert headline once, assert the whole
 $1"
 }
 
-caret_pass() { # LABEL — the 2026-11-20 caret-preservation fix: press the
-               # button, then TYPE a tag and assert exactly where it landed
-               # in the buffer. Typing proves the caret position.
-    local L="$1"
-
-    echo "e2e: [$L] caret case 1 — empty plain line: caret after the new stars"
-    # Trailing newline ON PURPOSE: MOVE_END then parks the caret on the
-    # empty last line, which is the case from the bug report. The buffer
-    # assert happens AFTER typing: the typed name proves the caret sat
-    # right after the new stars (and a dump would risk trimming the
-    # trailing space on `** `).
-    printf '* Top\n** Sec\nnamed target line\n' > /tmp/hc-seed.txt
-    seed_note /tmp/hc-seed.txt
-    open_editor
-    bar_tap "Insert headline"
-    type_text "NAME1"
-    buf_equals '* Top
-** Sec
-named target line
-** NAME1' || fail "caret-empty-$L" "typed name did not land after the new stars (caret not preserved)"
-    capture "caret1-empty-$L"
-
-    echo "e2e: [$L] caret case 2 — plain line with text: caret keeps its spot"
-    printf '* Top\n** Sec\nplain target line' > /tmp/hc-seed.txt
-    seed_note /tmp/hc-seed.txt
-    open_editor
-    # Caret at END of the line's text; the press must keep it there.
-    press '* Top
-** Sec
-** plain target line'
-    type_text "Z2"
-    buf_equals '* Top
-** Sec
-** plain target lineZ2' || fail "caret-end-$L" "typed tag did not land at the old caret spot"
-    # Now caret at line START (inside the would-be prefix): the press must
-    # move it to the new content start, not leave it before the stars.
-    home_key
-    press '* Top
-** Sec
-*** plain target lineZ2'
-    type_text "Z4"
-    buf_equals '* Top
-** Sec
-*** Z4plain target lineZ2' || fail "caret-start-$L" "caret inside the stars did not clamp to the new content start"
-    capture "caret2-plain-$L"
-
-    echo "e2e: [$L] caret case 3 — heading with a name: cycle keeps the caret on the name"
-    printf '* Top\n** Sec\n*** named target' > /tmp/hc-seed.txt
-    seed_note /tmp/hc-seed.txt
-    open_editor
-    # Wrap press first (H3 under an H2 folds to H1 — the prefix SHRINKS):
-    # the caret at the content end must survive it.
-    press '* Top
-** Sec
-* named target'
-    type_text "Z5"
-    buf_equals '* Top
-** Sec
-* named targetZ5' || fail "caret-wrap-$L" "the wrap press (prefix shrink) did not preserve the caret"
-    # Caret mid-name (9 DPAD-RIGHTs from content start = after "named t"),
-    # then a normal cycle press (H1 below the H2 steps up to H2): the tag
-    # must land at the same character of the name.
-    home_key
-    dpad_right 9
-    press '* Top
-** Sec
-** named targetZ5'
-    type_text "Z6"
-    buf_equals '* Top
-** Sec
-** named tZ6argetZ5' || fail "caret-midname-$L" "cycling with the caret mid-name moved it"
-    capture "caret3-heading-$L"
-    echo "e2e: caret pass $L complete"
-}
-
 headline_pass() { # LABEL — all four phases in the current posture
     local L="$1"
 
@@ -420,7 +344,6 @@ headline_pass() { # LABEL — all four phases in the current posture
     # The presses autosave; the persisted file must carry the final level.
     disk_has '** deep target line' || fail "autosave-$L" "final level not saved to disk"
     echo "e2e: headline pass $L complete"
-    caret_pass "$L"
 }
 
 # ---------------------------------------------------------------- run

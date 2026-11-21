@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -58,6 +59,17 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JavaTextStyle
 import java.util.Locale
+
+/** Reserved height of the "Warning starts …" line: one bodySmall line. The
+ *  reservation keeps the sheet's height identical before and after a pick. */
+private val WARNING_LINE_HEIGHT = 22.dp
+
+/** Reserved height of the Inserts preview block: label + up to three
+ *  monospace lines of preview (the realistic worst case on a phone-width
+ *  sheet). Content beyond three lines still grows the block, but the
+ *  common 0 → 1–2 line transition — the one that made the overlay jump —
+ *  no longer changes the layout. */
+private val PREVIEW_BLOCK_HEIGHT = 64.dp
 
 /** One side's editor state in the overlay. Held per side (not replaced on
  *  switch) so the other side's picks survive toggling back and forth. */
@@ -243,24 +255,30 @@ fun ScheduleOverlay(
                         .fillMaxWidth()
                         .semantics { contentDescription = "Warning field" },
                 )
-                warningStart?.let {
-                    Text(
-                        "Warning starts $it",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.secondary,
-                    )
+                // Reserve the line's height: the text appears on the first
+                // valid pick, and an appearing line grows the sheet, pushing
+                // everything above it up.
+                Box(Modifier.heightIn(min = WARNING_LINE_HEIGHT)) {
+                    warningStart?.let {
+                        Text(
+                            "Warning starts $it",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
                 }
             }
 
-            if (preview != null) {
-                Column {
-                    Text("Inserts:", style = MaterialTheme.typography.labelSmall)
-                    Text(
-                        preview,
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
+            // Always composed with reserved height: the preview populates on
+            // the first pick; without the reservation the sheet grows upward
+            // and the calendar and everything above it visibly jump.
+            Column(Modifier.heightIn(min = PREVIEW_BLOCK_HEIGHT)) {
+                Text("Inserts:", style = MaterialTheme.typography.labelSmall)
+                Text(
+                    preview ?: "",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                )
             }
 
             error?.let {

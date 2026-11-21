@@ -1013,13 +1013,8 @@ private fun insertTimestamp(tv: TextFieldValue, active: Boolean, cal: Calendar, 
  *  (`cycleHeadline` in ToolbarActions.kt); the old insert-a-new-heading
  *  behavior was removed in the 2026-11-21 rework. */
 
-/** Toggle a per-line [prefix] on every selected line (the original's list toggle).
- *  Collapses to a CARET on the first touched line — the pre-fix whole-line
- *  selection made the next typed character replace the just-marked line
- *  (2026-12 no-select fix). The caret keeps its within-line position,
- *  shifted by the prefix delta, so it lands right where the marker change
- *  put the user's text. */
-internal fun toggleLinePrefix(tv: TextFieldValue, prefix: String): TextFieldValue {
+/** Toggle a per-line [prefix] on every selected line (the original's list toggle). */
+private fun toggleLinePrefix(tv: TextFieldValue, prefix: String): TextFieldValue {
     val text = tv.text
     val (s, e) = lineRangeFor(text, tv.selection.start, tv.selection.end)
     val block = text.substring(s, e)
@@ -1027,11 +1022,7 @@ internal fun toggleLinePrefix(tv: TextFieldValue, prefix: String): TextFieldValu
     val allHave = lines.isNotEmpty() && lines.all { it.startsWith(prefix) }
     val newBlock = lines.joinToString("\n") { if (allHave) it.removePrefix(prefix) else prefix + it }
     val newText = text.substring(0, s) + newBlock + text.substring(e)
-    val selMin = minOf(tv.selection.start, tv.selection.end)
-    val within = (selMin - s).coerceIn(0, lines.first().length)
-    val caret = (s + within + (newBlock.substringBefore('\n').length - lines.first().length))
-        .coerceIn(s, s + newBlock.substringBefore('\n').length)
-    return TextFieldValue(newText, TextRange(caret, caret))
+    return TextFieldValue(newText, TextRange(s, s + newBlock.length))
 }
 
 /** Indent (add a 2-space step) or outdent (remove it) on every selected line.

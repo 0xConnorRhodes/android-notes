@@ -75,9 +75,7 @@ settle() { sleep 0.7; }
 tap_text() { # TEXT — tap_text with retries (a busy host's dumps fail transiently)
     local i
     for i in $(seq 1 8); do
-        # e2e_tap_text, NOT tap_text: a self-call here is infinite recursion
-        # and bash dies with SIGSEGV (rc=-11) on the first tap.
-        if e2e_tap_text "$1" 2>/dev/null; then settle; return 0; fi
+        if tap_text "$1" 2>/dev/null; then settle; return 0; fi
         sleep 1.5
     done
     fail "tap-$1" "not found after 8 tries"
@@ -136,11 +134,8 @@ focus_end() { # focus the field and put the caret at the doc end
     sleep 0.4
     adb_e shell input -d "$INP_D" keyevent 123 # MOVE_END → end of last line = doc end
     sleep 0.3
-    # NOT a `[ -z ] &&` tail: when notes_display already returned a display,
-    # the guard short-circuits and the function returns 1 — the bare caller
-    # dies under lib.sh's set -e (see the &&-tail learning).
-    INP_D=$(notes_display) || true
-    INP_D=${INP_D:-0}
+    INP_D=$(notes_display)
+    [ -z "$INP_D" ] && INP_D=0
 }
 newline() { adb_e shell input -d "$INP_D" keyevent 66; sleep 0.25; }
 type_text() { adb_e shell input -d "$INP_D" text "$1"; sleep 0.35; }
