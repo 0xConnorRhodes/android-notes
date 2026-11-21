@@ -1,17 +1,30 @@
 #+title: notes changelog
 
-* 2026-11-20 Schedule calendar never folds away
-<2026-11-20 Fri>
+* 2026-11-21 Insert headline keeps the caret on the heading text; toolbar settings rows tick when they lift
+<2026-11-21 Fri>
 
-The Schedule overlay's month calendar is now a permanent part of the
-overlay: tapping a date no longer folds the calendar away. Repeated taps
-keep re-picking in place with the calendar on screen throughout, the
-calendar stays up after picks and side switches, and the time field,
-warning field, preview and Insert remain reachable below it (the sheet
-scrolls). The e2e scenario's fold assertions inverted accordingly: after
-every pick the calendar must still be expanded, with a second pick on a
-different date showing the calendar up and the picked date changed —
-checked in folded and unfolded postures.
+Follow-up to yesterday's toolbar work, from Connor using v93 on the
+phone. Pressing Insert headline left the caret at the very start of the
+line, before the stars, so typing the heading name meant moving the
+caret first. The button now preserves the caret's offset within the
+line's CONTENT: the text after the heading prefix (stars + separator
+space) on a heading line, the whole line on a plain line. A caret
+sitting inside the stars counts as content offset 0, and both ends of a
+selection map through the same offset. So: pressing on an empty plain
+line puts the caret right after the new stars, ready to type the name;
+pressing with the caret mid-text keeps it on the same character; and
+cycling a named heading keeps the caret on the name through level
+changes, including the wrap press where the prefix shrinks. The line's
+text is untouched by the mapping, so the offset always fits. Unit tests
+cover the empty-line, mid-text, through-cycle, wrap, selection and
+degenerate-buffer cases; the AVD scenario now proves the caret position
+behaviorally (types a tag after each press and asserts exactly where it
+landed) in both fold postures with screenshots.
+
+The toolbar settings screen's long-press row drag now fires one
+long-press haptic tick at the moment the row lifts, so the drag feels
+confirmed before the finger moves. One tick on activation only; no
+continuous vibration during the drag.
 
 * 2026-11-20 Insert headline cycles the caret line's level in place; toolbar settings rows drag anywhere
 <2026-11-20 Fri>
