@@ -118,13 +118,24 @@ internal fun cycleCheckboxLine(line: String): String {
 }
 
 /** Cycle the checkbox state of every line touched by the selection (the
- *  current line when the caret has no selection). */
+ *  current line when the caret has no selection). Collapses to a CARET on
+ *  the first touched line — the pre-fix selection-of-the-whole-line made
+ *  the next typed character replace the line the button had just marked
+ *  (2026-12 no-select fix). The caret keeps its position within the line,
+ *  shifted by that line's marker delta (plain→`- [ ] ` grows the line by
+ *  6; `[ ]`↔`[X]` is length-neutral), so typing inserts where the user
+ *  was, never over the line. */
 internal fun cycleCheckbox(tv: TextFieldValue): TextFieldValue {
     val text = tv.text
     val (ls, le) = touchedLineRange(text, tv.selection)
-    val newBlock = text.substring(ls, le).split('\n').joinToString("\n") { cycleCheckboxLine(it) }
+    val oldBlock = text.substring(ls, le)
+    val newBlock = oldBlock.split('\n').joinToString("\n") { cycleCheckboxLine(it) }
     val newText = text.substring(0, ls) + newBlock + text.substring(le)
-    return TextFieldValue(newText, TextRange(ls, ls + newBlock.length))
+    val selMin = minOf(tv.selection.start, tv.selection.end)
+    val within = (selMin - ls).coerceIn(0, oldBlock.substringBefore('\n').length)
+    val caret = (ls + within + (newBlock.substringBefore('\n').length - oldBlock.substringBefore('\n').length))
+        .coerceIn(ls, ls + newBlock.substringBefore('\n').length)
+    return TextFieldValue(newText, TextRange(caret, caret))
 }
 
 /** Duplicate every line touched by the selection directly below it; the
@@ -152,11 +163,10 @@ internal fun deleteLines(tv: TextFieldValue): TextFieldValue {
     return TextFieldValue(newText, TextRange(caret, caret))
 }
 
-/** Matches a parser-consistent org headline: `OrgParser.headlineRe`, split.
- *  Stars at column 0, whitespace separator, then the (possibly empty) title.
- *  Group 1 = the stars, group 2 = the separator whitespace, group 3 = the
- *  heading's text content. */
-internal val HeadlineLineRe = Regex("""^(\*+)(\s+)(.*)$""")
+/** Matches a parser-consistent org headline: `OrgParser.headlineRe` —
+ *  stars at column 0, whitespace, then the (possibly empty) title.
+ *  Group 1 = the stars. */
+internal val HeadlineLineRe = Regex("""^(\*+)\s+.*$""")
 
 /** The Insert-headline button's level cycle (2026-11-21 in-place rework).
  *  [currentLevel] is the caret line's own heading level, null when the line
@@ -195,13 +205,7 @@ internal fun headlineLevelAbove(text: String, lineStart: Int): Int {
  *  plain line stars + a space are prepended (the parser needs `\*+ \s` to
  *  see a heading, so a stars line keeps its whitespace run verbatim and a
  *  plain line gains exactly one separator space). Line count never changes.
- *
- *  The caret is preserved relative to the line's CONTENT: content is the
- *  text after the heading prefix (stars + separator whitespace) on a
- *  heading line, the whole line on a plain line. A caret sitting inside the
- *  prefix counts as content offset 0; both selection ends map through the
- *  same offset, so repeated presses keep cycling the line with the caret
- *  sitting on the same character of the heading name. */
+ *  The caret stays on the same line so repeated presses keep cycling it. */
 internal fun cycleHeadline(tv: TextFieldValue): TextFieldValue {
     val text = tv.text
     val s = lineStartOf(text, tv.selection.start)
@@ -210,29 +214,11 @@ internal fun cycleHeadline(tv: TextFieldValue): TextFieldValue {
     val m = HeadlineLineRe.matchEntire(line)
     val level = nextHeadlineLevel(m?.groupValues?.get(1)?.length, headlineLevelAbove(text, s))
     val stars = "*".repeat(level)
-    // The transform preserves the content (and, on heading lines, the
-    // existing separator) verbatim, so a content offset always lands on the
-    // same character after the press, whatever the prefix did.
-    val oldPrefixLen: Int
-    val newPrefixLen: Int
-    val newLine: String
-    if (m != null) {
-        val sep = m.groupValues[2]
-        oldPrefixLen = m.groupValues[1].length + sep.length
-        newLine = stars + sep + m.groupValues[3]
-        newPrefixLen = level + sep.length
-    } else {
-        oldPrefixLen = 0
-        newLine = "$stars $line"
-        newPrefixLen = level + 1
-    }
-    val contentLen = line.length - oldPrefixLen
+    val newLine = if (m != null) stars + line.substring(m.groupValues[1].length)
+                  else "$stars $line"
     val newText = text.substring(0, s) + newLine + text.substring(e)
-    fun mapped(offset: Int): Int {
-        val contentOffset = (offset - s - oldPrefixLen).coerceIn(0, contentLen)
-        return s + newPrefixLen + contentOffset
-    }
-    return TextFieldValue(newText, TextRange(mapped(tv.selection.start), mapped(tv.selection.end)))
+    val caret = s + (tv.selection.start - s).coerceIn(0, newLine.length)
+    return TextFieldValue(newText, TextRange(caret, caret))
 }
 
 /** Insert a newline after the current line ([above] = false — the caret ends

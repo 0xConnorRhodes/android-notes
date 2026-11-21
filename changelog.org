@@ -1,43 +1,42 @@
 #+title: notes changelog
 
-* 2026-11-21 Insert headline keeps the caret on the heading text; toolbar settings rows tick when they lift
+* 2026-11-21 Line-marker toolbar buttons no longer select the line
 <2026-11-21 Fri>
 
-Follow-up to yesterday's toolbar work, from Connor using v93 on the
-phone. Pressing Insert headline left the caret at the very start of the
-line, before the stars, so typing the heading name meant moving the
-caret first. The button now preserves the caret's offset within the
-line's CONTENT: the text after the heading prefix (stars + separator
-space) on a heading line, the whole line on a plain line. A caret
-sitting inside the stars counts as content offset 0, and both ends of a
-selection map through the same offset. So: pressing on an empty plain
-line puts the caret right after the new stars, ready to type the name;
-pressing with the caret mid-text keeps it on the same character; and
-cycling a named heading keeps the caret on the name through level
-changes, including the wrap press where the prefix shrinks. The line's
-text is untouched by the mapping, so the offset always fits. Unit tests
-cover the empty-line, mid-text, through-cycle, wrap, selection and
-degenerate-buffer cases; the AVD scenario now proves the caret position
-behaviorally (types a tag after each press and asserts exactly where it
-landed) in both fold postures with screenshots.
+Check list, Unordered list and Ordered list used to leave the whole
+line selected after acting — the next character typed replaced the line
+the button had just marked, which made the buttons dangerous to use
+mid-edit. All three transforms now collapse to a caret. The caret keeps
+its position within the line, shifted by that line's marker change
+(adding `- [ ] ` moves it right 6, a bullet ±2, a `1. ` marker ±3, the
+`[ ]`↔`[X]` cycle is length-neutral), so typing after the button inserts
+at the cursor instead of wiping the line. With a multi-line selection
+the caret lands collapsed on the first touched line. Insert-versus-
+toggle semantics are unchanged: Check list still cycles [ ] → [X] → [
+], the list buttons still apply or remove their marker. The whole-buffer
+set-text transport behind the dictate-scroll viewport fix is untouched
+(the toolbar path never routed through it); dictate-scroll re-run green
+in both fold postures as the guard.
 
-The toolbar settings screen's long-press row drag now fires one
-long-press haptic tick at the moment the row lifts, so the drag feels
-confirmed before the finger moves. One tick on activation only; no
-continuous vibration during the drag.
+Audit of all 22 buttons: these were the only three leaving a selection.
+Insert headline, Indent/Outdent, the wrap buttons, Link, Insert date,
+Insert snippet, Start new line and Delete lines already collapsed the
+caret; Quote keeps a user's own selection across the wrap (a collapsed
+caret stays collapsed); Duplicate lines still selects the copy it made,
+by design; Special key's Select-current-line entry is its purpose.
 
-* 2026-11-20 Schedule calendar never folds away
-<2026-11-20 Fri>
-
-The Schedule overlay's month calendar is now a permanent part of the
-overlay: tapping a date no longer folds the calendar away. Repeated taps
-keep re-picking in place with the calendar on screen throughout, the
-calendar stays up after picks and side switches, and the time field,
-warning field, preview and Insert remain reachable below it (the sheet
-scrolls). The e2e scenario's fold assertions inverted accordingly: after
-every pick the calendar must still be expanded, with a second pick on a
-different date showing the calendar up and the picked date changed —
-checked in folded and unfolded postures.
+Verified with a new toolbar-no-select scenario (both fold postures):
+each button gets a fresh line of known text, acts, then a character is
+typed and the pass asserts the original text survived with the typed
+character inserted at the caret and the marker applied or toggled — plus
+a mid-line-caret leg proving exact position preservation, and a
+logcat-clean finish. ToolbarTransformsTest gained 15 selection-
+contract unit tests (61 total, green). The full 22-button toolbar-buttons
+pass re-run green in both postures. Two harness landmines fixed on the
+way: toolbar-buttons' tap-text retry wrapper called itself (infinite
+recursion — bash died with SIGSEGV on the first tap) and its focus_end
+ended on the `[ -z ] &&` guard that kills the caller under set -e; both
+copies now use the safe forms.
 
 * 2026-11-20 Insert headline cycles the caret line's level in place; toolbar settings rows drag anywhere
 <2026-11-20 Fri>

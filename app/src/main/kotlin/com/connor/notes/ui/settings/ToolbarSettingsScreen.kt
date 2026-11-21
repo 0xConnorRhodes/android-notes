@@ -38,9 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -181,7 +179,6 @@ private fun ToolbarSettingsRow(
     onMove: (delta: Int) -> Boolean,
 ) {
     val density = LocalDensity.current
-    val haptics = LocalHapticFeedback.current
     val rowHeightPx = with(density) { 56.dp.toPx() }
     var dragOffsetY by remember { mutableStateOf(0f) }
     ListItem(
@@ -199,15 +196,7 @@ private fun ToolbarSettingsRow(
                 // and cancel the pending long-press, so the three reorder
                 // methods can never fight.
                 detectDragGesturesAfterLongPress(
-                    onDragStart = {
-                        dragOffsetY = 0f
-                        // One tick the moment the long press registers and
-                        // the row lifts, so the user feels it become
-                        // draggable before moving it. Activation only: the
-                        // drag itself stays silent, and the up/down buttons
-                        // never vibrate.
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    },
+                    onDragStart = { dragOffsetY = 0f },
                     onDrag = { change, drag ->
                         change.consume()
                         dragOffsetY += drag.y

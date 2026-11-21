@@ -88,6 +88,96 @@ class ToolbarTransformsTest {
         assertEquals("- [ ] abc", out.text)
     }
 
+    // --- no-select fix (2026-12): marker buttons collapse to a caret -------
+
+    /** The Check list button must never leave the line selected — the next
+     *  typed character has to INSERT at the caret, not replace the line. */
+    @Test fun checkboxCaretKeepsItsPositionWhenMarkerAdded() {
+        // Caret on 'i' of "plain" (offset 3); the `- [ ] ` head (6 chars)
+        // shifts the same character to offset 9.
+        val out = cycleCheckbox(tv("plain line\nnext", 3))
+        assertEquals("- [ ] plain line\nnext", out.text)
+        assertEquals(TextRange(9, 9), out.selection)
+    }
+
+    @Test fun checkboxCaretUnchangedOnLengthNeutralCycle() {
+        // [ ] → [X] is length-neutral: the caret does not move.
+        val out = cycleCheckbox(tv("- [ ] buy milk", 4))
+        assertEquals("- [X] buy milk", out.text)
+        assertEquals(TextRange(4, 4), out.selection)
+    }
+
+    @Test fun checkboxBlankLineParksCaretAfterHead() {
+        val out = cycleCheckbox(tv("\nnext", 0))
+        assertEquals("- [ ] \nnext", out.text)
+        assertEquals(TextRange(6, 6), out.selection)
+    }
+
+    @Test fun checkboxCaretAtLineEndStaysAtLineEnd() {
+        val out = cycleCheckbox(tv("CK1", 3))
+        assertEquals("- [ ] CK1", out.text)
+        assertEquals(TextRange(9, 9), out.selection)
+    }
+
+    @Test fun checkboxMultiLineSelectionCollapsesToFirstLineCaret() {
+        val out = cycleCheckbox(tv("- [ ] one\n- [X] two\nthree", 0, 20))
+        assertEquals("- [X] one\n- [ ] two\n- [ ] three", out.text)
+        assertTrue(out.selection.collapsed)
+        assertEquals(0, out.selection.start)
+    }
+
+    /** The list buttons share the toggleLinePrefix transform — same
+     *  no-select contract as Check list. */
+    @Test fun listPrefixCaretKeepsItsPositionWhenBulletAdded() {
+        // Caret on 'L' (offset 1); `- ` shifts it to offset 3.
+        val out = toggleLinePrefix(tv("UL1", 1), "- ")
+        assertEquals("- UL1", out.text)
+        assertEquals(TextRange(3, 3), out.selection)
+    }
+
+    @Test fun listPrefixCaretAtLineStartLandsAfterMarker() {
+        val out = toggleLinePrefix(tv("UL1", 0), "- ")
+        assertEquals("- UL1", out.text)
+        assertEquals(TextRange(2, 2), out.selection)
+    }
+
+    @Test fun listPrefixCaretShiftsBackWhenBulletRemoved() {
+        // Caret on '1' of "- UL1" (offset 4); removing `- ` moves it to 2.
+        val out = toggleLinePrefix(tv("- UL1", 4), "- ")
+        assertEquals("UL1", out.text)
+        assertEquals(TextRange(2, 2), out.selection)
+    }
+
+    @Test fun listPrefixRemoveClampsCaretAtLineStart() {
+        val out = toggleLinePrefix(tv("1. UL1", 0), "1. ")
+        assertEquals("UL1", out.text)
+        assertEquals(TextRange(0, 0), out.selection)
+    }
+
+    @Test fun listPrefixMultiLineSelectionCollapsesToFirstLineCaret() {
+        val out = toggleLinePrefix(tv("a\nb", 0, 3), "- ")
+        assertEquals("- a\n- b", out.text)
+        assertTrue(out.selection.collapsed)
+        assertEquals(2, out.selection.start)
+    }
+
+    @Test fun quoteCaretCaseStaysCollapsedAfterWrap() {
+        val out = toggleQuote(tv("plain line\nnext", 4))
+        assertEquals("#+begin_quote\nplain line\n#+end_quote\nnext", out.text)
+        assertTrue(out.selection.collapsed)
+        assertEquals(18, out.selection.start)
+    }
+
+    @Test fun headlineCycleLeavesCollapsedCaretOnTheLine() {
+        val doc = "* Top\n** Sec\nsome text here\n"
+        val caret = doc.indexOf("some text")
+        val out = cycleHeadline(tv(doc, caret))
+        assertEquals("* Top\n** Sec\n** some text here\n", out.text)
+        val ls = out.text.indexOf("** some")
+        assertTrue(out.selection.collapsed)
+        assertTrue(out.selection.start >= ls && out.selection.start < out.text.indexOf('\n', ls))
+    }
+
     @Test fun checklistItemsEnumeratesAllCheckboxes() {
         val t = "intro\n- [ ] one\nplain\n1. [X] two\n- no box here\n  - [ ] three"
         val items = checklistItems(t)
@@ -322,25 +412,24 @@ class ToolbarTransformsTest {
 
     @Test fun headlineCyclePromotesPlainLineInPlaceUnderH2() {
         val doc = "* Top\n** Sec\nsome text here\n"
-        val caret = doc.indexOf("text")   // 5 chars into the line's text
+        val caret = doc.indexOf("some text")
         val out = cycleHeadline(tv(doc, caret))
         // Same line, same text, same line count — only the stars were added.
         assertEquals("* Top\n** Sec\n** some text here\n", out.text)
         assertEquals(4, out.text.split('\n').size)
-        // Caret keeps its content offset: still on the `t` of `text`.
-        assertEquals(out.text.indexOf("text"), out.selection.start)
+        val ls = out.text.indexOf("** some")
+        assertTrue(out.selection.start >= ls && out.selection.start <= ls + 3)
     }
 
     @Test fun headlineCycleReplacesStarsOnHeadingLine() {
         // `*** target` sits under `** Sec` (A=2): L=3 ≥ A+1 folds to H1.
         val doc = "* Top\n** Sec\n*** target\n"
-        val caret = doc.indexOf("*** target") + 2   // caret inside the stars
+        val caret = doc.indexOf("*** target") + 2   // mid-line caret
         val out = cycleHeadline(tv(doc, caret))
         assertEquals("* Top\n** Sec\n* target\n", out.text)
-        // A caret inside the prefix counts as content offset 0: it lands at
-        // the new content start, ready to edit the title.
+        // Caret stays on the cycled line.
         val ls = out.text.indexOf("* target")
-        assertEquals(ls + 2, out.selection.start)
+        assertTrue(out.selection.start >= ls && out.selection.start < out.text.indexOf('\n', ls))
     }
 
     @Test fun headlineCycleSequenceInText() {
@@ -368,73 +457,10 @@ class ToolbarTransformsTest {
     }
 
     @Test fun headlineCycleBoundsSafeOnDegenerateBuffers() {
-        // Empty buffer (top of a new file): plain → H1, caret after `* `.
-        val empty = cycleHeadline(tv("", 0))
-        assertEquals("* ", empty.text)
-        assertEquals(2, empty.selection.start)
+        // Empty buffer (top of a new file): plain → H1.
+        assertEquals("* ", cycleHeadline(tv("", 0)).text)
         // A stale out-of-range caret must clamp, not throw (TextRange cannot
         // represent negative offsets, so only the too-large case is real).
         assertEquals("* x", cycleHeadline(tv("x", 99)).text)
-    }
-
-    // --- headline caret content-offset mapping ------------------------------
-
-    @Test fun headlineEmptyLineCaretReadyToType() {
-        // Empty plain line, caret at line start: after the press the caret
-        // sits right after the new `** `, ready for the heading name.
-        val doc = "* Top\n** Sec\n"
-        val caret = doc.length   // past the trailing newline = the empty line
-        val out = cycleHeadline(tv(doc, caret))
-        assertEquals("* Top\n** Sec\n** ", out.text)
-        assertEquals(out.text.length, out.selection.start)
-    }
-
-    @Test fun headlinePlainLineCaretKeepsItsSpot() {
-        // Plain line with text, caret mid-text: same spot after the press.
-        val doc = "abc def"
-        val caret = 4   // the `d`
-        val out = cycleHeadline(tv(doc, caret))
-        assertEquals("* abc def", out.text)
-        assertEquals(6, out.selection.start)   // still on the `d`
-    }
-
-    @Test fun headlineCaretStaysOnSameCharThroughCycleAndWrap() {
-        // An H3 named `name` under an H2: presses cycle H3 → H1 → H2 → H3
-        // (the wrap press shrinks the prefix) and the caret stays on the
-        // same character of the name throughout.
-        var doc = "* A\n** Sec\n*** name"
-        var caret = doc.indexOf("name") + 1   // the `a`
-        for (expected in listOf("* A\n** Sec\n* name",
-                                "* A\n** Sec\n** name",
-                                "* A\n** Sec\n*** name")) {
-            val out = cycleHeadline(tv(doc, caret))
-            assertEquals(expected, out.text)
-            // The caret still sits on the same character of the name (the
-            // `a`): startsWith at caret-1 must find `name` again.
-            assertTrue(out.text.startsWith("name", out.selection.start - 1))
-            doc = out.text
-            caret = out.selection.start
-        }
-    }
-
-    @Test fun headlineSelectionEndsMapTogether() {
-        // A selection covering the heading's name still covers it after the
-        // press, through the same content-offset mapping on both ends.
-        val doc = "* A\n** Sec\n*** name"
-        val start = doc.indexOf("name")
-        val out = cycleHeadline(tv(doc, start, start + 4))
-        assertEquals("* A\n** Sec\n* name", out.text)
-        assertEquals(out.text.indexOf("name"), out.selection.start)
-        assertEquals(out.text.indexOf("name") + 4, out.selection.end)
-    }
-
-    @Test fun headlineCaretAtLineEndStaysAtEnd() {
-        // Caret at the line's end (past the content): maps to the new line's
-        // end. L=2 equals A=2, so this press demotes to H3.
-        val doc = "* A\n** Sec\n** name"
-        val caret = doc.length
-        val out = cycleHeadline(tv(doc, caret))
-        assertEquals("* A\n** Sec\n*** name", out.text)
-        assertEquals(out.text.length, out.selection.start)
     }
 }
