@@ -1,5 +1,23 @@
 #+title: notes changelog
 
+* 2026-11-21 Schedule overlay no longer jumps when a day is picked
+<2026-11-21 Fri>
+
+Picking a day in the Schedule overlay used to shift the whole sheet up:
+the Inserts preview and the deadline's Warning-start line only appeared
+once a selection was made, and their appearance grew the bottom sheet
+upward, visibly moving the calendar and everything above it. Both lines
+now reserve their height from the start (always-composed placeholders
+with a minimum height), so the sheet's layout is identical before and
+after a pick and nothing moves when a day is tapped. The preview still
+shows exactly what a pick writes.
+
+The schedule-deadline scenario asserts this directly: the calendar
+header's vertical position is captured before the picks and must not
+move across the first pick, the second pick and the deadline pick
+(folded), and across the past-day pick (unfolded) — measured 0px movement
+in all four, in both postures.
+
 * 2026-11-20 Schedule calendar never folds away
 <2026-11-20 Fri>
 
