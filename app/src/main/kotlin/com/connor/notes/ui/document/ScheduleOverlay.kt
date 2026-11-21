@@ -108,10 +108,8 @@ fun ScheduleOverlay(
     var scheduledSide by remember { mutableStateOf(fromTimestamp(planning?.scheduled)) }
     var deadlineSide by remember { mutableStateOf(fromTimestamp(planning?.deadline)) }
     var side by remember { mutableStateOf(0) } // 0 = Scheduled (overlay always opens there)
-    // The calendar is expanded from the start: a date is tappable with no
-    // extra tap, and switching sides re-expands it for the side now shown
-    // (a pick folds it away so time/warning/preview/Insert come into view).
-    var calendarOpen by remember { mutableStateOf(true) }
+    // The calendar is a permanent part of the overlay: expanded on open, on
+    // every pick, and on side switches — never folded away.
     var error by remember { mutableStateOf<String?>(null) }
 
     // The active side's state and its setter (a plain `val` so the calendar
@@ -132,9 +130,8 @@ fun ScheduleOverlay(
 
     fun showSide(which: Int) {
         side = which
-        // The newly shown side's calendar opens on its date's month (or the
+        // The newly shown side's calendar aims at its date's month (or the
         // current month when that side is unset) so its day cell is reachable.
-        calendarOpen = true
         val activeDate = if (which == 1) deadlineSide.date else scheduledSide.date
         calendarMonth = YearMonth.from(activeDate ?: LocalDate.now())
     }
@@ -192,30 +189,27 @@ fun ScheduleOverlay(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.CalendarMonth, contentDescription = null)
                 Spacer(Modifier.width(12.dp))
-                TextButton2(
-                    label = state.date?.format(DateTimeFormatter.ofPattern("eee yyyy-MM-dd")) ?: "Pick date",
-                    description = "Pick date",
-                    modifier = Modifier,
-                ) { calendarOpen = true }
-            }
-
-            if (calendarOpen) {
-                MonthCalendar(
-                    month = calendarMonth,
-                    selected = state.date,
-                    today = today,
-                    onPrevMonth = { calendarMonth = calendarMonth.minusMonths(1) },
-                    onNextMonth = { calendarMonth = calendarMonth.plusMonths(1) },
-                    onPick = { d ->
-                        setState(state.copy(date = d))
-                        calendarMonth = YearMonth.from(d)
-                        // Fold the calendar away: the picked date shows in the
-                        // date row and the time/warning/preview/Insert come up
-                        // into view instead of sitting below the sheet fold.
-                        calendarOpen = false
-                    },
+                Text(
+                    state.date?.format(DateTimeFormatter.ofPattern("eee yyyy-MM-dd"))
+                        ?: "No date picked",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.primary,
                 )
             }
+
+            // Always on screen: tapping a day re-picks in place, with the
+            // calendar visible throughout.
+            MonthCalendar(
+                month = calendarMonth,
+                selected = state.date,
+                today = today,
+                onPrevMonth = { calendarMonth = calendarMonth.minusMonths(1) },
+                onNextMonth = { calendarMonth = calendarMonth.plusMonths(1) },
+                onPick = { d ->
+                    setState(state.copy(date = d))
+                    calendarMonth = YearMonth.from(d)
+                },
+            )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Filled.Schedule, contentDescription = null)
@@ -286,26 +280,6 @@ fun ScheduleOverlay(
             Spacer(Modifier.height(24.dp))
         }
     }
-}
-
-/** TextButton with a stable contentDescription even when the label changes
- *  (the date row's label swaps between "Pick date" and the picked date). */
-@Composable
-private fun TextButton2(
-    label: String,
-    description: String,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Text(
-        label,
-        color = MaterialTheme.colorScheme.primary,
-        style = MaterialTheme.typography.bodyLarge,
-        modifier = modifier
-            .clickable { onClick() }
-            .padding(horizontal = 8.dp, vertical = 8.dp)
-            .semantics { contentDescription = description },
-    )
 }
 
 /** One month, org-style Monday-first grid. Day cells are Compose-clickable
