@@ -408,12 +408,13 @@ button_pass() { # LABEL — the four line-marker buttons + Quote (caret guard)
     type_text "W"
     buf_has "WQOL1" || fail "ol-off-type-$L" "toggle-off left a selection (W replaced the line)"
 
-    # Insert headline (guard: it already collapsed the caret) — marker
-    # applies and typing inserts rather than replaces.
+    # Insert headline (guard: it already collapsed the caret; since v93 it
+    # maps the caret to the same content offset, so a home caret lands right
+    # after the new stars) — marker applies and typing inserts, not replaces.
     focus_end; newline2; type_text "HL1"; sleep 2; home_key
     tap_until "^\\* HL1" "Insert headline"
     type_text "Q"
-    buf_has "Q* HL1" || fail "headline-type-$L" "typed Q did not insert at caret"
+    buf_has "* QHL1" || fail "headline-type-$L" "typed Q did not insert at caret"
 
     # Quote (audit guard: wrap keeps the collapsed caret, never selects).
     focus_end; newline2; type_text "QU1"; sleep 2
@@ -428,7 +429,7 @@ button_pass() { # LABEL — the four line-marker buttons + Quote (caret guard)
     disk_has "- [X] CKQR2" || fail "disk-$L" "CK2 line not on disk"
     disk_has "ZQUL1" || fail "disk-$L" "UL1 line not on disk"
     disk_has "WQOL1" || fail "disk-$L" "OL1 line not on disk"
-    disk_has "Q* HL1" || fail "disk-$L" "HL1 line not on disk"
+    disk_has "* QHL1" || fail "disk-$L" "HL1 line not on disk"
 
     capture "final-$L"
     echo "e2e: no-select pass $L complete"
