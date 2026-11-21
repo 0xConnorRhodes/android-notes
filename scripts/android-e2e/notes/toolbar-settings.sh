@@ -115,15 +115,21 @@ toggle_switch_and_verify() { # DESC WANT(true|false) — tap until checked==WANT
     # Only tap when the switch reads the SAME state across two dumps (the
     # list/scroll settle; a mid-settle tap stops momentum instead of
     # toggling), and never double-tap a state we just can't read stably.
+    # Re-anchor the row before each tap: under heavy host load a tap fired
+    # while the list has drifted lands on whatever row moved into the old
+    # coordinates (verified: Quote stayed off through six taps this way).
     local desc="$1" want="$2" state state2 i
-    for i in 1 2 3 4 5 6; do
+    for i in 1 2 3 4 5 6 7 8 9; do
         sleep 1
         state=$(e2e_node_attr "$desc" checked)
         sleep 1
         state2=$(e2e_node_attr "$desc" checked)
         if [ "$state" != "$state2" ]; then continue; fi
         if [ "$state" = "$want" ]; then return 0; fi
-        if [ -n "$state" ]; then e2e_tap_text "$desc"; fi
+        if [ -n "$state" ]; then
+            scroll_until_text "$desc" || true
+            e2e_tap_text "$desc"
+        fi
     done
     state=$(e2e_node_attr "$desc" checked)
     [ "$state" = "$want" ]
