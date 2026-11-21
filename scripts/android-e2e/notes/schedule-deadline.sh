@@ -545,6 +545,9 @@ shot_this_display 04b-second-pick-calendar-up-folded
 # (verified by the date row switching to the unset deadline side).
 select_deadline_side "No date picked"
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the side switch (folded)" 4c
+# Re-baseline: the deadline side adds the warning section, which grows the
+# sheet legitimately. The no-jump rule brackets PICKS, not side switches.
+Y0=$(header_y)
 
 # Deadline date first (warning-start computes from it), then warning days.
 pick_date_iso "$YEAR-$MONTH-$PICK" "$DOW"
