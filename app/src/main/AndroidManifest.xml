@@ -57,13 +57,15 @@
                 <data android:scheme="https" />
                 <data android:pathPattern=".*\.org" />
             </intent-filter>
-            <!-- Launcher shortcuts (orgnotes://quick/<action>). Explicit
+            <!-- Launcher shortcuts (orgnotes://quick/<action>) + agenda
+                 notification deep links (orgnotes://note/<path>). Explicit
                  component is enough to start MainActivity; the filter lets
-                 `am start -d` and implicit VIEW of the same URI resolve. -->
+                 `am start -d` and implicit VIEW of the same URIs resolve. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="orgnotes" android:host="quick" />
+                <data android:scheme="orgnotes" android:host="note" />
             </intent-filter>
         </activity>
 

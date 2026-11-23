@@ -3,6 +3,7 @@ package com.connor.notes.notifications
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -12,6 +13,7 @@ import androidx.core.content.ContextCompat
 import com.connor.notes.org.agendaEntries
 import com.connor.notes.org.OrgParser
 import com.connor.notes.org.applyDefaultVisibility
+import com.connor.notes.sync.listOrgFiles
 import java.util.Calendar
 
 /** Posts local notifications for agenda items due soon. Driven by the hourly
@@ -43,10 +45,19 @@ object AgendaNotifier {
     suspend fun notifyDue(context: Context, source: com.connor.notes.NotesApp, withinMs: Long = 60 * 60 * 1000L) {
         ensureChannel(context)
         if (!hasPermission(context)) return
-        val sync = source.sync ?: return
         val now = Calendar.getInstance()
         val horizon = now.timeInMillis + withinMs
-        val notes = runCatching { sync.listNotes() }.getOrNull() ?: return
+        // Agenda reminders are local-only: they read notes on disk. With the
+        // engine attached use its listing; without one (e2e sync opt-out, or
+        // the engine not attached yet) list the same notes dir directly so
+        // reminders still fire (BackgroundScheduler enqueues this worker even
+        // when the sync worker is opted out).
+        val sync = source.sync
+        val notes = if (sync != null) {
+            runCatching { sync.listNotes() }.getOrNull() ?: return
+        } else {
+            runCatching { listOrgFiles(source.notesDir) }.getOrNull() ?: return
+        }
         var count = 0
         for (note in notes) {
             if (count >= MAX) break
@@ -64,8 +75,17 @@ object AgendaNotifier {
 
     private fun post(context: Context, entry: com.connor.notes.org.AgendaEntry, path: String) {
         val type = if (entry.type == com.connor.notes.org.AgendaEntry.Type.deadline) "Due" else "Scheduled"
-        postTitled(context, "$type: ${entry.title}", entry.sourceName, entry.title.hashCode() and 0x7fffffff, path)
+        postTitled(context, "$type: ${entry.title}", entry.sourceName, noteId(path, entry.title), path)
     }
+
+    /** Stable per-(note, entry) notification id. Distinct notes must never
+     *  collide: each outstanding notification carries its own note's
+     *  PendingIntent, and a same-titled entry in a different note would
+     *  otherwise silently replace it (title-hash-only ids did). Two
+     *  same-titled entries in one note still open the same note, so letting
+     *  them share an id and replace each other is correct. */
+    internal fun noteId(path: String, title: String): Int =
+        (31 * path.hashCode() + title.hashCode()) and 0x7fffffff
 
     /** A user-initiated test notification, posted to the agenda channel. */
     fun postTest(context: Context, title: String, body: String) {
@@ -75,6 +95,17 @@ object AgendaNotifier {
     }
 
     private fun postTitled(context: Context, title: String, body: String, id: Int, path: String?) {
+        // Tap → open the note. Request code = notification id so PendingIntents
+        // for different notes can never collide (the data URIs already differ,
+        // but the distinct code makes identity per-note explicit).
+        val contentIntent = path?.let {
+            PendingIntent.getActivity(
+                context,
+                id,
+                NoteDeepLink.openIntent(context, it),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_popup_reminder)
             .setContentTitle(title)
@@ -82,6 +113,7 @@ object AgendaNotifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(title + "\n" + body + (path?.let { " ($it)" } ?: "")))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .also { n -> contentIntent?.let(n::setContentIntent) }
             .build()
         runCatching {
             NotificationManagerCompat.from(context).notify(id, notif)

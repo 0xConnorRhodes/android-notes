@@ -52,6 +52,7 @@ android {
             .getOrElse("notes")
         buildConfigField("boolean", "E2E", "$e2eBuild")
         manifestPlaceholders["e2eInsertDriverEnabled"] = "$e2eBuild"
+        manifestPlaceholders["e2eAgendaTestEnabled"] = "$e2eBuild"
         buildConfigField("String", "COUCH_DB", "\"$couchDb\"")
         buildConfigField("String", "COUCH_USER", "\"connor\"")
         buildConfigField(

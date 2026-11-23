@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.ContextCompat
 import com.connor.notes.capture.CaptureHandler
 import com.connor.notes.data.PreferencesData
+import com.connor.notes.notifications.NoteDeepLink
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.NavRequest
 import com.connor.notes.ui.NotesNavHost
@@ -120,6 +121,11 @@ class MainActivity : ComponentActivity() {
             ),
         )?.let { return it }
         val uri = intent.data ?: return null
+        // Agenda notification tap: orgnotes://note/<path> → open that synced
+        // note (both cold start via onCreate and warm via onNewIntent land
+        // here; the NavHost pops to home first so the note replaces whatever
+        // was on screen, and Back returns to the list).
+        NoteDeepLink.pathFrom(uri)?.let { return NavRequest.OpenDocument("couch", it) }
         if (intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND) {
             val scheme = uri.scheme?.lowercase()
             return when {

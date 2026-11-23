@@ -12,7 +12,8 @@
      the -Papp.e2e gradle property (e2eInsertDriverEnabled placeholder, set
      in app/build.gradle.kts). Shipped builds get enabled="false" — the
      component can never be bound as an accessibility service; e2e builds
-     (scripts/bin/android-e2e passes -Papp.e2e=true) get "true". -->
+     (scripts/bin/android-e2e passes -Papp.e2e=true) get "true". The same
+     gate covers AgendaTestReceiver below (notification-tap scenario). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
@@ -29,5 +30,16 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/insert_driver_service_config" />
         </service>
+
+        <!-- Forced agenda pass for the notification-tap scenario (see the
+             header comment: same -Papp.e2e gate). -->
+        <receiver
+            android:name=".debugtools.AgendaTestReceiver"
+            android:enabled="${e2eAgendaTestEnabled}"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.connor.notes.debugtools.AGENDA_TEST" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
