@@ -44,6 +44,11 @@ DECOY=zznotif-decoy
 MARKER_A="notifA-marker"
 MARKER_B="notifB-marker"
 MARKER_DECOY="notifdecoy-marker"
+# Card titles are exact (e2e_node_center matches equality, not substring):
+# the app formats them as "$type: <entry title>" and the seeded TODOs give
+# type=Scheduled.
+TITLE_A="Scheduled: $MARKER_A"
+TITLE_B="Scheduled: $MARKER_B"
 RECEIVER="$PKG/.debugtools.AgendaTestReceiver"
 ACTION="com.connor.notes.debugtools.AGENDA_TEST"
 
@@ -262,12 +267,12 @@ if [ -n "$(adb_e shell pidof "$PKG" | tr -d '\r')" ]; then
     exit 1
 fi
 wait_cards 2   # cards survive the process death
-tap_card "$MARKER_A" "cold-a"
+tap_card "$TITLE_A" "cold-a"
 assert_opened "$MARKER_A" "Notif A" "cold-a"
 wait_cards 1   # tapped card auto-cancelled; B outstanding
 
 # --- leg 2: warm tap — per-note identity ------------------------------------
-tap_card "$MARKER_B" "warm-b"
+tap_card "$TITLE_B" "warm-b"
 assert_opened "$MARKER_B" "Notif B" "warm-b"
 wait_cards 0   # both cards consumed
 
@@ -279,7 +284,7 @@ fi
 open_decoy
 post_agenda    # both entries still due → both cards repost
 wait_cards 2
-tap_card "$MARKER_A" "decoy-replaced"
+tap_card "$TITLE_A" "decoy-replaced"
 assert_opened "$MARKER_A" "Notif A" "decoy-replaced"
 if e2e_text_on_screen "$MARKER_DECOY"; then
     echo "e2e: FAIL — tap resumed the decoy instead of opening the note" >&2
@@ -294,7 +299,7 @@ if [ "$POSTURE" = fold ]; then
     sleep 2
     post_agenda
     wait_cards 2
-    tap_card "$MARKER_B" "folded-b"
+    tap_card "$TITLE_B" "folded-b"
     assert_opened "$MARKER_B" "Notif B" "folded-b"
 fi
 
