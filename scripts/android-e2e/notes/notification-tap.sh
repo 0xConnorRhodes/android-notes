@@ -114,13 +114,34 @@ wait_cards() { # EXPECTED [TIMEOUT_S] — the app's outstanding notification car
     done
 }
 
-tap_card() { # TITLE_SUBSTRING LABEL — expand the shade, tap the card body.
+shade_open() { # -> 0 when the NotificationShade window has focus
+    # `cmd statusbar expand-notifications` silently no-ops on some emulator
+    # builds (the cold-a fail shot showed the launcher behind a failed dump),
+    # so every open is VERIFIED; the swipe fallback is the clock scenario's
+    # proven open. Start the swipe below the status bar's edge reject zone.
+    adb_e shell dumpsys window 2>/dev/null | grep -q "mCurrentFocus=.*NotificationShade"
+}
+
+open_shade() {
+    local i w h
+    for i in 1 2 3 4 5; do
+        if shade_open; then return 0; fi
+        if [ $((i % 2)) -eq 1 ]; then
+            adb_e shell cmd statusbar expand-notifications >/dev/null 2>&1 || true
+        else
+            read -r w h <<< "$(wm_size | tr x ' ')"
+            adb_e shell input swipe $((w / 2)) 40 $((w / 2)) $((h * 2 / 3)) 400
+        fi
+        sleep 2
+    done
+    shade_open
+}
+
+tap_card() { # TITLE_SUBSTRING LABEL — open the shade, tap the card body.
     # The shade collapses, the app comes forward, the card auto-cancels.
     local want="$1" label="$2" i xy
     for i in 1 2 3 4 5; do
-        adb_e shell cmd statusbar expand-notifications >/dev/null 2>&1
-        sleep 2
-        if xy=$(e2e_node_center "$want" 2>/dev/null); then
+        if open_shade && xy=$(e2e_node_center "$want" 2>/dev/null); then
             e2e_screenshot_matching_display "shade-$label" || true
             adb_e shell input tap $xy
             sleep 3
