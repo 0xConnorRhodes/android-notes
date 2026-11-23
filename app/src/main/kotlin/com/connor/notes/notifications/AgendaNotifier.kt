@@ -113,6 +113,13 @@ object AgendaNotifier {
             .setStyle(NotificationCompat.BigTextStyle().bigText(title + "\n" + body + (path?.let { " ($it)" } ?: "")))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            // Own group per card. Ungrouped cards are auto-bundled (Android
+            // 12+) into one collapsed "Notes" bundle whose tap launches the
+            // app's MAIN intent instead of the tapped reminder's content
+            // intent — and a bundle tap dismisses every card in it. A unique
+            // group per notification keeps each reminder a standalone,
+            // individually-tappable card.
+            .setGroup("agenda-$id")
             .also { n -> contentIntent?.let(n::setContentIntent) }
             .build()
         runCatching {
