@@ -231,6 +231,15 @@ probe_posture() {
 echo "e2e: scenario notification-tap starting"
 adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
+# Screen defenses (clock-scenario pattern): the runner wakes the screen at
+# boot, but the 30s default screen_off_timeout locks it again mid-scenario
+# and the keyguard shade HIDES notification content — the cold-a fail shot
+# once showed the QS/keyguard shade with zero cards. Stay awake + long
+# timeout + dismiss a lingering keyguard before anything else.
+adb_e shell settings put system screen_off_timeout 6000000 >/dev/null
+adb_e shell svc power stayon true >/dev/null
+adb_e shell input keyevent KEYCODE_WAKEUP
+adb_e shell input swipe 540 2000 540 400 150   # dismiss keyguard (no PIN)
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 adb_e shell cmd statusbar collapse >/dev/null 2>&1 || true
 
