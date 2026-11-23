@@ -91,12 +91,22 @@ post_agenda() {
 }
 
 wait_cards() { # EXPECTED [TIMEOUT_S] — the app's outstanding notification cards
+    # Exclude the ranker's autogroup summary: it carries OUR package
+    # (tag=ranker_group) but is not a live card — the clock scenario hit the
+    # same phantom count (grep -c exits 1 on zero: keep the || true).
     local want="$1" timeout="${2:-20}" waited=0 n
+    live_cards() {
+        adb_e shell dumpsys notification --noredact 2>/dev/null \
+            | grep "NotificationRecord" | grep -F "$PKG" \
+            | grep -v "tag=ranker_group" | grep -c . || true
+    }
     while true; do
-        n=$(e2e_notification_count "$PKG")
+        n=$(live_cards)
         if [ "$n" -eq "$want" ]; then return 0; fi
         if [ "$waited" -ge "$timeout" ]; then
             echo "e2e: timed out waiting for $want notification cards (have $n)" >&2
+            adb_e shell dumpsys notification --noredact > "$E2E_OUT/fail-cards-$want.xml" 2>/dev/null || true
+            adb_e shell dumpsys notification 2>/dev/null | grep -E "pkg=$PKG|NotificationRecord" | head -40 >&2 || true
             return 1
         fi
         sleep 1
