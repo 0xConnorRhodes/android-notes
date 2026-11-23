@@ -170,7 +170,8 @@ tap_card() { # TITLE_SUBSTRING LABEL — open the shade, tap the card body.
 }
 
 assert_opened() { # MARKER NOTE_TITLE LABEL — the tapped card opened its note
-    local marker="$1" title="$2" label="$3" shot="opened-$label"
+    local marker="$1" title="$2" label="$3"
+    local shot="opened-$label"
     if ! e2e_wait_text "$marker" 45; then
         echo "e2e: FAIL — tapping the notification did not open $title" >&2
         e2e_screenshot_matching_display "fail-$shot" || true
