@@ -26,7 +26,13 @@ data class MergeResult(val content: String, val hadConflict: Boolean)
  *  Overlapping hunks whose two sides differ only in blank lines or trailing
  *  whitespace are not conflicts: [MergePolicy.markers] keeps [theirs] (the
  *  later-arriving stored copy); [MergePolicy.ours] still takes [ours].
- *  Leading whitespace is significant (org list indent). */
+ *  Leading whitespace is significant (org list indent).
+ *
+ *  A hunk whose sides differ only in that one side's lines strictly contain
+ *  the other's (e.g. streaming dictation truncated mid-word: `...forma` vs
+ *  `...formation `) is also not a conflict: the superset line wins silently,
+ *  under both policies — the chosen line holds both sides' full text, so
+ *  nothing is lost. */
 fun merge3(base: String, ours: String, theirs: String, policy: MergePolicy = MergePolicy.markers): MergeResult {
     val b = splitLines(base)
     val o = splitLines(ours)
@@ -59,6 +65,13 @@ fun merge3(base: String, ours: String, theirs: String, policy: MergePolicy = Mer
                     MergePolicy.markers -> tSeg
                     MergePolicy.ours -> oSeg
                 }
+            }
+            supersetDiff(oSeg, tSeg) -> {
+                // Each differing line pair is equal-or-contained on one side
+                // (one side truncated/shortened, the other extended it). Take
+                // the superset per line: it contains both sides' full text,
+                // so no policy choice is needed and nothing is lost.
+                out += supersetResolution(oSeg, tSeg)
             }
             else -> {
                 hadConflict = true
@@ -112,6 +125,38 @@ private fun whitespaceOnlyDiff(a: List<String>, b: List<String>): Boolean =
 
 private fun significantLines(lines: List<String>): List<String> =
     lines.map { it.trimEnd() }.filter { it.isNotEmpty() }
+
+/** True when [a] and [b] line up (same count) and every line pair is either
+ *  identical or a leading-trim containment: one side's trimmed text strictly
+ *  contains the other's — at least one pair differing. Covers
+ *  streaming-dictation truncation (`...forma` vs `...formation `): the
+ *  longer line is a superset, not a divergent edit. Leading whitespace is
+ *  stripped only for the comparison — an indent-only pair (`- item` vs
+ *  `  - item`) trims equal, fails the rule, and still conflicts, because org
+ *  list indent is semantic. Checked after [whitespaceOnlyDiff] so
+ *  trailing-whitespace-only pairs keep that path's policy behavior. */
+private fun supersetDiff(a: List<String>, b: List<String>): Boolean {
+    if (a.size != b.size || eq(a, b)) return false
+    return a.indices.all { i ->
+        if (a[i] == b[i]) true
+        else a[i].trimStart().let { at ->
+            val bt = b[i].trimStart()
+            at != bt && (at.contains(bt) || bt.contains(at))
+        }
+    }
+}
+
+/** For a pair guaranteed by [supersetDiff], the superset line (keeps the
+ *  superset side's leading whitespace), or the shared line. */
+private fun supersetResolution(a: List<String>, b: List<String>): List<String> =
+    List(a.size) { i ->
+        val at = a[i].trimStart()
+        val bt = b[i].trimStart()
+        when {
+            a[i] == b[i] || at.contains(bt) -> a[i]
+            else -> b[i]
+        }
+    }
 
 /** LCS DP backtrack: map from `a` index to `b` index for matched lines. */
 private fun matchIndex(a: List<String>, b: List<String>): Map<Int, Int> {

@@ -333,4 +333,94 @@ class MergeTest {
         assertFalse(r.hadConflict)
         assertEquals("b\n", r.content)
     }
+
+    @Test
+    fun truncatedInsertionTakesSupersetOursLonger() {
+        // The q/200101-120000 incident: both sides inserted the same line into
+        // a region the base did not have; ours finished the word, theirs was
+        // cut off mid-word by streaming dictation. Superset wins, no markers.
+        val base = "list for the team\n\n* intro choir and readings\n* confirm if the hall booking is good\n"
+        val ours = base.replace("* intro choir and readings\n", "* intro choir and readings\ncan Dana run their rotation \n")
+        val theirs = base.replace("* intro choir and readings\n", "* intro choir and readings\ncan Dana run their forma\n")
+        val r = merge3(base, ours, theirs)
+        assertFalse("truncated-superset insertion is not a conflict", r.hadConflict)
+        assertFalse(r.content.contains("<<<<<<<"))
+        assertTrue(r.content.contains("can Dana run their rotation "))
+        assertFalse(r.content.contains("forma\n"))
+    }
+
+    @Test
+    fun truncatedInsertionTakesSupersetTheirsLonger() {
+        val base = "* task one\n"
+        val ours = "* task one\ncan Dana run their forma\n"
+        val theirs = "* task one\ncan Dana run their rotation \n"
+        val r = merge3(base, ours, theirs)
+        assertFalse("truncated-superset insertion is not a conflict", r.hadConflict)
+        assertFalse(r.content.contains("<<<<<<<"))
+        assertEquals("* task one\ncan Dana run their rotation \n", r.content)
+    }
+
+    @Test
+    fun containedLineThatIsNotAPrefixTakesSuperset() {
+        // "run the formation" sits inside ours, but not as a prefix
+        // (ours starts with "can Sam "). Still a superset — no conflict.
+        val base = "* topic\n"
+        val ours = "* topic\ncan Dana run the rotation\n"
+        val theirs = "* topic\nrun the formation\n"
+        val r = merge3(base, ours, theirs)
+        assertFalse(r.hadConflict)
+        assertEquals("* topic\ncan Dana run the rotation\n", r.content)
+    }
+
+    @Test
+    fun mixedSupersetPerLineTakesEachLinesSuperset() {
+        // Line 1: ours is the superset. Line 2: theirs is. Both supersets win.
+        val base = "* topic\n"
+        val ours = "* topic\ncan Dana run their rotation\nsame tail\n"
+        val theirs = "* topic\ncan Dana run their forma\nsame tail with more words\n"
+        val r = merge3(base, ours, theirs)
+        assertFalse(r.hadConflict)
+        assertEquals("* topic\ncan Dana run their rotation\nsame tail with more words\n", r.content)
+    }
+
+    @Test
+    fun divergentSameLineEditStillConflicts() {
+        // Neither line contains the other — a real divergence, markers stay.
+        val base = "* topic\n"
+        val ours = "* topic\ncan Dana run their rotation\n"
+        val theirs = "* topic\ncan Sam skip their formation\n"
+        val r = merge3(base, ours, theirs)
+        assertTrue("genuinely divergent edits must still conflict", r.hadConflict)
+        assertTrue(r.content.contains("<<<<<<< (ours)"))
+        assertTrue(r.content.contains("can Dana run their rotation"))
+        assertTrue(r.content.contains("can Sam skip their formation"))
+    }
+
+    @Test
+    fun emptiedLineVsExtendedLineTakesSuperset() {
+        // One side's line is empty (a prefix of everything); the superset
+        // (non-empty) side wins silently.
+        val base = "* topic\n"
+        val ours = "* topic\n\n"
+        val theirs = "* topic\ncan Dana run their rotation\n"
+        val r = merge3(base, ours, theirs)
+        assertFalse(r.hadConflict)
+        assertEquals("* topic\ncan Dana run their rotation\n", r.content)
+    }
+
+    @Test
+    fun supersetWinsUnderOursPolicyToo() {
+        // The superset holds both sides' full text, so it wins under both
+        // policies — ours-policy must not resurrect the truncated line.
+        val r = merge3("* topic\n", "* topic\ncan Dana run their forma\n", "* topic\ncan Dana run their rotation \n", com.connor.notes.sync.MergePolicy.ours)
+        assertFalse(r.hadConflict)
+        assertEquals("* topic\ncan Dana run their rotation \n", r.content)
+    }
+
+    @Test
+    fun shortenedButNotContainedLineStillConflicts() {
+        // Truncation that changes words (not just cuts length) diverges.
+        val r = merge3("a\n", "can Dana run their rotation\n", "can Dana run formacion\n")
+        assertTrue(r.hadConflict)
+    }
 }
