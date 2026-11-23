@@ -255,16 +255,25 @@ e2e_screenshot_matching_display "posted-cards" || true
 
 adb_e shell input keyevent KEYCODE_HOME
 sleep 1
-# am kill (not force-stop: that would cancel the notifications) — three
-# attempts; the process must actually be dead or the "cold start" claim is
-# unproven.
-for i in 1 2 3; do
+# am kill (not force-stop: that would cancel the notifications). The
+# freshly-enqueued hourly agenda job runs immediately on first enqueue
+# (WorkManager) and a running JobService keeps the process un-killable, so
+# retry until it is actually dead — once the job finished, nothing re-spawns
+# the process within the test window.
+dead=""
+for i in $(seq 1 10); do
     adb_e shell am kill "$PKG" >/dev/null 2>&1 || true
-    sleep 2
-    [ -z "$(adb_e shell pidof "$PKG" | tr -d '\r')" ] && break
+    sleep 3
+    if [ -z "$(adb_e shell pidof "$PKG" | tr -d '\r')" ]; then dead=1; break; fi
 done
-if [ -n "$(adb_e shell pidof "$PKG" | tr -d '\r')" ]; then
+if [ -z "$dead" ]; then
     echo "e2e: FAIL — process still alive after am kill" >&2
+    exit 1
+fi
+# Stay dead: a straggler job restart would invalidate the cold-start claim.
+sleep 5
+if [ -n "$(adb_e shell pidof "$PKG" | tr -d '\r')" ]; then
+    echo "e2e: FAIL — process respawned after kill" >&2
     exit 1
 fi
 wait_cards 2   # cards survive the process death
