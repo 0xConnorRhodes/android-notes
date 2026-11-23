@@ -1,5 +1,34 @@
 #+title: notes changelog
 
+* 2026-11-23 Tapping an agenda notification opens its note
+<2026-11-23 Sun>
+
+Scheduled/deadline reminders arrived but tapping one did nothing: the
+notification had no contentIntent. Each agenda card now carries a
+per-note deep link (`orgnotes://note/<path>`, NEW_TASK|CLEAR_TOP|
+SINGLE_TOP, request code = notification id) that MainActivity maps to
+`document/couch/<path>` on both entry paths — cold start via onCreate,
+warm via onNewIntent — and the existing popUpTo-home navigation makes
+the note replace whatever was on screen, so Back returns to the list.
+setAutoCancel dismisses the tapped card. Notification ids are now
+path+title based (title-hash-only ids let a same-titled entry in another
+note silently replace a different note's card), and every card gets its
+own group: ungrouped cards are auto-bundled by the system, and tapping
+that bundle launches the app's MAIN intent instead of the tapped
+reminder while dismissing every card in it. `notifyDue` also lists the
+notes dir directly when no sync engine is attached (agenda reminders are
+local-only by design; the sync-engine gate made them silently no-op
+whenever the engine was absent).
+
+New deterministic e2e scenario `notification-tap.sh` posts real cards
+through the -Papp.e2e-gated debug AgendaTestReceiver (a forced agenda
+pass — the hourly worker's exact code path — instead of waiting for
+WorkManager) and proves cold-start (process killed with `am kill`, tap,
+note opens), warm per-note identity (each of two outstanding cards opens
+its own note), decoy replacement via onNewIntent, and auto-cancel; the
+fold run covers folded + unfolded postures with status-bar legibility
+asserts on every opened-note shot.
+
 * 2026-11-23 Truncated-vs-extended line races merge silently instead of writing conflict markers
 <2026-11-23 Sun>
 
