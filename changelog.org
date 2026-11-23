@@ -1,5 +1,22 @@
 #+title: notes changelog
 
+* 2026-11-23 Truncated-vs-extended line races merge silently instead of writing conflict markers
+<2026-11-23 Sun>
+
+When two devices raced the same insertion during quick-capture dictation
+(q/200101-120000.org, 2026-11-22), one side's line was a strict prefix of
+the other's (`can Dana run their forma` vs `can Dana run their rotation `)
+and the 409 merge wrote `<<<<<<< (ours)` markers into the note, which then
+replicated everywhere as canonical content. merge3 now treats a
+line-for-line hunk whose differing lines are lead-trim containment pairs
+as a superset resolution: the longer line wins silently under both merge
+policies (it contains both sides' full text), and no markers are written.
+Indent-only pairs and genuinely divergent lines still conflict exactly as
+before; whitespace-only hunks keep their existing behavior. Applied to
+Merge.kt and its declared port org_web/static/js/merge.js, with incident
+replay and edge-case tests on both. Root cause and evidence write-up:
+apps/the desktop sync daemon/learnings/superset-line-conflict-markers-dictation-race.md.
+
 * 2026-11-21 Schedule overlay no longer jumps when a day is picked
 <2026-11-21 Fri>
 
