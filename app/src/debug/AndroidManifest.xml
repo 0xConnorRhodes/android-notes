@@ -32,11 +32,15 @@
         </service>
 
         <!-- Forced agenda pass for the notification-tap scenario (see the
-             header comment: same -Papp.e2e gate). -->
+             header comment: same -Papp.e2e gate). exported=true because API
+             35 denies shell broadcasts to unexported manifest receivers
+             ("skipped by policy at enqueue: Permission Denial ... is not
+             exported"); shipped builds keep enabled=false, so the component
+             cannot be invoked there at all. -->
         <receiver
             android:name=".debugtools.AgendaTestReceiver"
             android:enabled="${e2eAgendaTestEnabled}"
-            android:exported="false">
+            android:exported="true">
             <intent-filter>
                 <action android:name="com.connor.notes.debugtools.AGENDA_TEST" />
             </intent-filter>
