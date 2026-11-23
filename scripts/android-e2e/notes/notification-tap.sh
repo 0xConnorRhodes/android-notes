@@ -116,15 +116,15 @@ wait_cards() { # EXPECTED [TIMEOUT_S] — the app's outstanding notification car
 
 shade_open() { # -> 0 when the NotificationShade window has focus
     # `cmd statusbar expand-notifications` silently no-ops on some emulator
-    # builds (the cold-a fail shot showed the launcher behind a failed dump),
-    # so every open is VERIFIED; the swipe fallback is the clock scenario's
-    # proven open. Start the swipe below the status bar's edge reject zone.
+    # builds, so every open is VERIFIED; the swipe fallback is the clock
+    # scenario's proven open. Start the swipe below the status bar's edge
+    # reject zone.
     adb_e shell dumpsys window 2>/dev/null | grep -q "mCurrentFocus=.*NotificationShade"
 }
 
 open_shade() {
     local i w h
-    for i in 1 2 3 4 5; do
+    for i in 1 2 3 4; do
         if shade_open; then return 0; fi
         if [ $((i % 2)) -eq 1 ]; then
             adb_e shell cmd statusbar expand-notifications >/dev/null 2>&1 || true
@@ -132,26 +132,34 @@ open_shade() {
             read -r w h <<< "$(wm_size | tr x ' ')"
             adb_e shell input swipe $((w / 2)) 40 $((w / 2)) $((h * 2 / 3)) 400
         fi
-        sleep 2
+        sleep 3
     done
     shade_open
 }
 
 tap_card() { # TITLE_SUBSTRING LABEL — open the shade, tap the card body.
     # The shade collapses, the app comes forward, the card auto-cancels.
-    local want="$1" label="$2" i xy
-    for i in 1 2 3 4 5; do
-        if open_shade && xy=$(e2e_node_center "$want" 2>/dev/null); then
+    # NEVER collapse between retries: a collapse→expand cycle restarts the
+    # shade's window/animation every time and the uiautomator dump keeps
+    # racing it (it captured the launcher underneath for whole retry rounds
+    # before this). One open, then poll the dump while it settles.
+    local want="$1" label="$2" i xy out
+    for i in $(seq 1 10); do
+        shade_open || open_shade || true
+        if xy=$(e2e_node_center "$want" 2>/dev/null); then
             e2e_screenshot_matching_display "shade-$label" || true
             adb_e shell input tap $xy
             sleep 3
             adb_e shell cmd statusbar collapse >/dev/null 2>&1 || true
             return 0
         fi
-        adb_e shell cmd statusbar collapse >/dev/null 2>&1 || true
-        sleep 1
+        sleep 2
     done
     echo "e2e: FAIL — notification card not found in shade: $want" >&2
+    out=$(e2e_dump || true)
+    printf '%s' "$out" > "$E2E_OUT/fail-shade-dump-$label.xml" || true
+    adb_e shell dumpsys window 2>/dev/null | grep mCurrentFocus \
+        > "$E2E_OUT/fail-focus-$label.txt" || true
     e2e_screenshot_matching_display "fail-shade-$label" || true
     exit 1
 }
@@ -221,10 +229,12 @@ adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&
 adb_e shell cmd statusbar collapse >/dev/null 2>&1 || true
 
 STATE=$(adb_e shell cmd device_state print-state 2>/dev/null | tr -dc '0-9')
+POSTURE=single
 if [ -z "$STATE" ]; then
     echo "e2e: no foldable posture on this AVD — running the single-posture pass"
+else
+    probe_posture
 fi
-probe_posture
 echo "e2e: posture=$POSTURE"
 
 seed_all
