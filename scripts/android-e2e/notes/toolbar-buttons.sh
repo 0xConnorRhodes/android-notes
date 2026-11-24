@@ -7,6 +7,8 @@
 # Covers caret and selection variants, every long-press variant, and checks
 # logcat for FATAL EXCEPTION at the end. Screenshots in both fold postures
 # (folded + unfolded) when run on the fold AVD; single pass on a flat AVD.
+# Includes the Nov 2026 indent-crash regression leg (caret on a line's own
+# newline) and a status-bar contrast assert on every screenshot.
 #
 #   scripts/bin/android-e2e notes toolbar-buttons --device-class fold
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
@@ -52,6 +54,9 @@ capture() { # NAME — screencap the display the app is on (fold-safe)
     adb_e shell screencap -d "$id" -p /data/local/tmp/e2e_tb.png >/dev/null 2>&1 || \
         adb_e shell screencap -p /data/local/tmp/e2e_tb.png >/dev/null
     adb_e pull /data/local/tmp/e2e_tb.png "$E2E_OUT/$1.png" >/dev/null
+    # Android-e2e checklist: status-bar icon contrast on EVERY app screenshot
+    # (no dump assertion can see SystemUI's icons).
+    e2e_assert_status_bar_legible "$E2E_OUT/$1.png" "$1" || fail "statusbar-$1" "status bar icons illegible"
 }
 
 # ---------------------------------------------------------------- editor buffer
@@ -463,6 +468,23 @@ button_pass() { # LABEL
     buf_has "  1. UL1" || fail "indent-$L" "expected 2-space indent"
     bar_tap "Outdent"
     buf_lacks "  1. UL1" || fail "outdent-$L" "indent not removed"
+    # Regression (Nov 2026 crash): caret parked ON a line's '\n' — the END of
+    # a list line that has another line below it. The pre-fix line-range
+    # helper inverted its substring bounds at that offset and the first
+    # Indent tap killed the app (telemetry: StringIndexOutOfBounds begin 899,
+    # end 898, len 900). Two Enters unwind any list (blank bullet → marker
+    # dropped, see toolbar-no-select), so QI/QJ land on PLAIN lines and the
+    # walk below reaches QI's trailing newline deterministically:
+    # col 0 of QJ → up → col 0 of QI → MOVE_END = ON QI's own '\n'.
+    focus_end
+    newline; newline; type_text "QI"
+    newline; type_text "QJ"
+    home_key; up_lines 1
+    adb_e shell input -d "$INP_D" keyevent 123; sleep 0.3   # MOVE_END
+    bar_tap "Indent"
+    buf_has "  QI" || fail "indent-eol-$L" "EOL-caret indent crashed or did not apply"
+    bar_tap "Outdent"
+    buf_lacks "  QI" || fail "outdent-eol-$L" "EOL-caret outdent crashed or did not apply"
     # Attach image: system photo picker must open; back out of it.
     bar_tap "Attach image"
     sleep 2.5
