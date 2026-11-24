@@ -54,6 +54,7 @@ object DailyNote {
                     if (!file.exists()) file.writeText(render(LocalDate.now()))
                 }
                 com.connor.notes.telemetry.Telemetry.event("daily_note_created", mapOf("path" to path))
+                com.connor.notes.notifications.AgendaAlarms.refreshSoon()
             }
         }
         return path

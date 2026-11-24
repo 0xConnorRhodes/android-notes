@@ -71,6 +71,7 @@ fun CaptureEditScreen(
                 file.parentFile?.mkdirs()
                 file.writeText(merged)
                 s.pushLocal(path, merged)
+                com.connor.notes.notifications.AgendaAlarms.refreshSoon()
                 true
             }
             withContext(Dispatchers.Main) {

@@ -19,16 +19,27 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         val app = NotesApp.get(applicationContext)
         val sync = app.sync ?: return Result.retry()
         return try {
-            if (sync.pullOnce()) Result.success() else Result.retry()
+            val ok = sync.pullOnce()
+            if (ok) {
+                // A pull can bring new/edited SCHEDULED/DEADLINE lines —
+                // recompute the exact-alarm agenda. (The foreground engine's
+                // remoteFileChanges collector in NotesApp covers pulls applied
+                // while the UI process is up and subscribed; this hook covers
+                // pulls applied by THIS worker, which can be the only thing
+                // running after WorkManager started the process.)
+                com.connor.notes.notifications.AgendaAlarms.refreshSoon()
+                Result.success()
+            } else Result.retry()
         } catch (e: Exception) {
             Result.retry()
         }
     }
 }
 
-/** Schedules the periodic sync + agenda-notification workers. Call once from
- *  [com.connor.notes.NotesApp.onCreate]. Uses KEEP so re-calling is
- *  idempotent. */
+/** Schedules the periodic sync worker and the hourly agenda backup sweep.
+ *  Call once from [com.connor.notes.NotesApp.onCreate]. Uses KEEP so re-calling
+ *  is idempotent. Primary agenda delivery is AlarmManager exact alarms —
+ *  this periodic job is only the sweep/repair path (AgendaWorker). */
 object BackgroundScheduler {
     private const val SYNC_WORK = "notes-android-sync"
     private const val AGENDA_WORK = "notes-android-agenda"

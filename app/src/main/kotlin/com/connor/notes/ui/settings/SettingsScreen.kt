@@ -118,7 +118,15 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit, onOpenToolbarSettings: () 
             item { HorizontalDivider() }
             item { ListHeader("Notifications") }
             item {
-                LeadTimeRow(current = p.agendaLeadMinutes) { scope.launch { app.preferences.setAgendaLeadMinutes(it) } }
+                ExactAlarmRow()
+            }
+            item {
+                DateOnlyHourRow(current = p.agendaDateOnlyHour) {
+                    scope.launch {
+                        app.preferences.setAgendaDateOnlyHour(it)
+                        com.connor.notes.notifications.AgendaAlarms.refreshSoon(context)
+                    }
+                }
             }
             item {
                 ListItem(
@@ -328,13 +336,52 @@ private fun CaptureTargetRow(current: String, onSet: (String) -> Unit) {
     }
 }
 
+/** Raw exact-alarm permission state (Android 12+), no friendly hiding:
+ *  granted means reminders fire exactly on time even in Doze; not granted
+ *  means inexact alarms (possibly delayed) with the hourly sweep as net.
+ *  Re-read on every ON_RESUME so returning from the system dialog updates it. */
 @Composable
-private fun LeadTimeRow(current: Int, onSet: (Int) -> Unit) {
-    val options = listOf(0 to "At due time", 15 to "15 min", 30 to "30 min", 60 to "1 hour", 1440 to "1 day")
+private fun ExactAlarmRow() {
+    val context = LocalContext.current
+    var granted by remember { mutableStateOf(com.connor.notes.notifications.AgendaAlarms.canScheduleExact(context)) }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                granted = com.connor.notes.notifications.AgendaAlarms.canScheduleExact(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    ListItem(
+        headlineContent = { Text("Exact alarms") },
+        supportingContent = {
+            Text(
+                if (granted) "Granted — reminders fire exactly on time, even in Doze"
+                else "NOT granted — reminders use inexact alarms and may be delayed; the hourly sweep still posts missed reminders"
+            )
+        },
+        trailingContent = {
+            if (!granted) {
+                TextButton(onClick = {
+                    val intent = com.connor.notes.notifications.AgendaAlarms.exactAlarmSettingsIntent(context)
+                    runCatching { context.startActivity(intent ?: android.content.Intent(android.provider.Settings.ACTION_APPLICATION_SETTINGS)) }
+                }) { Text("Open settings") }
+            }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Local hour at which date-only scheduled entries notify (default 08:00). */
+@Composable
+private fun DateOnlyHourRow(current: Int, onSet: (Int) -> Unit) {
+    val options = (6..22).map { it to "%02d:00".format(it) }
     var open by remember { mutableStateOf(false) }
     ListItem(
-        headlineContent = { Text("Reminder lead time") },
-        supportingContent = { Text(options.firstOrNull { it.first == current }?.second ?: "$current min") },
+        headlineContent = { Text("Date-only task reminder time") },
+        supportingContent = { Text("Scheduled dates without a time notify at %02d:00".format(current)) },
         trailingContent = {
             TextButton(onClick = { open = true }) { Text("Change") }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {

@@ -86,15 +86,28 @@ class NotesApp : Application() {
                     sync = s
                     _syncReady.value = true
                     s.start()
+                    // Remote pulls can add/edit/remove SCHEDULED/DEADLINE
+                    // lines — refresh the alarm agenda when they land (the
+                    // BackgroundScheduler's SyncWorker hook covers the case
+                    // where this collector isn't subscribed yet).
+                    scope.launch {
+                        s.remoteFileChanges.collect { com.connor.notes.notifications.AgendaAlarms.refreshSoon() }
+                    }
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to create CouchSync", e)
                     Telemetry.event("sync_start_error", mapOf("error" to (e.message ?: e.toString())))
                 }
             }
         }
-        // Schedule periodic background sync + agenda reminders (idempotent).
+        // Schedule periodic background sync + agenda backup sweep (idempotent).
         // BackgroundScheduler itself skips the sync worker under the opt-out.
         runCatching { com.connor.notes.sync.BackgroundScheduler.init(this) }
+        // Register the exact-alarm agenda for whatever is already on disk
+        // (alarms don't survive reboot, process death keeps them but a
+        // package update clears them, and notes edited on another client may
+        // have arrived via the last sync). Chain scheduling re-runs this on
+        // every fire and every save/pull event.
+        runCatching { com.connor.notes.notifications.AgendaAlarms.refreshSoon(this) }
         // Publish launcher quick actions (New note / top recent).
         runCatching { QuickActions.publish(this) }
     }
@@ -121,5 +134,12 @@ class NotesApp : Application() {
         private lateinit var instance: NotesApp
         fun get(context: Context): NotesApp =
             context.applicationContext as NotesApp
+
+        /** The running app container, or null before onCreate / in unit
+         *  tests. Lets non-Android layers (FileDataSource, CouchSync) nudge
+         *  process-scoped hooks like the agenda alarm refresh without a
+         *  Context parameter threaded through every call. */
+        fun getOrNull(): NotesApp? =
+            if (::instance.isInitialized) instance else null
     }
 }

@@ -78,6 +78,9 @@ suspend fun performRenameMove(
             )
         }
         app.appScope.launch { app.preferences.recordNoteOpened(outcome.newPath) }
+        // A rename/move retargets existing alarms (old path must not fire;
+        // the note content didn't change but the path in every alarm did).
+        com.connor.notes.notifications.AgendaAlarms.refreshSoon()
         RenameMoveResult.Ok(outcome)
     } catch (e: NoteRenameMove.Blocked) {
         RenameMoveResult.Blocked(e.message ?: "Rename/move blocked")

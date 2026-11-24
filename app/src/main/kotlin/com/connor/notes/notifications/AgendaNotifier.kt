@@ -16,9 +16,23 @@ import com.connor.notes.org.applyDefaultVisibility
 import com.connor.notes.sync.listOrgFiles
 import java.util.Calendar
 
-/** Posts local notifications for agenda items due soon. Driven by the hourly
- *  [AgendaWorker]. Requires POST_NOTIFICATIONS (API 33+) at runtime; the
- *  worker no-ops silently if permission isn't granted. */
+/** Agenda notification cards: one posting implementation, three drivers.
+ *
+ *  - PRIMARY: AlarmManager exact alarms ([AgendaAlarms] + AgendaAlarmReceiver)
+ *    post via [postDue] at the scheduled time.
+ *  - BACKUP: the hourly AgendaWorker sweep catch-up-posts apparently-missed
+ *    reminders via the same posting code (never early, never duplicated —
+ *    posted markers in AgendaAlarms).
+ *  - DEBUG/e2e only: [notifyDue] posts entries due within an hour, driven by
+ *    the e2e-gated AgendaTestReceiver broadcast (notification-tap scenario).
+ *    Not a production delivery path any more.
+ *
+ *  Cards keep the identity the tap-deep-link work established: agenda
+ *  channel, stable per-(note,title) notification id, unique group per card,
+ *  orgnotes://note/<path> content intent.
+ *
+ *  Requires POST_NOTIFICATIONS (API 33+) at runtime; posting no-ops silently
+ *  if permission isn't granted. */
 object AgendaNotifier {
     const val CHANNEL_ID = "notes-android-agenda"
     private const val MAX = 8
@@ -41,7 +55,9 @@ object AgendaNotifier {
             PackageManager.PERMISSION_GRANTED
 
     /** Post a notification for each agenda entry due within [withinMs] of now,
-     *  capped at [MAX]. Idempotent within a run via stable IDs. */
+     *  capped at [MAX]. DEBUG/e2e ONLY (AgendaTestReceiver → notification-tap
+     *  scenario): production delivery is the exact-alarm path + hourly sweep,
+     *  both of which post via [postDue] so they can never deliver early. */
     suspend fun notifyDue(context: Context, source: com.connor.notes.NotesApp, withinMs: Long = 60 * 60 * 1000L) {
         ensureChannel(context)
         if (!hasPermission(context)) return
@@ -74,8 +90,15 @@ object AgendaNotifier {
     }
 
     private fun post(context: Context, entry: com.connor.notes.org.AgendaEntry, path: String) {
-        val type = if (entry.type == com.connor.notes.org.AgendaEntry.Type.deadline) "Due" else "Scheduled"
-        postTitled(context, "$type: ${entry.title}", entry.sourceName, noteId(path, entry.title), path)
+        postDue(context, path, entry.title, entry.type == com.connor.notes.org.AgendaEntry.Type.deadline)
+    }
+
+    /** Post ONE reminder card for a scheduled/deadline entry. The alarm fire
+     *  receiver and the hourly sweep both land here: same channel, stable
+     *  per-(note,entry) id, unique group, tap deep link. */
+    fun postDue(context: Context, path: String, title: String, deadline: Boolean) {
+        val type = if (deadline) "Due" else "Scheduled"
+        postTitled(context, "$type: $title", path.substringAfterLast('/'), noteId(path, title), path)
     }
 
     /** Stable per-(note, entry) notification id. Distinct notes must never

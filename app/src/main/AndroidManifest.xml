@@ -5,6 +5,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Exact alarms drive agenda reminders (AlarmManager path). Declaring
+         SCHEDULE_EXACT_ALARM lets the user grant it from system settings on
+         Android 12+ (auto-granted 12L and below); without it
+         canScheduleExactAlarms() is always false and the app could never
+         schedule on-time reminders. Without the grant the app falls back to
+         inexact alarms + the hourly sweep. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
         android:name=".NotesApp"
@@ -90,6 +98,29 @@
                 <data android:mimeType="text/plain" />
             </intent-filter>
         </activity>
+
+        <!-- Agenda exact-alarm fire (explicit component; not exported — only
+             the app's own PendingIntent and the system alarm manager deliver). -->
+        <receiver
+            android:name=".notifications.AgendaAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Alarm-chain maintenance: reboot (alarms don't survive), package
+             update (alarms cleared), time/timezone/date changes (wall-clock
+             notify times re-map), exact-alarm permission flips. exported so
+             the system can deliver BOOT_COMPLETED etc. -->
+        <receiver
+            android:name=".notifications.AgendaEventReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
 
     </application>
 </manifest>

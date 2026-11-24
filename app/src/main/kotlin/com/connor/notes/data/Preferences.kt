@@ -42,8 +42,10 @@ data class PreferencesData(
     val customFilterQueries: List<String> = emptyList(),
     /** Default capture target note for org-protocol capture (relative path). */
     val captureTarget: String = "inbox.org",
-    /** Agenda reminder lead time, in minutes before the scheduled time. */
-    val agendaLeadMinutes: Int = 60,
+    /** Local hour (0–23) at which date-only scheduled entries notify.
+     *  A bare `<2026-11-25 Wed>` means "that day" — midnight would land in
+     *  Doze/no-notify hours, so the alarm path fires at this hour instead. */
+    val agendaDateOnlyHour: Int = 8,
     /** Relative note path -> epoch millis it was last opened from the home
      *  list. Drives the home list's default "most recently opened" sort. */
     val lastOpened: Map<String, Long> = emptyMap(),
@@ -83,7 +85,7 @@ class Preferences(private val context: Context) {
     suspend fun setRecentFilesSortKey(value: RecentFilesSortKey) = update { it[Keys.recentFilesSortKey] = value.name }
     suspend fun setRecentFilesSortOrder(value: SortOrder) = update { it[Keys.recentFilesSortOrder] = value.name }
     suspend fun setCaptureTarget(value: String) = update { it[Keys.captureTarget] = value }
-    suspend fun setAgendaLeadMinutes(value: Int) = update { it[Keys.agendaLeadMinutes] = value.coerceIn(0, 7 * 24 * 60) }
+    suspend fun setAgendaDateOnlyHour(value: Int) = update { it[Keys.agendaDateOnlyHour] = value.coerceIn(0, 23) }
 
     suspend fun setToolbarOrder(order: List<ToolbarButton>) =
         update { it[Keys.toolbarOrder] = ToolbarButton.serializeOrder(order) }
@@ -187,7 +189,10 @@ class Preferences(private val context: Context) {
         val recentFilesSortOrder = stringPreferencesKey("recent_files_sort_order")
         val customFilterQueries = stringSetPreferencesKey("custom_filter_queries")
         val captureTarget = stringPreferencesKey("capture_target")
-        val agendaLeadMinutes = intPreferencesKey("agenda_lead_minutes")
+        // agenda_lead_minutes (removed 2026-11: the alarm path never fires
+        // early, so a lead time had nothing to feed) — existing stored values
+        // are simply never read again.
+        val agendaDateOnlyHour = intPreferencesKey("agenda_date_only_hour")
         val lastOpenedJson = stringPreferencesKey("last_opened_json")
         val toolbarOrder = stringPreferencesKey("toolbar_order")
         val toolbarHidden = stringPreferencesKey("toolbar_hidden")
@@ -215,7 +220,7 @@ class Preferences(private val context: Context) {
             recentFilesSortOrder = this[Keys.recentFilesSortOrder]?.let { runCatching { SortOrder.valueOf(it) }.getOrNull() } ?: SortOrder.descending,
             customFilterQueries = this[Keys.customFilterQueries]?.toList() ?: emptyList(),
             captureTarget = this[Keys.captureTarget] ?: "inbox.org",
-            agendaLeadMinutes = (this[Keys.agendaLeadMinutes]?.toInt() ?: 60),
+            agendaDateOnlyHour = this[Keys.agendaDateOnlyHour] ?: 8,
             lastOpened = this[Keys.lastOpenedJson]?.let {
                 runCatching { Json.decodeFromString(lastOpenedSerializer, it) }.getOrNull()
             } ?: emptyMap(),

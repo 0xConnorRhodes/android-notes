@@ -200,6 +200,9 @@ class FileDataSource(
             file.writeText(toWrite)
             knownDisk = toWrite
             sync?.pushLocal(relativePath, toWrite)
+            // Local save changed the on-disk agenda — recompute exact alarms
+            // (debounced; AgendaAlarms.refreshSoon resolves the app process).
+            com.connor.notes.notifications.AgendaAlarms.refreshSoon()
         }
     }
 

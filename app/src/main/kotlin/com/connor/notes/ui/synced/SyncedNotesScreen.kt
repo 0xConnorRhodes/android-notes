@@ -300,6 +300,7 @@ fun SyncedNotesScreen(
                                     val f = File(app.notesDir, candidate)
                                     f.parentFile?.mkdirs()
                                     if (!f.exists()) f.writeText("")
+                                    com.connor.notes.notifications.AgendaAlarms.refreshSoon()
                                 }
                             }
                             onCreateAndEdit(candidate)

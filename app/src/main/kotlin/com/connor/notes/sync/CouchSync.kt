@@ -748,6 +748,7 @@ class CouchSync internal constructor(
             markExplicitCreate(relPath)
             file.writeText(initialContent)
             if (initialContent.isNotBlank()) pushLocal(relPath, initialContent)
+            com.connor.notes.notifications.AgendaAlarms.refreshSoon()
         }
         return FileDataSource(relPath, file, this, notesDir)
     }

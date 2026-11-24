@@ -84,6 +84,7 @@ object CaptureHandler {
         val merged = if (existing.isEmpty()) snippet.trimStart('\n') else "$existing\n$snippet"
         file.writeText(merged)
         sync.pushLocal(relPath, merged)
+        com.connor.notes.notifications.AgendaAlarms.refreshSoon()
     }
 
     /** Convenience: run capture off the main thread with a toast. */
