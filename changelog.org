@@ -1,5 +1,53 @@
 #+title: notes changelog
 
+* Agenda reminders fire on time: hourly poll replaced by exact alarms
+<2026-11-24 Tue>
+
+Scheduled/deadline reminders arrived up to an hour early, late, or never —
+delivery was a 1-hour inexact WorkManager poll (and date-only tasks, due at
+midnight, were routinely Doze-dropped). The primary path is now
+AlarmManager `setExactAndAllowWhileIdle`: a scheduler recomputes the agenda
+from the notes on disk and registers up to 8 upcoming reminders as exact
+alarms, re-registering on every fire (chain scheduling — repeaters get their
+next occurrence only), on app start, after a sync pull lands remote changes
+(both the foreground engine and the background SyncWorker), after any note
+save/create/rename in the app, on BOOT_COMPLETED (alarms don't survive
+reboot), MY_PACKAGE_REPLACED, time/timezone/date change, and exact-alarm
+permission flips. Stale alarms are cancelled on every recompute, and the
+fire receiver re-verifies the entry against disk before posting, so edited,
+rescheduled, DONE/CLOSED, or deleted notes stay silent. Timed tasks fire AT
+their time — never early (the dead agendaLeadMinutes pref is removed, not
+wired in). Date-only tasks notify at 08:00 local on the date (a new
+Settings row, default 08:00; midnight belonged to Doze hours).
+
+On Android 12+ without the exact-alarm permission the same alarms register
+inexact (`setAndAllowWhileIdle`) so reminders degrade to "possibly late"
+instead of broken; Settings shows the raw permission state (granted or NOT
+granted) with a button into the system dialog. The hourly AgendaWorker
+stays as a backup sweep only: it re-registers the chain and catch-up-posts
+apparently-missed reminders whose time already passed today (bounded
+catch-up window = same local calendar day, so a device that was off for a
+week doesn't spam on boot). A posted-marker store (per path+title+time)
+makes the sweep and the alarm path mutually exclusive — one card, never
+two. Cards keep the identity from the tap-deep-link work: same channel,
+per-(note,title) id, unique group, `orgnotes://note/<path>` tap. The alarm
+fire path cold-starts the process straight into the posting code, so
+`postDue` now creates the notification channel itself — a notify on a
+nonexistent channel is dropped silently, which is exactly what happened
+on the first fresh-install fire.
+
+Verified: `AgendaAlarmPlannerTest` (24 tests: timed at exact time, no lead
+time, date-only 08:00 default + custom hour, DONE/CLOSED excluded,
+rescheduled entries move, repeaters next-occurrence-only, catch-up
+same-day bound, 8-alarm cap); new `exact-alarm` e2e proves the full
+contract in the fold AVD — registration in dumpsys, no card at T-25s,
+card at T+0–2s from a dead process (`am kill`), tap opens the exact note,
+status-bar legibility + screenshots in folded AND unfolded postures, and
+Settings showing the grant. notification-tap regression passes on phone
+and fold pools. Known pre-existing (also on origin/main, not this
+change): schedule-deadline's warning-days step times out on the pooled
+phone AVD — sheet-scroll/dump race.
+
 * 2026-11-23 Indent/outdent crash in lists fixed (caret on the line's own newline)
 <2026-11-23 Sun>
 

@@ -83,8 +83,11 @@ local/relative image inlining; `#+INCLUDE` transclusion (recursive, re-leveled);
 `[cite:@key]` citation rendering **+ tap-to-resolve via a hand-rolled BibTeX
 reader against `#+BIBLIOGRAPHY:`**; timestamp tap-to-edit (date+time pickers);
 agenda computation (SCHEDULED/DEADLINE with repeater expansion); local agenda
-notifications (hourly WorkManager + NotificationManager channel, configurable
-lead time + test button); background CouchDB sync (periodic WorkManager);
+notifications (AlarmManager exact alarms — `setExactAndAllowWhileIdle`,
+chain-scheduled ≤8, re-registered on fire/save/pull/boot/time-change, with
+inexact fallback without the Android-12+ permission, an 08:00 default for
+date-only tasks, and the hourly worker demoted to a never-early catch-up
+sweep; test button); background CouchDB sync (periodic WorkManager);
 wakelock (FLAG_KEEP_SCREEN_ON); saveable scroll restoration; **org-protocol
 `capture` + Android share-sheet** (headless `CaptureActivity` appends to a
 configurable capture note); **launcher quick actions** (Capture / Quick Note /
