@@ -1018,16 +1018,10 @@ private fun insertTimestamp(tv: TextFieldValue, active: Boolean, cal: Calendar, 
  *  selection made the next typed character replace the just-marked line
  *  (2026-12 no-select fix). The caret keeps its within-line position,
  *  shifted by the prefix delta, so it lands right where the marker change
- *  put the user's text.
- *
- *  Line bounds come from [touchedLineRange]: the old local helper treated
- *  both newline searches inclusively, so a collapsed caret sitting exactly
- *  on a `\n` (end of a line) returned an inverted range and crashed
- *  (Nov 2026 indent crash — same class as the August 2026
- *  uncoerced-selection one). */
+ *  put the user's text. */
 internal fun toggleLinePrefix(tv: TextFieldValue, prefix: String): TextFieldValue {
     val text = tv.text
-    val (s, e) = touchedLineRange(text, tv.selection)
+    val (s, e) = lineRangeFor(text, tv.selection.start, tv.selection.end)
     val block = text.substring(s, e)
     val lines = block.split("\n")
     val allHave = lines.isNotEmpty() && lines.all { it.startsWith(prefix) }
@@ -1042,12 +1036,10 @@ internal fun toggleLinePrefix(tv: TextFieldValue, prefix: String): TextFieldValu
 
 /** Indent (add a 2-space step) or outdent (remove it) on every selected line.
  *  Direction now matches the icons: Increase=indent(+), Decrease=outdent(−).
- *  Safe on blank/empty lines and on a caret parked on a line's own `\n`
- *  (the collapsed-caret end-of-line case that crashed via lineRangeFor,
- *  Nov 2026). Uses [touchedLineRange] — bounds-safe by construction. */
-internal fun changeIndent(tv: TextFieldValue, increase: Boolean): TextFieldValue {
+ *  Safe on blank/empty lines. */
+private fun changeIndent(tv: TextFieldValue, increase: Boolean): TextFieldValue {
     val text = tv.text
-    val (s, e) = touchedLineRange(text, tv.selection)
+    val (s, e) = lineRangeFor(text, tv.selection.start, tv.selection.end)
     val block = text.substring(s, e)
     val step = "  "
     val newBlock = block.split("\n").joinToString("\n") { line ->
@@ -1056,17 +1048,11 @@ internal fun changeIndent(tv: TextFieldValue, increase: Boolean): TextFieldValue
         else line.trimStart().ifEmpty { line } // can't outdent further; leave as-is
     }
     val newText = text.substring(0, s) + newBlock + text.substring(e)
-    // Keep the caret's within-line position, shifted by the FIRST touched
-    // line's leading-whitespace delta, clamped inside that line's new
-    // bounds (same scheme as toggleLinePrefix — an outdent at column 0
-    // must not throw the caret onto the previous line).
-    val firstOld = block.substringBefore('\n')
-    val firstNew = newBlock.substringBefore('\n')
-    val selMin = minOf(tv.selection.start, tv.selection.end)
-    val within = (selMin - s).coerceIn(0, firstOld.length)
-    val caret = (s + within + (firstNew.length - firstOld.length))
-        .coerceIn(s, s + firstNew.length)
-    return TextFieldValue(newText, TextRange(caret, caret))
+    // Keep the caret's relative position: shift by the added/removed leading
+    // spaces on the caret's line.
+    val delta = if (increase) step.length else (if (block.substring(0, minOf(step.length, block.length)) == step) -step.length else 0)
+    val newCaret = (tv.selection.start + delta).coerceIn(0, newText.length)
+    return TextFieldValue(newText, TextRange(newCaret, newCaret))
 }
 
 // (The Encrypt-section button and its encryptSection transform were removed
@@ -1350,6 +1336,14 @@ internal fun firstDiffRange(prev: String, next: String): DiffRange {
 internal fun diffHunks(prev: String, next: String): Pair<String, String> {
     val h = firstDiffRange(prev, next)
     return prev.substring(h.start, h.prevEnd) to next.substring(h.start, h.nextEnd)
+}
+
+private fun lineRangeFor(text: String, a: Int, b: Int): Pair<Int, Int> {
+    val start = minOf(a, b).coerceIn(0, text.length)
+    val end = maxOf(a, b).coerceIn(0, text.length)
+    val lineStart = text.lastIndexOf('\n', start).let { if (it < 0) 0 else it + 1 }
+    val lineEnd = text.indexOf('\n', end).let { if (it < 0) text.length else it }
+    return lineStart to lineEnd
 }
 
 private fun String.withTrailingLineBreak(): String =

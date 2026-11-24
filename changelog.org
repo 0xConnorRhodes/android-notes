@@ -1,27 +1,5 @@
 #+title: notes changelog
 
-* 2026-11-23 Indent/outdent crash in lists fixed (caret on the line's own newline)
-<2026-11-23 Sun>
-
-The toolbar Indent button crashed the app on the first tap whenever the
-caret sat at the END of a line — the normal spot after tapping a
-list item (telemetry: `StringIndexOutOfBoundsException: begin 899, end
-898, length 900` at `changeIndent`, 2026-11-23 22:13 UTC = Connor's
-4:13 PM CST report). The old `lineRangeFor` helper treated both newline
-searches inclusively, so a collapsed caret parked exactly ON its line's
-`\n` made `lastIndexOf` and `indexOf` find the same character and
-return an inverted range; `toggleLinePrefix` (the list buttons) shared
-the bug. Both transforms now use the bounds-safe `touchedLineRange` the
-other toolbar buttons already used (a caret on a `\n` maps to its own
-line), and indent's caret restore keeps the within-line offset clamped
-inside the first touched line instead of drifting onto the previous
-line after a column-0 outdent. `lineRangeFor` deleted. Regression
-tested 14 ways in `ToolbarTransformsTest` (the exact 899/898 shape,
-first/last/nested/blank lines, selections, empty doc); the
-`toolbar-buttons` e2e gained `indent-eol`/`outdent-eol` legs that walk
-the caret onto a line's trailing newline in both fold postures, and its
-screenshots now all get the status-bar legibility assert.
-
 * 2026-11-23 Tapping an agenda notification opens its note
 <2026-11-23 Sun>
 
