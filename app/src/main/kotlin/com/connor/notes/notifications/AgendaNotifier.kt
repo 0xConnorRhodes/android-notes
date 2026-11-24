@@ -95,8 +95,12 @@ object AgendaNotifier {
 
     /** Post ONE reminder card for a scheduled/deadline entry. The alarm fire
      *  receiver and the hourly sweep both land here: same channel, stable
-     *  per-(note,entry) id, unique group, tap deep link. */
+     *  per-(note,entry) id, unique group, tap deep link. Creates the channel
+     *  first — the alarm path cold-starts the process straight into this call
+     *  (no UI ever ran), and a notify on a nonexistent channel is silently
+     *  dropped by the system. */
     fun postDue(context: Context, path: String, title: String, deadline: Boolean) {
+        ensureChannel(context)
         val type = if (deadline) "Due" else "Scheduled"
         postTitled(context, "$type: $title", path.substringAfterLast('/'), noteId(path, title), path)
     }
