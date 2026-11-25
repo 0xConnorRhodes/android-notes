@@ -3,6 +3,14 @@ package com.connor.notes.ui.document
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,23 +39,19 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -56,8 +60,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.PlanningEdit
@@ -146,7 +153,7 @@ private fun fromTimestamp(ts: OrgTimestamp?): SideState {
  *  [onInsert] applies the picks and returns null on success or the raw
  *  error text to show (Connor's standing preference: system errors are
  *  shown, never paraphrased away). */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun ScheduleOverlay(
     section: OrgSection,
@@ -212,65 +219,76 @@ fun ScheduleOverlay(
     val warnDays = deadlineSide.warnDays.trim().toIntOrNull()
     val warningStart = deadlinePick?.let { p -> warnDays?.let { PlanningEdit.warningStart(p, it) } }
 
-    // Full-height sheet: at the default partial detent the folded-posture
-    // sheet cap cut the calendar cells below the fold (untappable).
+    // No downward drag at all (Connor, 2026-11-25, superseding the
+    // 2026-11-24 veto). This is deliberately NOT a ModalBottomSheet:
+    // material3 1.3.1 (compose BOM 2024.12.01) has no sheetGesturesEnabled
+    // switch (verified in the shipped AAR: the ModalBottomSheet signature
+    // has no gestures parameter; one appears only in material3 1.4.0),
+    // and its sheet is an AnchoredDraggable, so any confirmValueChange
+    // veto still lets the sheet follow the finger and bounce back. The
+    // v103 resting-offset veto did exactly that on the real phone, and a
+    // fast fling from rest was proposed while the sheet still sat at its
+    // resting offset, so the veto mistook it for a scrim tap and let a
+    // dismissal through. A diagonal month swipe could also be captured
+    // as a downward sheet drag.
     //
-    // Swipe-down-to-dismiss is disabled (Connor, 2026-11-24): a downward
-    // drag displaces the sheet, so when the change to Hidden is consulted
-    // the sheet's offset is below its resting (Expanded anchor) offset
-    // and the change is vetoed - the sheet springs back. A dismissal
-    // that starts from rest (scrim tap, or the semantics dismiss
-    // action) is consulted while the sheet sits exactly at its resting
-    // offset; that call latches a brief window so the hide animation's
-    // own confirm calls also pass and the sheet really closes. The
-    // system back gesture goes through the dialog, whose dismiss path
-    // calls onDismissRequest unconditionally after hide(), so it keeps
-    // working with the veto in place. The resting offset is learned as
-    // the smallest offset observed while the value is Expanded (the
-    // anchoredDraggableState itself is internal to material3).
-    val sheetOffsetHolder = remember { mutableStateOf<Float?>(null) }
-    val restingOffsetHolder = remember { mutableStateOf<Float?>(null) }
-    var dismissLatchUntilMs by remember { mutableLongStateOf(0L) }
-    val sheetState = rememberModalBottomSheetState(
-        skipPartiallyExpanded = true,
-        confirmValueChange = { value ->
-            if (value != SheetValue.Hidden) {
-                true
-            } else {
-                val now = System.currentTimeMillis()
-                val resting = restingOffsetHolder.value
-                val offset = sheetOffsetHolder.value
-                when {
-                    now < dismissLatchUntilMs -> true
-                    resting != null && offset != null && offset <= resting + 1f -> {
-                        dismissLatchUntilMs = now + 1500L
-                        true
-                    }
-                    else -> false
-                }
-            }
-        },
-    )
-    LaunchedEffect(sheetState) {
-        snapshotFlow {
-            sheetState.currentValue to runCatching { sheetState.requireOffset() }.getOrNull()
-        }.collect { (value, offset) ->
-            if (offset != null && !offset.isNaN()) {
-                sheetOffsetHolder.value = offset
-                if (value == SheetValue.Expanded) {
-                    val resting = restingOffsetHolder.value
-                    if (resting == null || offset < resting) {
-                        restingOffsetHolder.value = offset
-                    }
-                }
-            }
-        }
-    }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+    // So the sheet is a plain Dialog with a bottom-anchored Surface and
+    // NO drag handling anywhere: there is no code path by which a drag
+    // or fling, fast or slow, from anywhere on the sheet can move it.
+    // Dismissal is the Dialog's own: tapping the scrim (the dimmed area
+    // above the sheet, wired to onDismiss below) and the system back
+    // gesture (dismissOnBackPress, which calls onDismissRequest).
+    // Overscroll is disabled inside so a downward pull at the top of
+    // the scrolling column cannot stretch the content either.
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val sheetMaxHeight = maxHeight - 56.dp
+            Box(Modifier.fillMaxSize()) {
+                // Scrim: at least the top 56dp stays scrim (the surface
+                // is height-capped below), matching the modal sheet.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.32f))
+                        .clickable { onDismiss() },
+                )
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .heightIn(max = sheetMaxHeight),
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    tonalElevation = 1.dp,
+                ) {
+                    Column {
+                        // The modal sheet's drag handle, kept as a visual
+                        // affordance only: it has no gesture handling.
+                        Box(
+                            Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(width = 32.dp, height = 4.dp)
+                                    .background(
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                        RoundedCornerShape(2.dp),
+                                    ),
+                            )
+                        }
+                        CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -396,6 +414,11 @@ fun ScheduleOverlay(
                 Text("Insert")
             }
             Spacer(Modifier.height(24.dp))
+        }
+                        }
+                    }
+                }
+            }
         }
     }
 }
