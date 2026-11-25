@@ -299,8 +299,22 @@ insert_sheet() {
             adb_e shell input tap $center
         elif [ -n "${INSERT_TAP_X:-}" ]; then
             adb_e shell input tap "$INSERT_TAP_X" "$INSERT_TAP_Y"
-            sleep 2
-            if ! e2e_node_center "Insert" >/dev/null 2>&1; then return 0; fi
+            # The accessibility tree lags the layout in this state, so
+            # the node can linger in dumps after the sheet has closed.
+            # Poll for its disappearance (twice in a row) instead of
+            # trusting one dump, and do not tap again meanwhile: a
+            # second tap would land on the document.
+            local gone=0 waited=0
+            while [ "$waited" -lt 10 ]; do
+                sleep 1; waited=$((waited + 1))
+                if e2e_node_center "Insert" >/dev/null 2>&1; then
+                    gone=0
+                else
+                    gone=$((gone + 1))
+                    [ "$gone" -ge 2 ] && return 0
+                fi
+            done
+            break
         fi
         sleep 1
     done
