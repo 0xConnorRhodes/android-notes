@@ -71,6 +71,13 @@ back_home_from_editor() { # TITLE_ON_EDITOR (the note's filename)
     e2e_tap_text "Close"
     e2e_wait_text "$1" 15
     e2e_tap_text "Back"
+    sleep 2
+    # Back lands on the home list with the search still open (its state
+    # is saved on the back-stack entry); close it to reach the plain list.
+    if e2e_text_on_screen "Close search"; then
+        e2e_tap_text "Close search"
+        sleep 2
+    fi
     e2e_wait_text "New note" 30
     sleep 2
 }
@@ -180,12 +187,21 @@ if e2e_text_on_screen "Create note"; then
 fi
 e2e_screenshot 07-exact-match-no-create
 
-# --- unfolded leg (fold AVD only): core case in the unfolded posture ------
+# --- second-posture leg (fold AVD only): core case in the other posture ------
 # Probe by effect: `adb emu unfold` on a phone AVD changes no display size.
 SZ_BEFORE=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1)
+RESTORE=fold
 adb_e emu unfold >/dev/null 2>&1 || true
 sleep 3
 SZ_AFTER=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1)
+if [ "$SZ_AFTER" = "$SZ_BEFORE" ]; then
+    # Already unfolded (the fold AVD boots unfolded): fold instead and
+    # run the second leg in the folded posture, restoring after.
+    RESTORE=unfold
+    adb_e emu fold >/dev/null 2>&1 || true
+    sleep 3
+    SZ_AFTER=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1)
+fi
 if [ "$SZ_AFTER" != "$SZ_BEFORE" ]; then
     adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
     adb_e shell "run-as $PKG rm -f files/notes/$NEW files/notes/$EXACT" >/dev/null 2>&1 || true
@@ -198,16 +214,16 @@ if [ "$SZ_AFTER" != "$SZ_BEFORE" ]; then
     e2e_assert_text "No notes match"
     e2e_assert_text 'Create note "zzquiz"'
     assert_button_geometry
-    e2e_screenshot_matching_display 08-unfolded-button-and-row
-    e2e_assert_status_bar_legible "$E2E_OUT/08-unfolded-button-and-row.png" unfolded-search
+    e2e_screenshot_matching_display 08-other-posture-button-and-row
+    e2e_assert_status_bar_legible "$E2E_OUT/08-other-posture-button-and-row.png" other-posture-search
     e2e_tap_text "Create note"
     e2e_wait_text "$NEW" 30
-    e2e_screenshot_matching_display 09-unfolded-editor-opened
+    e2e_screenshot_matching_display 09-other-posture-editor-opened
     assert_note_empty_on_disk "$NEW"
-    adb_e emu fold >/dev/null 2>&1 || true
+    adb_e emu $RESTORE >/dev/null 2>&1 || true
     sleep 3
 else
-    echo "e2e: NOTE — non-fold AVD; unfolded leg skipped (run --device-class fold for it)"
+    echo "e2e: NOTE — non-fold AVD; second-posture leg skipped (run --device-class fold for it)"
 fi
 
 echo "notes search-create-fab: OK"
