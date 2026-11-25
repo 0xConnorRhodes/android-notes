@@ -5,7 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -57,6 +56,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.contentDescription
@@ -269,12 +269,14 @@ fun ScheduleOverlay(
         ),
     ) {
         // The Dialog window sizes itself to its first composition and
-        // does not grow afterwards, which left BoxWithConstraints with
-        // a maxHeight of roughly half the screen and capped the
-        // surface there no matter what cap the sheet itself set (the
-        // real v105 clipping cause: the tallest state overflowed a
-        // ~535dp cap, not the ~986dp the sheet asked for). Force the
-        // window to the full display so the sheet's own cap governs.
+        // does not grow afterwards, and the constraint chain inside it
+        // measured the sheet's content at roughly half the screen no
+        // matter what cap the sheet set (the real v105 clipping cause:
+        // the tallest state overflowed that hidden cap, so the column
+        // was measured with no room left by the time it reached the
+        // Insert button). Force the window to the full display, and
+        // below, take the sheet's height from the configuration
+        // explicitly instead of the incoming constraints.
         val dialogView = LocalView.current
         SideEffect {
             // Walk up: the ComposeView's direct parent is not always
@@ -292,9 +294,13 @@ fun ScheduleOverlay(
             )
             window?.setGravity(Gravity.BOTTOM)
         }
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sheetMaxHeight = maxHeight - 8.dp
-            Box(Modifier.fillMaxSize()) {
+        // Explicit height from the configuration, not the incoming
+        // constraints: inside this Dialog the constraint chain caps
+        // the content well below the window's real (full) height, so
+        // fillMaxSize and friends measure short and the column's tail
+        // (the Insert button) is measured with no room and clipped.
+        val sheetMaxHeight = LocalConfiguration.current.screenHeightDp.dp - 8.dp
+        Box(Modifier.fillMaxWidth().height(sheetMaxHeight + 8.dp)) {
                 // Scrim: at least the top 8dp stays scrim (the surface
                 // is height-capped below); tapping it dismisses.
                 Box(
@@ -452,7 +458,6 @@ fun ScheduleOverlay(
                     }
                 }
             }
-        }
     }
 }
 
