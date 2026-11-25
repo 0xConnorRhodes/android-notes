@@ -124,15 +124,20 @@ sheet_scroll_to() { # KIND TARGET
 # Exact-text bounds of the Insert BUTTON (not the "Inserts:" preview label).
 insert_bounds() {
     e2e_dump | python3 -c '
-import re, sys
-xml = sys.stdin.read()
-for node in re.finditer(r"<node [^>]*>", xml):
-    tag = node.group(0)
-    tm = re.search(r"text=\"([^\"]*)\"", tag)
-    if tm and tm.group(1) == "Insert":
-        bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
-        if bm:
-            print(" ".join(bm.groups())); sys.exit(0)
+import sys, xml.etree.ElementTree as ET
+root = ET.fromstring(sys.stdin.read())
+def bounds_of(el):
+    b = el.get("bounds") or ""
+    return [int(v) for v in b.replace("][", ",").strip("[]").split(",")]
+def walk(el, ancestors):
+    if el.get("text") == "Insert":
+        for anc in reversed(ancestors):
+            if anc.get("clickable") == "true":
+                print(" ".join(map(str, bounds_of(anc)))); sys.exit(0)
+        print(" ".join(map(str, bounds_of(el)))); sys.exit(0)
+    for child in el:
+        walk(child, ancestors + [el])
+walk(root, [])
 sys.exit("Insert button not in dump")
 '
 }
