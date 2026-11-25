@@ -501,6 +501,22 @@ PY
     [ -f "$E2E_OUT/$name.png" ] && e2e_assert_status_bar_legible "$E2E_OUT/$name.png" "$name"
 }
 
+# Fold AVDs often throw "System UI isn't responding" right after boot or
+# a posture change (same helper as back-nav.sh). The dialog covers the
+# app and every dump assertion fails until it is waited away.
+dismiss_system_anr() {
+    local i
+    for i in 1 2 3 4 5 6; do
+        if ! e2e_text_on_screen "isn't responding"; then
+            return 0
+        fi
+        e2e_tap_text "Wait" || true
+        sleep 2
+    done
+    echo "e2e: FAIL - System UI ANR dialog stayed up" >&2
+    exit 1
+}
+
 open_note() { # land on the seeded document from wherever the app is
     # Launch FIRST (empty home on fresh userdata), then seed, then relaunch —
     # mirrors refile-heading. The home list rows show FILENAMES, not the
@@ -509,10 +525,12 @@ open_note() { # land on the seeded document from wherever the app is
     adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
     e2e_launch "$PKG/.MainActivity"
     e2e_dismiss_cling
+    dismiss_system_anr
     e2e_wait_text "New note" 30
     seed_note
     adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
     e2e_launch "$PKG/.MainActivity"
+    dismiss_system_anr
     e2e_wait_text "zzsched" 20
     sleep 1
     local mx my
@@ -854,6 +872,7 @@ if [ "$POSTURE" = fold ]; then
     adb_e emu unfold >/dev/null 2>&1
     wait_size "2076x2152"
     sleep 3
+    dismiss_system_anr
 
     # The activity recreates on the posture change; make sure the doc is showing.
     if ! row_bounds "sd bare" >/dev/null 2>&1; then
