@@ -1,5 +1,38 @@
 #+title: notes changelog
 
+* Create a note from search: in-field "+" button and no-results row (v106)
+<2026-11-25 Wed>
+
+The create-from-search FAB is gone. While searching, a round accent
+"+" button now sits inside the search field at its right end, before
+the clear (X) button (mockup option B, approved 2026-11-25). It shows
+only while the query is non-empty and no existing note's file name
+equals the candidate, comparing ignoring case, the same case handling
+the search itself uses. On the no-results screen the "No notes match"
+text stays and a tappable row under it offers the same action:
+Create note "<query>". The results list is never modified: no row is
+inserted or appended in any state.
+
+Both actions create a file named exactly the query text plus .org in
+the notes root, with the same empty initial content as the existing
+new-note flow, and open it in the editor. A query containing a path
+separator offers neither the button nor the row. The old FAB's
+lowercase hyphen-joined filename translation is gone: the query is
+used verbatim.
+
+Verified: the rewritten search-create-fab e2e passes on the fold AVD
+in both postures (unfolded 2076x2152 and folded 1080x2424, status bar
+legible in both): zero results -> button geometry asserted inside the
+field before Clear, tap creates zzquiz.org empty on disk and opens
+the editor; partial matches -> button visible, results keep their
+order and no create row is in the list; exact match -> neither button
+nor row; no-results row tap creates zzrow.org and opens it; a
+separator query offers nothing. Unit suite green. Existing e2e
+back-nav, daily-note-shortcut, and rename-move pass;
+pull-down-search fails before any UI assertion because the fresh
+pooled AVD has no pre-seeded notes (it waits for a CouchDB bootstrap
+that yields 0 notes), unrelated to this change.
+
 * Schedule sheet: Insert button fully visible, no scrolling anywhere (v105)
 <2026-11-25 Wed>
 
