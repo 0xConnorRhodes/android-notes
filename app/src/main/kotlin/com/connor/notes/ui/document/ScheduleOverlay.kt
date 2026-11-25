@@ -284,7 +284,7 @@ fun ScheduleOverlay(
                         // The modal sheet's drag handle, kept as a visual
                         // affordance only: it has no gesture handling.
                         Box(
-                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                            Modifier.fillMaxWidth().padding(vertical = 10.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
@@ -302,7 +302,7 @@ fun ScheduleOverlay(
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 section.rawTitle ?: "Schedule",
@@ -425,7 +425,7 @@ fun ScheduleOverlay(
             ) {
                 Text("Insert")
             }
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(8.dp))
         }
                         }
                     }
