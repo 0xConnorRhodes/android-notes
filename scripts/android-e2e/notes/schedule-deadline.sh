@@ -168,8 +168,31 @@ insert_sheet() {
     local attempt center
     if adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
         adb_e shell input keyevent 4   # BACK: the IME is up, so it goes to the keyboard
+        # Wait until the IME is fully gone: while it is still up (or
+        # animating out) taps at the sheet's bottom land on the keyboard
+        # and the Insert tap silently does nothing (v105 runs: the
+        # no-scroll overlay made the tap happen sooner after typing).
+        local waited=0
+        while adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true" && [ "$waited" -lt 6 ]; do
+            sleep 1; waited=$((waited + 1))
+        done
         sleep 1
     fi
+    # Settle poll: closing the IME resizes the dialog window, and while
+    # it settles the button's accessibility bounds read as zero or off
+    # the bottom (v105: taps computed from those dumps landed at 0,0).
+    # Wait until the button reports real, fully on-screen bounds, stable
+    # across two dumps, before tapping.
+    local prev="" cur="" waited=0
+    while [ "$waited" -lt 15 ]; do
+        cur=$(insert_bounds 2>/dev/null || echo "")
+        if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
+            read -r _ _ _ by2 <<< "$cur"
+            read -r _ sh <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
+            if [ "$by2" -gt 0 ] && [ "$by2" -lt "$sh" ]; then break; fi
+        fi
+        prev="$cur"; sleep 1; waited=$((waited + 1))
+    done
     for attempt in 1 2 3; do
         # EXACT match: row_center's substring would hit the "Inserts:" preview
         # label (a plain Text) ahead of the button.
@@ -182,6 +205,7 @@ insert_sheet() {
         sleep 1
     done
     echo "e2e: Insert never closed the sheet" >&2
+    e2e_dump > "${E2E_OUT:-/tmp}/fail-insert-dump.xml" 2>/dev/null || true
     e2e_screenshot fail-insert
     exit 1
 }
