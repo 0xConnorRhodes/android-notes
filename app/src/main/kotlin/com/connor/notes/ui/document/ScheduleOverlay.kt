@@ -277,7 +277,15 @@ fun ScheduleOverlay(
         // window to the full display so the sheet's own cap governs.
         val dialogView = LocalView.current
         SideEffect {
-            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            // Walk up: the ComposeView's direct parent is not always
+            // the DialogWindowProvider; the first version of this fix
+            // cast the parent and silently did nothing.
+            var node: android.view.View? = dialogView
+            var window: android.view.Window? = null
+            while (node != null && window == null) {
+                if (node is DialogWindowProvider) window = node.window
+                node = node.parent as? android.view.View
+            }
             window?.setLayout(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
