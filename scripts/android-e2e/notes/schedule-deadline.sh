@@ -150,6 +150,13 @@ sys.exit("Insert button not in dump")
 # DEADLINE: ..." line directly above the Insert button). Unlike the
 # button, this node reports real bounds in the tallest state.
 # Prints "x1 y1 x2 y2 tapx tapy": the Insert button's derived rect.
+# In the both-picks state the accessibility tree lags the layout by
+# exactly the dialog root's y offset (the status-bar height): every
+# node sits that far too low, which is also why the button's own
+# bounds read as zero (below the window in tree coordinates). The
+# derived rect is corrected by the root node's y1 from the same
+# dump. Verified against onGloballyPositioned logs: derived
+# 2436-2553 minus 152 = the button's real 2284-2401.
 # From one dump: the "Inserts:" label top and the preview text's
 # bounds, plus the display density for the dp constants (preview
 # block max(38dp, content), 5dp spacing, 48dp button height, 16dp
@@ -176,7 +183,8 @@ block_bottom = max(label[1] + round(38 * d), text[3])
 y1 = block_bottom + round(5 * d)
 y2 = y1 + round(48 * d)
 x1 = text[0]; x2 = text[2]
-print(x1, y1, x2, y2, (x1 + x2) // 2, (y1 + y2) // 2)
+root_y = b_of(list(root)[0])[1] if len(list(root)) else 0
+print(x1, y1 - root_y, x2, y2 - root_y, (x1 + x2) // 2, (y1 + y2) // 2 - root_y)
 '
 }
 preview_bottom() {
