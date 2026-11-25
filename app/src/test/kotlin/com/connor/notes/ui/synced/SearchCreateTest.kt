@@ -5,36 +5,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** JVM tests for the create-from-search FAB: the query → filename
- *  translation and the exact-match suppression rule. */
+/** JVM tests for create-from-search (in-field "+" button + no-results
+ *  row): the query -> filename rule and the exact-match suppression. */
 class SearchCreateTest {
 
-    // ---- candidateFilename: query → "lowercase-words-joined-with-hyphens.org"
+    // ---- candidateFilename: exactly the query text plus ".org"
 
     @Test
-    fun specExample() {
-        assertEquals("casey-curry.org", candidateFilename("Casey curry"))
-    }
-
-    @Test
-    fun lowercasesEveryWord() {
-        assertEquals("casey-curry.org", candidateFilename("CASEY Curry"))
-    }
-
-    @Test
-    fun collapsesWhitespaceRuns() {
-        assertEquals("casey-curry.org", candidateFilename("  Casey \t curry \n"))
-        assertEquals("a-b-c.org", candidateFilename("a\tb\nc"))
-    }
-
-    @Test
-    fun singleWordAppendsExtension() {
-        assertEquals("groceries.org", candidateFilename("Groceries"))
-    }
-
-    @Test
-    fun hyphensAlreadyInQueryAreKept() {
-        assertEquals("sprint-retro.org", candidateFilename("Sprint retro"))
+    fun verbatimQueryPlusExtension() {
+        assertEquals("Casey curry.org", candidateFilename("Casey curry"))
+        assertEquals("CASEY Curry.org", candidateFilename("CASEY Curry"))
+        assertEquals("groceries.org", candidateFilename("groceries"))
         assertEquals("sprint-retro.org", candidateFilename("sprint-retro"))
     }
 
@@ -44,7 +25,14 @@ class SearchCreateTest {
         assertEquals("", candidateFilename("   "))
     }
 
-    // ---- exactNoteExists: verbatim filename equality against existing notes
+    @Test
+    fun pathSeparatorsHaveNoCandidate() {
+        assertEquals("", candidateFilename("a/b"))
+        assertEquals("", candidateFilename("a\\b"))
+        assertEquals("", candidateFilename("/abs"))
+    }
+
+    // ---- exactNoteExists: filename equality, ignoring case (as search does)
 
     @Test
     fun rootLevelExactMatchSuppresses() {
@@ -57,9 +45,13 @@ class SearchCreateTest {
     }
 
     @Test
+    fun caseInsensitiveMatchSuppresses() {
+        assertTrue(exactNoteExists("Casey.org", listOf("casey.org")))
+        assertTrue(exactNoteExists("casey.org", listOf("CASEY.org")))
+    }
+
+    @Test
     fun similarButDifferentNamesDoNotSuppress() {
-        // Equality, not substring/prefix: "casey.org.bak" and
-        // "casey-clarke.org" must not hide the FAB for "casey.org".
         assertFalse(
             exactNoteExists("casey.org", listOf("casey-clarke.org", "casey.org.bak"))
         )
@@ -93,11 +85,13 @@ class SearchCreateTest {
                 listOf("casey-clarke.org", "casey.org", "casey-lee.org"),
             )
         )
+        assertFalse(showCreateFromSearch("Casey", listOf("casey.org")))
     }
 
     @Test
-    fun hidesForEmptyQuery() {
+    fun hidesForEmptyOrSeparatorQueries() {
         assertFalse(showCreateFromSearch("", listOf()))
         assertFalse(showCreateFromSearch("   ", listOf("casey.org")))
+        assertFalse(showCreateFromSearch("a/b", listOf()))
     }
 }

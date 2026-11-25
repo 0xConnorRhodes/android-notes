@@ -2,6 +2,7 @@ package com.connor.notes.ui.synced
 
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,11 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -58,6 +59,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -165,6 +167,33 @@ fun SyncedNotesScreen(
         onOpenNote(path)
     }
 
+    // Create-from-search: create a note named exactly after the query
+    // (query + ".org", notes root) through the same create path and
+    // initial content as the existing new-note flow, then open it in
+    // the editor. Shared by the in-field "+" button and the
+    // no-results create row.
+    val createFromSearch: () -> Unit = {
+        val candidate = candidateFilename(query)
+        if (candidate.isNotEmpty()) {
+            scope.launch {
+                withContext(Dispatchers.IO) {
+                    val s = app.sync
+                    if (s != null) {
+                        s.createNote(candidate)
+                    } else {
+                        // Sync engine not ready (or e2e opt-out): same
+                        // local fallback the old create FAB used.
+                        val f = File(app.notesDir, candidate)
+                        f.parentFile?.mkdirs()
+                        if (!f.exists()) f.writeText("")
+                        com.connor.notes.notifications.AgendaAlarms.refreshSoon()
+                    }
+                }
+                onCreateAndEdit(candidate)
+            }
+        }
+    }
+
     // Rename / move (long-press context menu on a note row): which note is
     // being operated on, the folder list for the move picker, and a counter
     // bumped after a successful op so the list re-reads from disk even without
@@ -220,9 +249,25 @@ fun SyncedNotesScreen(
                             placeholder = { Text("Search notes") },
                             leadingIcon = { Icon(Icons.Filled.Search, null) },
                             trailingIcon = {
-                                if (query.isNotEmpty()) {
-                                    IconButton(onClick = { query = "" }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Clear")
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (showCreateFromSearch(query, notes.map { it.path })) {
+                                        IconButton(
+                                            onClick = { createFromSearch() },
+                                            modifier = Modifier.size(30.dp).clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.Add,
+                                                contentDescription = "Create note",
+                                                tint = Color.White,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
+                                    if (query.isNotEmpty()) {
+                                        IconButton(onClick = { query = "" }) {
+                                            Icon(Icons.Filled.Close, contentDescription = "Clear")
+                                        }
                                     }
                                 }
                             },
@@ -275,43 +320,12 @@ fun SyncedNotesScreen(
         },
         floatingActionButton = {
             // Keep the New-note FAB out of the way of the search field + IME.
+            // While searching there is no FAB: create-from-search lives in
+            // the search field itself (the "+" button) and, on the
+            // no-results screen, in the create row under the empty text.
             if (!searchOpen) {
                 FloatingActionButton(onClick = { showCreate = true }) {
                     Icon(Icons.Filled.Add, contentDescription = "New note")
-                }
-            } else if (showCreateFromSearch(query, notes.map { it.path })) {
-                // Create-from-search: a new note named after the query
-                // ("Casey curry" → casey-curry.org), offered only while
-                // no existing note already has that exact filename. Lives in
-                // the Scaffold FAB slot — outside the results LazyColumn —
-                // so it stays fixed bottom-right however the list scrolls,
-                // and lifts above the keyboard while the IME is open.
-                FloatingActionButton(
-                    onClick = {
-                        val candidate = candidateFilename(query)
-                        scope.launch {
-                            withContext(Dispatchers.IO) {
-                                val s = app.sync
-                                if (s != null) {
-                                    s.createNote(candidate)
-                                } else {
-                                    // Sync engine not ready (or e2e opt-out):
-                                    // same local fallback QuickNote.create uses.
-                                    val f = File(app.notesDir, candidate)
-                                    f.parentFile?.mkdirs()
-                                    if (!f.exists()) f.writeText("")
-                                    com.connor.notes.notifications.AgendaAlarms.refreshSoon()
-                                }
-                            }
-                            onCreateAndEdit(candidate)
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    shape = CircleShape,
-                    modifier = Modifier.windowInsetsPadding(WindowInsets.ime),
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Create note")
                 }
             }
         },
@@ -326,6 +340,7 @@ fun SyncedNotesScreen(
             onOpenNote = openNote,
             onRenameNote = { path -> renameTarget = path },
             onMoveNote = { path -> openMovePicker(path) },
+            onCreateFromSearch = createFromSearch,
             dataVersion = dataVersion,
             modifier = Modifier.fillMaxSize().padding(padding),
         )
@@ -386,6 +401,7 @@ private fun NotesList(
     onOpenNote: (String) -> Unit,
     onRenameNote: (String) -> Unit,
     onMoveNote: (String) -> Unit,
+    onCreateFromSearch: () -> Unit,
     dataVersion: Int,
     modifier: Modifier = Modifier,
 ) {
@@ -472,6 +488,20 @@ private fun NotesList(
                         else -> "This folder is empty."
                     }
                     Text(msg, color = MaterialTheme.colorScheme.outline)
+                    if (searching && showCreateFromSearch(q, notes.map { it.path })) {
+                        Spacer(Modifier.height(16.dp))
+                        Row(
+                            modifier = Modifier.clickable { onCreateFromSearch() }.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Filled.Add, null, tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                "Create note \"${q}\"",
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(start = 8.dp),
+                            )
+                        }
+                    }
                     if (notes.isEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(

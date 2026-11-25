@@ -94,10 +94,14 @@ configurable capture note); **launcher quick actions** (Capture / Quick Note /
 New Task / Daily Note / New note); **org mobile-capture flow** (launcher long-press → searchable
 list of notes tagged `mobile-capture` → empty `* ` buffer → exit appends a new
 headline section at the end of the chosen note);
-**create-from-search FAB** (while searching the home list, a circular
-accent FAB above the keyboard offers to create a note named after the
-query — lowercase hyphen-joined words + `.org`; hidden when any existing
-note already has that exact filename; see `ui/synced/SearchCreate.kt`);
+**create-from-search** (while searching the home list, a round accent
+"+" button inside the search field, before the clear button, creates a
+note named exactly the query + `.org` in the notes root and opens it in
+the editor; the no-results screen offers the same action as a
+`Create note "<query>"` row under the "No notes match" text; the results
+list is never modified; hidden when a note already has that exact
+filename, ignoring case, or the query has a path separator; see
+`ui/synced/SearchCreate.kt`);
 **open `.org` files via VIEW intent** (file/content/http, with deep-link
 handling); **launcher-shortcut + intent-driven navigation**; `#+LINK:`
 abbreviation expansion; **grayscale-aware high-contrast theming** (while the
