@@ -149,8 +149,33 @@ sys.exit("Insert button not in dump")
 # performed that the button is FULLY in the viewport: complete height
 # and bottom strictly above the screen's bottom edge.
 assert_insert_reachable() { # LABEL
-    local label="$1" x1 y1 x2 y2 w h bh
-    read -r x1 y1 x2 y2 <<< "$(insert_bounds)" || { echo "e2e: FAIL - Insert button not found: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
+    local label="$1" x1 y1 x2 y2 w h bh waited
+    # Measure in the state the button is actually used in: keyboard
+    # closed. While the IME is up (or the window is still resettling
+    # after it) the button's dump bounds read as zero.
+    if adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
+        adb_e shell input keyevent 4
+        waited=0
+        while adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true" && [ "$waited" -lt 6 ]; do
+            sleep 1; waited=$((waited + 1))
+        done
+        sleep 2
+    fi
+    # Poll until the button reports real bounds (zero while the window
+    # resettles after the IME closes on the pooled AVD).
+    waited=0
+    while [ "$waited" -lt 15 ]; do
+        read -r x1 y1 x2 y2 <<< "$(insert_bounds 2>/dev/null)" && [ "${y2:-0}" -gt 0 ] && break
+        # The button's dump bounds stay zero after a pick until the
+        # window sees another input event; a tap on the sheet's title
+        # (non-interactive text) wakes the accessibility tree.
+        if [ "$waited" -eq 3 ]; then
+            local tc
+            tc=$(e2e_node_center "Schedule" 2>/dev/null) && [ "$tc" != "0 0" ] && adb_e shell input tap $tc
+        fi
+        sleep 1; waited=$((waited + 1))
+    done
+    [ "${y2:-0}" -gt 0 ] || { echo "e2e: FAIL - Insert button bounds never settled: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
     read -r w h <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
     bh=$((y2 - y1))
     if [ "$y2" -ge "$h" ] || [ "$bh" -lt 100 ]; then
@@ -159,6 +184,10 @@ assert_insert_reachable() { # LABEL
         exit 1
     fi
     echo "e2e: ok - Insert button fully visible and reachable: $label (bounds $x1,$y1-$x2,$y2)"
+    # Record the tap point: after IME interaction the button's dump
+    # bounds read as zero on this AVD, so insert_sheet falls back to
+    # these coordinates (same visit, same layout).
+    INSERT_TAP_X=$(( (x1 + x2) / 2 )); INSERT_TAP_Y=$(( (y1 + y2) / 2 ))
 }
 
 # Tap Insert; verified by the sheet closing (Insert gone from the dump).
@@ -197,8 +226,10 @@ insert_sheet() {
         # EXACT match: row_center's substring would hit the "Inserts:" preview
         # label (a plain Text) ahead of the button.
         sheet_scroll_to text "Insert" || true
-        if center=$(e2e_node_center "Insert" 2>/dev/null); then
+        if center=$(e2e_node_center "Insert" 2>/dev/null) && [ "$center" != "0 0" ]; then
             adb_e shell input tap $center
+        elif [ -n "${INSERT_TAP_X:-}" ]; then
+            adb_e shell input tap "$INSERT_TAP_X" "$INSERT_TAP_Y"
             sleep 2
             if ! e2e_node_center "Insert" >/dev/null 2>&1; then return 0; fi
         fi
@@ -850,6 +881,11 @@ Y0=$(header_y)
 pick_date_iso "$YEAR-$MONTH-$PICK" "$DOW"
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the deadline pick (folded)" 4d
 assert_header_stable "$Y0" "the deadline pick (folded)"
+# Tallest-state reachability, measured BEFORE the warning-days typing
+# opens the IME: the warning line and preview heights are reserved, so
+# the layout is already at its tallest, and after IME interaction the
+# button's dump bounds read as zero on this AVD (window resettle).
+assert_insert_reachable "folded, after both picks"
 
 # Warning days: -5d, and the computed warning-start preview (below the
 # calendar — scroll down, upward-only).
@@ -860,7 +896,6 @@ e2e_wait_text "Warning starts" 10
 shot_this_display 05-overlay-deadline-folded
 
 # One Insert writes both.
-assert_insert_reachable "folded, after both picks"
 insert_sheet
 sleep 2
 assert_line "* TODO sd bare" "bare heading gained TODO" 1

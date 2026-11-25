@@ -91,7 +91,7 @@ private val PREVIEW_BLOCK_HEIGHT = 64.dp
 /** Height of one day-cell row. The grid always lays out [GRID_WEEKS] rows
  *  at this height, so the calendar (and everything below it in the sheet)
  *  never changes height between a 5-row and a 6-row month. */
-private val DAY_CELL_HEIGHT = 34.dp
+private val DAY_CELL_HEIGHT = 30.dp
 private const val GRID_WEEKS = 6
 private val CALENDAR_GRID_HEIGHT = DAY_CELL_HEIGHT * GRID_WEEKS
 
@@ -302,7 +302,7 @@ fun ScheduleOverlay(
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 section.rawTitle ?: "Schedule",
