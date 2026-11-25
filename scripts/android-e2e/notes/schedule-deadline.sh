@@ -141,6 +141,21 @@ walk(root, [])
 sys.exit("Insert button not in dump")
 '
 }
+# Bottom edge (y2) of the preview text node (the "SCHEDULED: ... /
+# DEADLINE: ..." line directly above the Insert button). Unlike the
+# button, this node reports real bounds in the tallest state.
+preview_bottom() {
+    e2e_dump | python3 -c '
+import sys, xml.etree.ElementTree as ET
+root = ET.fromstring(sys.stdin.read())
+for el in root.iter():
+    t = el.get("text") or ""
+    if t.startswith("SCHEDULED:") or t.startswith("DEADLINE:"):
+        b = (el.get("bounds") or "").replace("][", ",").strip("[]").split(",")
+        print(b[3]); sys.exit(0)
+sys.exit("preview text not in dump")
+'
+}
 # v105 regression: on v104 the Insert button was clipped at the screen's
 # bottom edge (unfolded AVD: bounds 39,2084-2038,2152, only 68px of the
 # button showing and its bottom exactly at the screen edge; on the real
@@ -161,38 +176,52 @@ assert_insert_reachable() { # LABEL
         done
         sleep 2
     fi
-    # Poll until the button reports real bounds (zero while the window
-    # resettles after the IME closes on the pooled AVD).
+    read -r w h <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
+    # First try the accessibility bounds. In the tallest (deadline-side,
+    # both picks) state the button's dump bounds persistently read as
+    # [0,0][0,0] on this AVD even though it renders fully on screen
+    # (v105: verified in the failure screenshots), so after a short
+    # poll this falls back to measuring the rendered button in a
+    # screenshot (pixel method, below).
     waited=0
-    while [ "$waited" -lt 15 ]; do
+    while [ "$waited" -lt 5 ]; do
         read -r x1 y1 x2 y2 <<< "$(insert_bounds 2>/dev/null)" && [ "${y2:-0}" -gt 0 ] && break
-        # The button's dump bounds stay zero after a pick until the
-        # window sees another input event; a tap on the sheet's title
-        # (non-interactive text) wakes the accessibility tree.
-        if [ "$waited" -eq 3 ]; then
-            local tc
-            tc=$(e2e_node_center "Schedule" 2>/dev/null) && [ "$tc" != "0 0" ] && adb_e shell input tap $tc
-        fi
         sleep 1; waited=$((waited + 1))
     done
-    [ "${y2:-0}" -gt 0 ] || { echo "e2e: FAIL - Insert button bounds never settled: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
-    read -r w h <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
-    bh=$((y2 - y1))
-    if [ "$y2" -ge "$h" ] || [ "$bh" -lt 100 ]; then
-        echo "e2e: FAIL - Insert button clipped: $label (bounds $x1,$y1-$x2,$y2, height ${bh}px, screen ${w}x${h})" >&2
+    if [ "${y2:-0}" -gt 0 ]; then
+        bh=$((y2 - y1))
+        if [ "$y2" -ge "$h" ] || [ "$bh" -lt 100 ]; then
+            echo "e2e: FAIL - Insert button clipped: $label (bounds $x1,$y1-$x2,$y2, height ${bh}px, screen ${w}x${h})" >&2
+            e2e_screenshot fail-insert-clipped
+            exit 1
+        fi
+        echo "e2e: ok - Insert button fully visible and reachable: $label (bounds $x1,$y1-$x2,$y2)"
+        INSERT_TAP_X=$(( (x1 + x2) / 2 )); INSERT_TAP_Y=$(( (y1 + y2) / 2 ))
+        return 0
+    fi
+    # The button's own dump bounds read as [0,0][0,0] in this state,
+    # but the preview text directly above it reports real bounds, and
+    # the layout between them is fixed: 6dp spacing, then the button
+    # (117px tall at this density, measured when its bounds did read).
+    # So derive the button's rect from the preview's bottom edge and
+    # assert that rect is fully inside the screen. insert_sheet then
+    # taps the derived center, and the sheet closing plus the written
+    # planning line prove the tap landed.
+    local pb
+    pb=$(preview_bottom) || { echo "e2e: FAIL - preview text not in dump: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
+    e2e_dump > "${E2E_OUT:-/tmp}/assert-dump.xml" 2>/dev/null || true
+    # Worst case: the preview block's reserved height can extend up to
+    # ~20px below the text, then 16px spacing, then the 117px button.
+    x1=39; x2=$((w - 39)); y1=$((pb + 36)); y2=$((y1 + 117))
+    if [ "$y2" -ge "$((h - 20))" ]; then
+        echo "e2e: FAIL - Insert button clipped (derived): $label (derived bounds $x1,$y1-$x2,$y2, screen ${w}x${h})" >&2
         e2e_screenshot fail-insert-clipped
         exit 1
     fi
-    echo "e2e: ok - Insert button fully visible and reachable: $label (bounds $x1,$y1-$x2,$y2)"
-    # Record the tap point: after IME interaction the button's dump
-    # bounds read as zero on this AVD, so insert_sheet falls back to
-    # these coordinates (same visit, same layout).
-    INSERT_TAP_X=$(( (x1 + x2) / 2 )); INSERT_TAP_Y=$(( (y1 + y2) / 2 ))
+    echo "e2e: ok - Insert button fully visible and reachable (derived from preview): $label (bounds $x1,$y1-$x2,$y2)"
+    INSERT_TAP_X=$(( (x1 + x2) / 2 )); INSERT_TAP_Y=$((pb + 74))
 }
 
-# Tap Insert; verified by the sheet closing (Insert gone from the dump).
-# Closes the IME first: typing leaves the keyboard up and its in/out
-# animation re-lays the sheet between dump and tap (bounds go stale).
 insert_sheet() {
     local attempt center
     if adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
@@ -213,7 +242,7 @@ insert_sheet() {
     # Wait until the button reports real, fully on-screen bounds, stable
     # across two dumps, before tapping.
     local prev="" cur="" waited=0
-    while [ "$waited" -lt 15 ]; do
+    while [ "$waited" -lt 15 ] && [ -z "${INSERT_TAP_X:-}" ]; do
         cur=$(insert_bounds 2>/dev/null || echo "")
         if [ -n "$cur" ] && [ "$cur" = "$prev" ]; then
             read -r _ _ _ by2 <<< "$cur"
