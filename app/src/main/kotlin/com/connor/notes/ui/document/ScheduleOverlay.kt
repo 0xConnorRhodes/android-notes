@@ -12,7 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -38,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +64,7 @@ import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle as JavaTextStyle
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 /** Reserved height of the "Warning starts …" line: one bodySmall line. The
  *  reservation keeps the sheet's height identical before and after a pick. */
@@ -70,6 +76,34 @@ private val WARNING_LINE_HEIGHT = 22.dp
  *  common 0 → 1–2 line transition — the one that made the overlay jump —
  *  no longer changes the layout. */
 private val PREVIEW_BLOCK_HEIGHT = 64.dp
+
+/** Height of one day-cell row. The grid always lays out [GRID_WEEKS] rows
+ *  at this height, so the calendar (and everything below it in the sheet)
+ *  never changes height between a 5-row and a 6-row month. */
+private val DAY_CELL_HEIGHT = 40.dp
+private const val GRID_WEEKS = 6
+private val CALENDAR_GRID_HEIGHT = DAY_CELL_HEIGHT * GRID_WEEKS
+
+/** Pager range for the month calendar: Jan 1900 .. Dec 2099. */
+private val PAGER_BASE_MONTH: YearMonth = YearMonth.of(1900, 1)
+private const val PAGER_PAGE_COUNT = 2400
+
+internal fun pagerPageForMonth(month: YearMonth, base: YearMonth = PAGER_BASE_MONTH): Int =
+    ((month.year - base.year) * 12 + (month.monthValue - base.monthValue)).coerceIn(0, PAGER_PAGE_COUNT - 1)
+
+internal fun monthForPagerPage(page: Int, base: YearMonth = PAGER_BASE_MONTH): YearMonth =
+    base.plusMonths(page.toLong())
+
+/** The Monday-first cells of [month], always exactly 6 weeks (42 cells):
+ *  leading and trailing blanks pad short months so every month renders
+ *  the same number of rows at the same height. */
+internal fun monthGridCells(month: YearMonth): List<LocalDate?> {
+    val leading = month.atDay(1).dayOfWeek.value - 1 // Mon = 1 .. Sun = 7
+    return List(GRID_WEEKS * 7) { i ->
+        val day = i - leading + 1
+        if (day in 1..month.lengthOfMonth()) month.atDay(day) else null
+    }
+}
 
 /** One side's editor state in the overlay. Held per side (not replaced on
  *  switch) so the other side's picks survive toggling back and forth. */
@@ -134,10 +168,19 @@ fun ScheduleOverlay(
     // The calendar opens on the month of the prefilled side's date (the
     // scheduled one when both exist), else the current month — so the day
     // cell the user is most likely to tap is on screen immediately.
-    var calendarMonth by remember {
-        mutableStateOf(YearMonth.from((planning?.scheduled ?: planning?.deadline)?.let {
+    val initialMonth = remember {
+        YearMonth.from((planning?.scheduled ?: planning?.deadline)?.let {
             LocalDate.of(it.year, it.month, it.day)
-        } ?: LocalDate.now()))
+        } ?: LocalDate.now())
+    }
+    // The month is the pager's current page: swiping, the header arrows,
+    // and programmatic jumps all move the same state, so they stay in sync.
+    val pagerState = rememberPagerState(initialPage = pagerPageForMonth(initialMonth)) { PAGER_PAGE_COUNT }
+    val pagerScope = rememberCoroutineScope()
+    val calendarMonth = monthForPagerPage(pagerState.currentPage)
+
+    fun goToMonth(month: YearMonth) {
+        pagerScope.launch { pagerState.scrollToPage(pagerPageForMonth(month)) }
     }
 
     fun showSide(which: Int) {
@@ -145,7 +188,7 @@ fun ScheduleOverlay(
         // The newly shown side's calendar aims at its date's month (or the
         // current month when that side is unset) so its day cell is reachable.
         val activeDate = if (which == 1) deadlineSide.date else scheduledSide.date
-        calendarMonth = YearMonth.from(activeDate ?: LocalDate.now())
+        goToMonth(YearMonth.from(activeDate ?: LocalDate.now()))
     }
 
     fun pick(sideState: SideState): PlanningEdit.Pick? {
@@ -213,14 +256,16 @@ fun ScheduleOverlay(
             // calendar visible throughout.
             MonthCalendar(
                 month = calendarMonth,
+                pagerState = pagerState,
                 selected = state.date,
                 today = today,
-                onPrevMonth = { calendarMonth = calendarMonth.minusMonths(1) },
-                onNextMonth = { calendarMonth = calendarMonth.plusMonths(1) },
-                onPick = { d ->
-                    setState(state.copy(date = d))
-                    calendarMonth = YearMonth.from(d)
+                onPrevMonth = {
+                    pagerScope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
                 },
+                onNextMonth = {
+                    pagerScope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                },
+                onPick = { d -> setState(state.copy(date = d)) },
             )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -300,22 +345,25 @@ fun ScheduleOverlay(
     }
 }
 
-/** One month, org-style Monday-first grid. Day cells are Compose-clickable
- *  and carry the ISO date as their contentDescription (stable e2e target). */
+/** One month, org-style Monday-first grid, in a [HorizontalPager]: a
+ *  horizontal swipe moves to the previous or next month with the page
+ *  following the finger and settling into place; the header arrows move
+ *  the same pager, so they stay in sync with swiping. The header and the
+ *  weekday row sit outside the pager and the grid area is a fixed
+ *  [CALENDAR_GRID_HEIGHT] (always 6 week rows), so the sheet height and
+ *  everything below the grid never move when the month changes.
+ *  Day cells are Compose-clickable and carry the ISO date as their
+ *  contentDescription (stable e2e target). */
 @Composable
 private fun MonthCalendar(
     month: YearMonth,
+    pagerState: PagerState,
     selected: LocalDate?,
     today: LocalDate,
     onPrevMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onPick: (LocalDate) -> Unit,
 ) {
-    val selColor = MaterialTheme.colorScheme.primaryContainer
-    val onSelColor = MaterialTheme.colorScheme.onPrimaryContainer
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val dimmed = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             IconButton(onClick = onPrevMonth, modifier = Modifier.semantics { contentDescription = "Previous month" }) {
@@ -342,12 +390,38 @@ private fun MonthCalendar(
                 )
             }
         }
-        val firstDow = month.atDay(1).dayOfWeek.value // Mon = 1 … Sun = 7
-        val leading = firstDow - 1
-        val cells: List<LocalDate?> = List(leading) { null } +
-            (1..month.lengthOfMonth()).map { month.atDay(it) }
-        for (week in cells.chunked(7)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxWidth().height(CALENDAR_GRID_HEIGHT),
+        ) { page ->
+            MonthGrid(
+                month = monthForPagerPage(page),
+                selected = selected,
+                today = today,
+                onPick = onPick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MonthGrid(
+    month: YearMonth,
+    selected: LocalDate?,
+    today: LocalDate,
+    onPick: (LocalDate) -> Unit,
+) {
+    val selColor = MaterialTheme.colorScheme.primaryContainer
+    val onSelColor = MaterialTheme.colorScheme.onPrimaryContainer
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val dimmed = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    Column(Modifier.fillMaxWidth().height(CALENDAR_GRID_HEIGHT)) {
+        for (week in monthGridCells(month).chunked(7)) {
+            Row(
+                Modifier.fillMaxWidth().height(DAY_CELL_HEIGHT),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 for (i in 0 until 7) {
                     val date = week.getOrNull(i)
                     Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -358,32 +432,10 @@ private fun MonthCalendar(
                             val state = PlanningEdit.dayState(date, today)
                             val isToday = state == PlanningEdit.DayState.today
                             val isPast = state == PlanningEdit.DayState.past
-                            val textStyle = when {
-                                isSelected -> FontWeight.Bold
-                                isToday -> FontWeight.SemiBold
-                                else -> FontWeight.Normal
-                            }
-                            Text(
-                                date.dayOfMonth.toString(),
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = textStyle,
-                                color = when {
-                                    isSelected -> onSelColor
-                                    isToday -> primaryColor
-                                    isPast -> dimmed
-                                    else -> onSurface
-                                },
+                            Box(
+                                contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .clickable { onPick(date) }
-                                    .semantics {
-                                        contentDescription = date.toString()
-                                        stateDescription = when (state) {
-                                            PlanningEdit.DayState.past -> "past"
-                                            PlanningEdit.DayState.today -> "today"
-                                            PlanningEdit.DayState.future -> "future"
-                                        }
-                                    }
+                                    .size(DAY_CELL_HEIGHT)
                                     .then(
                                         if (isSelected) {
                                             Modifier.background(selColor, CircleShape)
@@ -396,19 +448,40 @@ private fun MonthCalendar(
                                         // alone it marks today; around the filled
                                         // selected cell both states stay readable.
                                         if (isToday) {
-                                            Modifier.border(
-                                                1.5.dp,
-                                                primaryColor,
-                                                CircleShape,
-                                            )
+                                            Modifier.border(1.5.dp, primaryColor, CircleShape)
                                         } else {
                                             Modifier
                                         },
                                     )
-                                    .padding(10.dp),
-                            )
+                                    .clickable { onPick(date) }
+                                    .semantics {
+                                        contentDescription = date.toString()
+                                        stateDescription = when (state) {
+                                            PlanningEdit.DayState.past -> "past"
+                                            PlanningEdit.DayState.today -> "today"
+                                            PlanningEdit.DayState.future -> "future"
+                                        }
+                                    },
+                            ) {
+                                Text(
+                                    date.dayOfMonth.toString(),
+                                    textAlign = TextAlign.Center,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = when {
+                                        isSelected -> FontWeight.Bold
+                                        isToday -> FontWeight.SemiBold
+                                        else -> FontWeight.Normal
+                                    },
+                                    color = when {
+                                        isSelected -> onSelColor
+                                        isToday -> primaryColor
+                                        isPast -> dimmed
+                                        else -> onSurface
+                                    },
+                                )
+                            }
                         } else {
-                            Spacer(Modifier.height(40.dp))
+                            Spacer(Modifier.size(DAY_CELL_HEIGHT))
                         }
                     }
                 }

@@ -363,6 +363,63 @@ assert_header_stable() { # BEFORE_Y LABEL
     echo "e2e: ok — calendar stable on $label (y ${before} -> ${now})"
 }
 
+
+# --- constant-height + swipe helpers (Nov/Dec 2026 regression) ---------------
+month_label() { # YYYY M -> "November 2026"
+    python3 -c "import datetime,sys; print(datetime.date(int(sys.argv[1]), int(sys.argv[2]), 1).strftime('%B %Y'))" "$1" "$2"
+}
+
+below_grid_y() { # top y of the Time field: the first content below the grid
+    sleep 1
+    desc_bounds "Time field" 2>/dev/null | awk '{print $2}'
+}
+
+assert_below_grid_stable() { # BEFORE_Y LABEL
+    local before="$1" label="$2" now d
+    now=$(below_grid_y)
+    if [ -z "$now" ]; then
+        echo "e2e: FAIL - content below grid gone after $label" >&2
+        e2e_screenshot "fail-below-grid-$label"
+        exit 1
+    fi
+    d=$((now - before)); d=${d#-}
+    if [ "$d" -gt 8 ]; then
+        echo "e2e: FAIL - content below grid moved ${d}px on $label (${before} -> ${now})" >&2
+        e2e_screenshot "fail-below-grid-$label"
+        exit 1
+    fi
+    echo "e2e: ok - content below grid stable on $label (y ${before} -> ${now})"
+}
+
+CUR_Y=""; CUR_M=""
+navigate_to_ym() { # YYYY M - walk the header arrows from the tracked month
+    local ty=$((10#$1)) tm=$((10#$2)) diff i label
+    diff=$(( (ty - CUR_Y) * 12 + (tm - CUR_M) ))
+    label=$(month_label "$ty" "$tm")
+    if [ "$diff" -gt 0 ]; then
+        for i in $(seq 1 "$diff"); do tap_desc "Next month" || true; sleep 1; done
+    elif [ "$diff" -lt 0 ]; then
+        for i in $(seq 1 $((-diff))); do tap_desc "Previous month" || true; sleep 1; done
+    fi
+    CUR_Y=$ty; CUR_M=$tm
+    e2e_wait_text "$label" 10 || { echo "e2e: FAIL - never reached $label" >&2; e2e_screenshot fail-nav-month; exit 1; }
+    echo "e2e: ok - navigated to $label"
+}
+
+swipe_calendar() { # ISO_DAY_ON_SCREEN left|right - swipe across a day row
+    local iso="$1" dir="$2" b w x1 y1 x2 y2 cy
+    b=$(desc_bounds "$iso") || { echo "e2e: FAIL - swipe target cell $iso not found" >&2; exit 1; }
+    read -r x1 y1 x2 y2 <<< "$b"
+    cy=$(((y1 + y2) / 2))
+    read -r w _ <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
+    if [ "$dir" = left ]; then
+        adb_e shell input swipe $((w*85/100)) "$cy" $((w*15/100)) "$cy" 350
+    else
+        adb_e shell input swipe $((w*15/100)) "$cy" $((w*85/100)) "$cy" 350
+    fi
+    sleep 2
+}
+
 # --- posture helpers ---------------------------------------------------------
 wm_size() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r'; }
 
@@ -527,6 +584,33 @@ e2e_assert_text "Deadline" 10
 # with no tap on "Pick date".
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "on open (folded)" 3a
 shot_this_display 03-overlay-scheduled-empty-folded
+
+
+# --- Constant height across 5/6-row months + swipe navigation ---------------
+# Nov 2026 renders 6 week rows, Dec 2026 renders 5. The grid is always 6
+# rows tall now, so the Time field below it must not move between them,
+# by arrow or by swipe, and the arrows must stay in sync with swiping.
+CUR_Y=$YEAR; CUR_M=$((10#$MONTH))
+TIME_Y0=""
+navigate_to_ym 2026 11
+TIME_Y0=$(below_grid_y)
+shot_this_display 03a-sheet-nov2026-6row-folded
+navigate_to_ym 2026 12
+assert_below_grid_stable "$TIME_Y0" "arrow-to-dec-5row"
+shot_this_display 03b-sheet-dec2026-5row-folded
+swipe_calendar "2026-12-15" right
+e2e_wait_text "November 2026" 10
+CUR_Y=2026; CUR_M=11
+assert_below_grid_stable "$TIME_Y0" "swipe-back-to-nov"
+swipe_calendar "2026-11-15" left
+e2e_wait_text "December 2026" 10
+CUR_Y=2026; CUR_M=12
+assert_below_grid_stable "$TIME_Y0" "swipe-to-dec"
+shot_this_display 03c-sheet-dec2026-after-swipe-folded
+swipe_calendar "2026-12-15" right
+e2e_wait_text "November 2026" 10
+CUR_Y=2026; CUR_M=11
+navigate_to_ym "$YEAR" "$MONTH"
 
 # Pick the date; the calendar stays up (Change: it never folds away).
 Y0=$(header_y)
