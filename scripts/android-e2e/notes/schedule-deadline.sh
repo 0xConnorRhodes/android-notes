@@ -142,17 +142,18 @@ sys.exit("Insert button not in dump")
 '
 }
 # v105 regression: on v104 the Insert button was clipped at the screen's
-# bottom edge (only a sliver visible) and could not be scrolled into view
-# on the real phone unfolded. After scrolling the content, the button
-# must be FULLY on screen: whole height present and bottom within the
-# display. A clipped button fails the height / bottom checks.
+# bottom edge (unfolded AVD: bounds 39,2084-2038,2152, only 68px of the
+# button showing and its bottom exactly at the screen edge; on the real
+# phone both postures clipped it). Connor's fix rule: the overlay is
+# sized to fit, NO scrolling anywhere, so this asserts with no scroll
+# performed that the button is FULLY in the viewport: complete height
+# and bottom strictly above the screen's bottom edge.
 assert_insert_reachable() { # LABEL
     local label="$1" x1 y1 x2 y2 w h bh
-    sheet_scroll_to text "Insert" || true
     read -r x1 y1 x2 y2 <<< "$(insert_bounds)" || { echo "e2e: FAIL - Insert button not found: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
     read -r w h <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
     bh=$((y2 - y1))
-    if [ "$y2" -gt "$h" ] || [ "$bh" -lt 80 ]; then
+    if [ "$y2" -ge "$h" ] || [ "$bh" -lt 100 ]; then
         echo "e2e: FAIL - Insert button clipped: $label (bounds $x1,$y1-$x2,$y2, height ${bh}px, screen ${w}x${h})" >&2
         e2e_screenshot fail-insert-clipped
         exit 1

@@ -25,10 +25,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
+
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
+
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -238,8 +238,21 @@ fun ScheduleOverlay(
     // Dismissal is the Dialog's own: tapping the scrim (the dimmed area
     // above the sheet, wired to onDismiss below) and the system back
     // gesture (dismissOnBackPress, which calls onDismissRequest).
-    // Overscroll is disabled inside so a downward pull at the top of
-    // the scrolling column cannot stretch the content either.
+    // Overscroll is disabled inside so a downward pull cannot stretch
+    // the content either.
+    //
+    // No scrolling either (Connor, 2026-11-25, v105): v104 capped the
+    // surface at viewport minus 56dp and scrolled the content inside,
+    // but the scroll viewport started below the drag handle, so its
+    // bottom sat handle-height below the surface's bottom edge and the
+    // Insert button stayed clipped at the screen edge on the real
+    // phone, in both postures. Scroll-then-tap is also two inputs
+    // where one tap should do. So the surface takes the height the
+    // content needs, capped only by a minimal 8dp scrim strip at the
+    // top, and the content column does not scroll: title, toggle, date
+    // line, calendar, time, preview, and the Insert button are all
+    // fully visible at once, in the tallest (both dates picked) state
+    // too.
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -248,10 +261,10 @@ fun ScheduleOverlay(
         ),
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sheetMaxHeight = maxHeight - 56.dp
+            val sheetMaxHeight = maxHeight - 8.dp
             Box(Modifier.fillMaxSize()) {
-                // Scrim: at least the top 56dp stays scrim (the surface
-                // is height-capped below), matching the modal sheet.
+                // Scrim: at least the top 8dp stays scrim (the surface
+                // is height-capped below); tapping it dismisses.
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -271,7 +284,7 @@ fun ScheduleOverlay(
                         // The modal sheet's drag handle, kept as a visual
                         // affordance only: it has no gesture handling.
                         Box(
-                            Modifier.fillMaxWidth().padding(vertical = 22.dp),
+                            Modifier.fillMaxWidth().padding(vertical = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(
@@ -287,7 +300,6 @@ fun ScheduleOverlay(
         Column(
             Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
