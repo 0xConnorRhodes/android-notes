@@ -1,5 +1,20 @@
 #+title: notes changelog
 
+* Schedule sheet: swipe down no longer dismisses it
+<2026-11-24 Tue>
+
+Dragging or swiping the Scheduled/Deadline date picker sheet downward
+used to dismiss it, losing an in-progress pick. That gesture is now
+disabled: the sheet state vetoes a change to Hidden unless the change
+starts with the sheet sitting at its expanded resting offset, so a
+downward drag (which displaces the sheet first) springs back instead
+of closing. Dismissing by tapping outside the sheet still works (that
+dismissal starts from rest and is allowed through, including its hide
+animation), and the system back gesture still dismisses through the
+dialog as before. Everything else about the sheet is unchanged: the
+constant-height 6-row month grid, swipe left/right month navigation,
+header arrows, and pick behavior.
+
 * Schedule sheet: constant-height month calendar with swipe navigation
 <2026-11-24 Tue>
 

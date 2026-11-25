@@ -33,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -40,10 +41,13 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -210,7 +214,58 @@ fun ScheduleOverlay(
 
     // Full-height sheet: at the default partial detent the folded-posture
     // sheet cap cut the calendar cells below the fold (untappable).
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    //
+    // Swipe-down-to-dismiss is disabled (Connor, 2026-11-24): a downward
+    // drag displaces the sheet, so when the change to Hidden is consulted
+    // the sheet's offset is below its resting (Expanded anchor) offset
+    // and the change is vetoed - the sheet springs back. A dismissal
+    // that starts from rest (scrim tap, or the semantics dismiss
+    // action) is consulted while the sheet sits exactly at its resting
+    // offset; that call latches a brief window so the hide animation's
+    // own confirm calls also pass and the sheet really closes. The
+    // system back gesture goes through the dialog, whose dismiss path
+    // calls onDismissRequest unconditionally after hide(), so it keeps
+    // working with the veto in place. The resting offset is learned as
+    // the smallest offset observed while the value is Expanded (the
+    // anchoredDraggableState itself is internal to material3).
+    val sheetOffsetHolder = remember { mutableStateOf<Float?>(null) }
+    val restingOffsetHolder = remember { mutableStateOf<Float?>(null) }
+    var dismissLatchUntilMs by remember { mutableLongStateOf(0L) }
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { value ->
+            if (value != SheetValue.Hidden) {
+                true
+            } else {
+                val now = System.currentTimeMillis()
+                val resting = restingOffsetHolder.value
+                val offset = sheetOffsetHolder.value
+                when {
+                    now < dismissLatchUntilMs -> true
+                    resting != null && offset != null && offset <= resting + 1f -> {
+                        dismissLatchUntilMs = now + 1500L
+                        true
+                    }
+                    else -> false
+                }
+            }
+        },
+    )
+    LaunchedEffect(sheetState) {
+        snapshotFlow {
+            sheetState.currentValue to runCatching { sheetState.requireOffset() }.getOrNull()
+        }.collect { (value, offset) ->
+            if (offset != null && !offset.isNaN()) {
+                sheetOffsetHolder.value = offset
+                if (value == SheetValue.Expanded) {
+                    val resting = restingOffsetHolder.value
+                    if (resting == null || offset < resting) {
+                        restingOffsetHolder.value = offset
+                    }
+                }
+            }
+        }
+    }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         Column(
             Modifier

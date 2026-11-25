@@ -100,10 +100,11 @@ swipe_left_on() { # TEXT — reveal the heading menu pane
 
 
 # Scroll the overlay sheet upward (revealing lower content) until TARGET is
-# on screen. KIND: text|desc. UPWARD ONLY: a downward drag inside the sheet
-# is its drag-to-dismiss — two of them dismissed the sheet and dropped the
-# run onto the launcher (2026-11-18). Flow steps are ordered calendar-first
-# so nothing ever needs to scroll back up.
+# on screen. KIND: text|desc. UPWARD ONLY: downward drags used to be the
+# sheet's drag-to-dismiss (two of them dismissed the sheet and dropped the
+# run onto the launcher, 2026-11-18); swipe-down-to-dismiss is disabled
+# since 2026-11-24, but flow steps stay ordered calendar-first so nothing
+# ever needs to scroll back up.
 sheet_scroll_to() { # KIND TARGET
     local kind="$1" target="$2" i w h y1 y2
     read -r w h <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
@@ -585,6 +586,61 @@ e2e_assert_text "Deadline" 10
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "on open (folded)" 3a
 shot_this_display 03-overlay-scheduled-empty-folded
 
+# --- Swipe-down does NOT dismiss; scrim tap and back do (2026-11-24) -------
+assert_sheet_open() { # LABEL
+    if ! e2e_node_center "Insert" >/dev/null 2>&1; then
+        echo "e2e: FAIL — sheet closed unexpectedly: $1" >&2
+        e2e_screenshot fail-sheet-closed
+        exit 1
+    fi
+    echo "e2e: ok — sheet open: $1"
+}
+assert_sheet_closed() { # LABEL
+    if e2e_node_center "Insert" >/dev/null 2>&1; then
+        echo "e2e: FAIL — sheet still open: $1" >&2
+        e2e_screenshot fail-sheet-open
+        exit 1
+    fi
+    echo "e2e: ok — sheet closed: $1"
+}
+screen_wh() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' '; }
+# Big slow downward drag starting on the calendar header row. With
+# swipe-down-to-dismiss disabled the sheet must spring back and stay open.
+{
+    read -r hx1 hy1 hx2 hy2 <<< "$(desc_bounds 'Next month')"
+    read -r w h <<< "$(screen_wh)"
+    adb_e shell input swipe $(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 )) \
+        $(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 + h / 3 )) 400
+    sleep 2
+}
+assert_sheet_open "after downward drag on the sheet"
+month_label "$YEAR" "$((10#$MONTH))" >/dev/null || { echo "e2e: FAIL — calendar gone after downward drag" >&2; exit 1; }
+# Tap the scrim above the sheet: must dismiss.
+{
+    read -r px1 py1 px2 py2 <<< "$(desc_bounds 'Previous month')"
+    read -r w h <<< "$(screen_wh)"
+    ty=$(( py1 - 380 )); [ "$ty" -lt 170 ] && ty=170
+    adb_e shell input tap $(( w / 2 )) "$ty"
+    sleep 2
+    # One retry at a fixed scrim point: a tap landing while the sheet is
+    # still springing back from the drag above can be swallowed.
+    if e2e_node_center "Insert" >/dev/null 2>&1; then
+        adb_e shell input tap $(( w / 2 )) 250
+        sleep 2
+    fi
+}
+assert_sheet_closed "after scrim tap"
+e2e_wait_text "sd bare" 10
+open_schedule_overlay "sd bare"
+e2e_wait_text "Insert" 10
+# System back: must dismiss.
+adb_e shell input keyevent 4
+sleep 2
+assert_sheet_closed "after back gesture"
+e2e_wait_text "sd bare" 10
+open_schedule_overlay "sd bare"
+e2e_wait_text "Insert" 10
+calendar_auto_expanded "$YEAR-$MONTH-$PICK" "reopened after dismiss checks (folded)" 3d
 
 # --- Constant height across 5/6-row months + swipe navigation ---------------
 # Nov 2026 renders 6 week rows, Dec 2026 renders 5. The grid is always 6
