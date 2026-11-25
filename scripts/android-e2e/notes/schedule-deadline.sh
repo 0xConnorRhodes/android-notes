@@ -604,17 +604,92 @@ assert_sheet_closed() { # LABEL
     echo "e2e: ok — sheet closed: $1"
 }
 screen_wh() { adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' '; }
-# Big slow downward drag starting on the calendar header row. With
-# swipe-down-to-dismiss disabled the sheet must spring back and stay open.
+# --- No downward drag at all (Connor, 2026-11-25, superseding v103) --------
+# The sheet must not MOVE downward during a drag, not merely refuse to
+# dismiss after one: v103's confirmValueChange veto let the sheet follow
+# the finger and bounce back, and a fast fling from rest could still
+# dismiss. The reference point is the calendar header's top y.
+header_top_y() { desc_bounds 'Next month' 2>/dev/null | awk '{print $2}'; }
+assert_sheet_unmoved() { # BEFORE_Y LABEL
+    local before="$1" label="$2" now d
+    now=$(header_top_y)
+    if [ -z "$now" ]; then
+        echo "e2e: FAIL - calendar header gone: $label" >&2; e2e_screenshot fail-sheet-moved; exit 1
+    fi
+    d=$((now - before)); d=${d#-}
+    if [ "$d" -gt 8 ]; then
+        echo "e2e: FAIL - sheet moved ${d}px: $label (${before} -> ${now})" >&2; e2e_screenshot fail-sheet-moved; exit 1
+    fi
+    echo "e2e: ok - sheet unmoved: $label (y ${before} -> ${now})"
+}
+# Slow downward drag held over 6s; the header y is sampled MID-gesture
+# (while the finger is still moving down), not only after release.
+down_drag_mid_check() { # X Y DY LABEL
+    local x="$1" y="$2" dy="$3" label="$4" before mid d
+    before=$(header_top_y)
+    ( adb_e shell input swipe "$x" "$y" "$x" $((y + dy)) 6000 >/dev/null 2>&1 & )
+    sleep 3
+    mid=$(header_top_y)
+    sleep 4
+    if [ -z "$mid" ]; then
+        echo "e2e: FAIL - sheet gone mid-drag: $label" >&2; e2e_screenshot fail-sheet-mid-drag; exit 1
+    fi
+    d=$((mid - before)); d=${d#-}
+    if [ "$d" -gt 8 ]; then
+        echo "e2e: FAIL - sheet MOVED ${d}px DURING downward drag: $label (${before} -> ${mid})" >&2; e2e_screenshot fail-sheet-mid-drag; exit 1
+    fi
+    echo "e2e: ok - sheet did not move during downward drag: $label (y ${before} -> mid ${mid})"
+    assert_sheet_open "after $label"
+    assert_sheet_unmoved "$before" "$label (settled)"
+}
+fast_fling_down_check() { # X Y LABEL
+    local x="$1" y="$2" label="$3" before w h
+    before=$(header_top_y)
+    read -r w h <<< "$(screen_wh)"
+    adb_e shell input swipe "$x" "$y" "$x" $((y + h / 3)) 80
+    sleep 2
+    assert_sheet_open "after $label"
+    assert_sheet_unmoved "$before" "$label"
+}
+diagonal_swipe_calendar() { # ISO_DAY_ON_SCREEN - mostly-left swipe with a
+    # downward component, the botched month swipe from real use
+    local iso="$1" b w h x1 y1 x2 y2 cy
+    b=$(desc_bounds "$iso") || { echo "e2e: FAIL - diagonal target cell $iso not found" >&2; exit 1; }
+    read -r x1 y1 x2 y2 <<< "$b"; cy=$(((y1 + y2) / 2))
+    read -r w h <<< "$(screen_wh)"
+    adb_e shell input swipe $((w*85/100)) "$cy" $((w*15/100)) $((cy + h/10)) 350
+    sleep 2
+}
+# Slow drags with mid-gesture position checks, on the header and on the
+# calendar grid; then fast flings from rest on both.
 {
     read -r hx1 hy1 hx2 hy2 <<< "$(desc_bounds 'Next month')"
     read -r w h <<< "$(screen_wh)"
-    adb_e shell input swipe $(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 )) \
-        $(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 + h / 3 )) 400
-    sleep 2
+    down_drag_mid_check $(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 )) $((h / 3)) "slow downward drag on sheet header (folded)"
 }
-assert_sheet_open "after downward drag on the sheet"
+{
+    read -r cx1 cy1 cx2 cy2 <<< "$(desc_bounds "$YEAR-$MONTH-$PICK")"
+    read -r w h <<< "$(screen_wh)"
+    down_drag_mid_check $(( (cx1 + cx2) / 2 )) $(( (cy1 + cy2) / 2 )) $((h / 3)) "slow downward drag on calendar grid (folded)"
+    fast_fling_down_check $(( (cx1 + cx2) / 2 )) $(( (cy1 + cy2) / 2 )) "fast downward fling on calendar grid (folded)"
+}
+{
+    read -r hx1 hy1 hx2 hy2 <<< "$(desc_bounds 'Next month')"
+    fast_fling_down_check $(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 )) "fast downward fling on sheet header (folded)"
+}
+assert_sheet_open "after downward drags and flings on the sheet"
 month_label "$YEAR" "$((10#$MONTH))" >/dev/null || { echo "e2e: FAIL — calendar gone after downward drag" >&2; exit 1; }
+# Diagonal swipe on the month grid: changes the month, sheet unmoved.
+{
+    before_diag=$(header_top_y)
+    diagonal_swipe_calendar "$YEAR-$MONTH-$PICK"
+    read -r ny nm <<< "$(python3 -c "import datetime; d=datetime.date(int('$YEAR'), int('$MONTH'), 15) + datetime.timedelta(days=31); print(d.year, '%02d' % d.month)")"
+    e2e_wait_text "$(month_label "$ny" "$((10#$nm))")" 10 || { echo 'e2e: FAIL - diagonal swipe did not change the month' >&2; e2e_screenshot fail-diagonal; exit 1; }
+    echo "e2e: ok - diagonal swipe changed the month"
+    assert_sheet_unmoved "$before_diag" "diagonal swipe (folded)"
+    swipe_calendar "$ny-$nm-$PICK" right
+    e2e_wait_text "$(month_label "$YEAR" "$((10#$MONTH))")" 10
+}
 # Tap the scrim above the sheet: must dismiss.
 {
     read -r px1 py1 px2 py2 <<< "$(desc_bounds 'Previous month')"
@@ -791,6 +866,17 @@ if [ "$POSTURE" = fold ]; then
     # Change A: expanded on open in the unfolded posture too (prefilled month).
     calendar_auto_expanded "$YEAR-$MONTH-$PICK3" "on open (unfolded)" 10
     shot_this_display 10-overlay-unfolded
+    # No downward drag at all, unfolded too: mid-gesture check on the
+    # header, fast fling on the calendar grid.
+    {
+        read -r hx1 hy1 hx2 hy2 <<< "$(desc_bounds 'Next month')"
+        read -r w h <<< "$(screen_wh)"
+        down_drag_mid_check $(( (hx1 + hx2) / 2 )) $(( (hy1 + hy2) / 2 )) $((h / 3)) "slow downward drag on sheet header (unfolded)"
+    }
+    {
+        read -r cx1 cy1 cx2 cy2 <<< "$(desc_bounds "$YEAR-$MONTH-$PICK3")"
+        fast_fling_down_check $(( (cx1 + cx2) / 2 )) $(( (cy1 + cy2) / 2 )) "fast downward fling on calendar grid (unfolded)"
+    }
     Y0=$(header_y)
     pick_date_iso "$YEAR-$MONTH-$PAST" "$DOWP"
     # Change: the calendar stays expanded after the pick (unfolded posture).
