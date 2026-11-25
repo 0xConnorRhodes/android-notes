@@ -121,6 +121,40 @@ sheet_scroll_to() { # KIND TARGET
     return 1
 }
 
+# Exact-text bounds of the Insert BUTTON (not the "Inserts:" preview label).
+insert_bounds() {
+    e2e_dump | python3 -c '
+import re, sys
+xml = sys.stdin.read()
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    if tm and tm.group(1) == "Insert":
+        bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+        if bm:
+            print(" ".join(bm.groups())); sys.exit(0)
+sys.exit("Insert button not in dump")
+'
+}
+# v105 regression: on v104 the Insert button was clipped at the screen's
+# bottom edge (only a sliver visible) and could not be scrolled into view
+# on the real phone unfolded. After scrolling the content, the button
+# must be FULLY on screen: whole height present and bottom within the
+# display. A clipped button fails the height / bottom checks.
+assert_insert_reachable() { # LABEL
+    local label="$1" x1 y1 x2 y2 w h bh
+    sheet_scroll_to text "Insert" || true
+    read -r x1 y1 x2 y2 <<< "$(insert_bounds)" || { echo "e2e: FAIL - Insert button not found: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
+    read -r w h <<< "$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | tr -d '\r' | tr x ' ')"
+    bh=$((y2 - y1))
+    if [ "$y2" -gt "$h" ] || [ "$bh" -lt 80 ]; then
+        echo "e2e: FAIL - Insert button clipped: $label (bounds $x1,$y1-$x2,$y2, height ${bh}px, screen ${w}x${h})" >&2
+        e2e_screenshot fail-insert-clipped
+        exit 1
+    fi
+    echo "e2e: ok - Insert button fully visible and reachable: $label (bounds $x1,$y1-$x2,$y2)"
+}
+
 # Tap Insert; verified by the sheet closing (Insert gone from the dump).
 # Closes the IME first: typing leaves the keyboard up and its in/out
 # animation re-lays the sheet between dump and tap (bounds go stale).
@@ -796,6 +830,7 @@ e2e_wait_text "Warning starts" 10
 shot_this_display 05-overlay-deadline-folded
 
 # One Insert writes both.
+assert_insert_reachable "folded, after both picks"
 insert_sheet
 sleep 2
 assert_line "* TODO sd bare" "bare heading gained TODO" 1
@@ -901,6 +936,10 @@ if [ "$POSTURE" = fold ]; then
     # Change: the calendar stays expanded after the pick (unfolded posture).
     calendar_auto_expanded "$YEAR-$MONTH-$PAST" "after the pick (unfolded)" 10b
     assert_header_stable "$Y0" "the pick (unfolded)"
+    # Log the pre-scroll position (v104 clipped the button at the bottom
+    # edge unfolded), then prove it can be scrolled fully into view.
+    if ib=$(insert_bounds 2>/dev/null); then echo "e2e: Insert bounds before scroll (unfolded): $ib"; else echo "e2e: Insert not in dump before scroll (unfolded)"; fi
+    assert_insert_reachable "unfolded, after the pick"
     insert_sheet
     sleep 2
     assert_line "SCHEDULED: <$YEAR-$MONTH-$PAST $DOWP 09:30 +1w>" "insert works unfolded (past day)" 1
