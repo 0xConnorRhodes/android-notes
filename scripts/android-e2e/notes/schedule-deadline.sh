@@ -298,6 +298,23 @@ insert_sheet() {
         if center=$(e2e_node_center "Insert" 2>/dev/null) && [ "$center" != "0 0" ]; then
             adb_e shell input tap $center
         elif [ -n "${INSERT_TAP_X:-}" ]; then
+            # Re-derive the tap point from the CURRENT dump, waiting
+            # for two identical geometries in a row: the recorded
+            # assert-time point predates any warning-days typing, and
+            # the IME opening and closing in between can leave the
+            # sheet panned or mid-settle, so the old point may no
+            # longer be on the button.
+            local g1="" g2="" tries=0
+            while [ "$tries" -lt 8 ]; do
+                g1=$(insert_geometry 2>/dev/null || echo "")
+                sleep 1
+                g2=$(insert_geometry 2>/dev/null || echo "")
+                if [ -n "$g2" ] && [ "$g1" = "$g2" ]; then
+                    read -r _ _ _ _ INSERT_TAP_X INSERT_TAP_Y <<< "$g2"
+                    break
+                fi
+                tries=$((tries + 1))
+            done
             adb_e shell input tap "$INSERT_TAP_X" "$INSERT_TAP_Y"
             # The accessibility tree lags the layout in this state, so
             # the node can linger in dumps after the sheet has closed.
