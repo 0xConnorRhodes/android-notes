@@ -1,5 +1,42 @@
 #+title: notes changelog
 
+* Schedule sheet: Insert button fully visible, no scrolling anywhere (v105)
+<2026-11-25 Wed>
+
+v104 left the Insert button clipped to a sliver at the bottom edge
+of the overlay on the phone, in both folded and unfolded postures,
+and the content could not scroll to reach it. Two causes stacked.
+The scroll viewport started below the drag handle, so the capped
+column cut its tail first. And the Dialog window's frame is the
+screen minus the system bars, while its content is measured at the
+full window height and placed at the frame's top, so a sheet sized
+from the window's constraints or the configuration puts its bottom
+below the frame. On the emulator that was the button at screen
+y 2436 on a 2424-tall screen: off the bottom entirely. Unfolded,
+v104 showed only 68px of the button with its bottom at the screen
+edge.
+
+The fix follows the rule that the overlay must be big enough that
+no scrolling is needed. The sheet now sizes itself from the
+window's visible display frame, read off the decor view, with the
+window forced to fill that frame. The window no longer pans for
+the keyboard (the default pan left it translated after the
+keyboard closed); the keyboard overlaps the sheet's bottom while
+typing instead. There is no scroll container and no drag handle.
+Room came from the constant-height calendar at 30dp day cells and
+smaller reservations for the preview and warning lines. Everything
+is visible at once in the tallest state, with both Scheduled and
+Deadline picked: title, toggle, date line, calendar, time,
+preview, and the Insert button.
+
+Verified: the schedule-deadline e2e asserts the Insert button is
+fully within the viewport with no scrolling performed, folded
+(bounds 39,2227-1041,2344 on a 1080x2424 screen) and unfolded
+(39,1936-2038,2053 on 2076x2152), and completes the both-picks
+insert in both postures. All v104 properties still hold: no drag
+or fling moves the sheet, a diagonal month swipe changes the
+month, and only the scrim tap and the system back dismiss it.
+
 * Schedule sheet: downward drag removed entirely, not just its dismissal (v104)
 <2026-11-25 Wed>
 

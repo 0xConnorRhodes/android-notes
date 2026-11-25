@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import android.view.Gravity
 import android.view.ViewGroup
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +58,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.contentDescription
@@ -268,16 +270,37 @@ fun ScheduleOverlay(
             decorFitsSystemWindows = false,
         ),
     ) {
-        // The Dialog window otherwise keeps the size of its first composition; force it to fill the frame it is fitted into (screen minus system bars). The Dialog window sizes itself to its first composition and
-        // does not grow afterwards, and the constraint chain inside it
-        // measured the sheet's content at roughly half the screen no
-        // matter what cap the sheet set (the real v105 clipping cause:
-        // the tallest state overflowed that hidden cap, so the column
-        // was measured with no room left by the time it reached the
-        // Insert button). Force the window to the full display, and
-        // below, take the sheet's height from the configuration
-        // explicitly instead of the incoming constraints.
+        // The Dialog window's frame is the screen minus the system
+        // bars (on the fold AVD: frame [0,152][1080,2365] of a
+        // 1080x2424 screen), while its content is measured at the
+        // full window height and placed at the frame's top. A sheet
+        // sized from the constraints or the configuration therefore
+        // overflows the frame's bottom by the status bar's height
+        // and its last element, the Insert button, lands off the
+        // screen (the v104 clipping Connor saw on his phone, in both
+        // postures). So the sheet sizes itself from the window's
+        // visible display frame, read off the decor view below.
+        // The window also has to be forced to fill its frame: left
+        // alone it keeps the size of its first composition.
         val dialogView = LocalView.current
+        var visibleFrameHeightPx by remember { mutableStateOf(0) }
+        DisposableEffect(dialogView) {
+            var node: android.view.View? = dialogView
+            var decor: android.view.View? = null
+            while (node != null && decor == null) {
+                if (node is DialogWindowProvider) decor = node.window.decorView
+                node = node.parent as? android.view.View
+            }
+            val listener = android.view.View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+                val rect = android.graphics.Rect()
+                v.getWindowVisibleDisplayFrame(rect)
+                if (rect.height() > 0 && rect.height() != visibleFrameHeightPx) {
+                    visibleFrameHeightPx = rect.height()
+                }
+            }
+            decor?.addOnLayoutChangeListener(listener)
+            onDispose { decor?.removeOnLayoutChangeListener(listener) }
+        }
         SideEffect {
             // Walk up: the ComposeView's direct parent is not always
             // the DialogWindowProvider; the first version of this fix
@@ -304,15 +327,15 @@ fun ScheduleOverlay(
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,
             )
         }
-        // Size from the real constraints: the Dialog window is fitted
-        // between the system bars (its frame is the screen minus the
-        // status and navigation bars), so the configuration's full
-        // screen height overstates the room the sheet actually has
-        // by exactly those bars, and a sheet sized from it puts its
-        // bottom (the Insert button) below the window's surface.
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sheetMaxHeight = maxHeight - 8.dp
-            Box(Modifier.fillMaxSize()) {
+            val sheetHeight =
+                if (visibleFrameHeightPx > 0) {
+                    with(LocalDensity.current) { visibleFrameHeightPx.toDp() }
+                } else {
+                    maxHeight
+                }
+            val sheetMaxHeight = sheetHeight - 8.dp
+            Box(Modifier.fillMaxWidth().height(sheetHeight)) {
                 // Scrim: at least the top 8dp stays scrim (the surface
                 // is height-capped below); tapping it dismisses.
                 Box(

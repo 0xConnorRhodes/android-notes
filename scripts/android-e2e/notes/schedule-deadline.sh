@@ -1023,6 +1023,18 @@ fi
 set_time 0930
 sleep 1
 e2e_wait_text "09:30" 10
+# Close the IME before this screenshot: while the keyboard is up,
+# this AVD's screencap omits the status bar icons entirely (flat
+# strip), which trips the legibility check for reasons unrelated
+# to the app. insert_sheet would close it a moment later anyway.
+if adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
+    adb_e shell input keyevent 4
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=false" && break
+        sleep 0.5
+    done
+    sleep 1
+fi
 shot_this_display 06-overlay-deadline-time-folded
 insert_sheet
 sleep 2
