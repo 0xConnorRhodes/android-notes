@@ -1,5 +1,43 @@
 #+title: notes changelog
 
+* Schedule sheet: downward drag removed entirely, not just its dismissal (v104)
+<2026-11-25 Wed>
+
+v103 only vetoed the dismissal after a downward drag, so the sheet
+still followed the finger down and bounced back, and a fast fling
+starting from rest could still dismiss it (its Hidden change was
+proposed while the sheet sat at its resting offset, which the veto
+mistook for a scrim tap). The bounce was the real annoyance: a
+slightly diagonal swipe on the month grid got captured as a downward
+sheet drag when the angle was not exactly right.
+
+The overlay is no longer a ModalBottomSheet. material3 1.3.1 has no
+gesture switch for the sheet (checked the shipped AAR: no
+sheetGesturesEnabled parameter; it first appears in material3 1.4.0),
+so the sheet is now a plain Dialog with a bottom-anchored Surface
+and no drag handling anywhere. No downward drag or fling, fast or
+slow, starting anywhere on the sheet, moves it at all. Overscroll is
+disabled inside so a pull at the top of the content cannot stretch
+it either. A diagonal swipe on the month grid now changes the month
+and leaves the sheet where it was. Dismissal still works the two
+ways Connor uses: tapping the scrim above the sheet, and the system
+back gesture. The sheet keeps the modal look (rounded top corners,
+drag handle pill, now visual only) and everything else is unchanged:
+the constant-height 6-row month calendar, swipe left/right between
+months with the pager following the finger, calendar visible after
+a pick, and no vertical jump on pick.
+
+Verified: the schedule-deadline e2e first reproduced the failure on
+v103 (the calendar header moved 591px during a slow downward drag
+sampled mid-gesture). The scenario now asserts the sheet position
+during downward drags on the header and the calendar grid, fast
+flings from rest on both, a diagonal month swipe, scrim tap, and
+back gesture, in folded and unfolded postures, and passes end to
+end. The scenario also learned to dismiss the fold AVD's "System UI
+isn't responding" dialog (same helper as back-nav), which covered
+the app at launch on three straight runs before any app code ran.
+Full unit test suite passes.
+
 * Schedule sheet: swipe down no longer dismisses it
 <2026-11-24 Tue>
 
