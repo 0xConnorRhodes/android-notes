@@ -59,6 +59,29 @@ open_search() {
     sleep 2   # let the focus/IME settle before input text
 }
 
+# Tap the no-results create row by its full text. The row text contains
+# quotes (Create note "<query>"), which breaks lib.sh's regex node scan,
+# so parse the dump as XML instead (see $home_repo/apps/android/learnings/e2e-popup-dumps...).
+ tap_create_row() { # QUERY
+    local center
+    center=$(e2e_dump | E2E_Q="$1" python3 -c '
+import os, re, sys
+import xml.etree.ElementTree as ET
+q = os.environ["E2E_Q"]
+root = ET.fromstring(sys.stdin.read())
+for node in root.iter("node"):
+    t = node.get("text") or ""
+    if t.startswith("Create note") and q in t:
+        m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds") or "")
+        x1, y1, x2, y2 = map(int, m.groups())
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+else:
+    sys.exit("create row not found")
+') || return 1
+    adb_e shell input tap $center
+}
+
 assert_note_empty_on_disk() { # FILENAME
     local body
     body=$(adb_e shell "run-as $PKG cat files/notes/$1" | tr -d '\r')
@@ -145,7 +168,7 @@ sleep 2
 e2e_assert_text "No notes match"
 e2e_assert_text 'Create note "zzrow"'
 e2e_screenshot 04-no-results-row
-e2e_tap_text_substring 'Create note "zzrow"'
+tap_create_row "zzrow"
 e2e_wait_text "$ROWNEW" 30
 e2e_screenshot 05-editor-opened-from-row
 assert_note_empty_on_disk "$ROWNEW"
