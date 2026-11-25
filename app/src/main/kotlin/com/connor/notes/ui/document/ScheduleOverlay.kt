@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -56,7 +57,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.contentDescription
@@ -268,7 +268,7 @@ fun ScheduleOverlay(
             decorFitsSystemWindows = false,
         ),
     ) {
-        // The Dialog window sizes itself to its first composition and
+        // The Dialog window otherwise keeps the size of its first composition; force it to fill the frame it is fitted into (screen minus system bars). The Dialog window sizes itself to its first composition and
         // does not grow afterwards, and the constraint chain inside it
         // measured the sheet's content at roughly half the screen no
         // matter what cap the sheet set (the real v105 clipping cause:
@@ -293,14 +293,26 @@ fun ScheduleOverlay(
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
             window?.setGravity(Gravity.BOTTOM)
+            // Never pan or resize for the IME: with the default pan,
+            // closing the keyboard after typing in the Time or Warning
+            // field left the window translated, so the sheet (and the
+            // Insert button) ended up hundreds of pixels above its
+            // resting place. The sheet is tall and the keyboard simply
+            // overlaps its bottom while typing; dismissing the
+            // keyboard reveals everything unmoved.
+            window?.setSoftInputMode(
+                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,
+            )
         }
-        // Explicit height from the configuration, not the incoming
-        // constraints: inside this Dialog the constraint chain caps
-        // the content well below the window's real (full) height, so
-        // fillMaxSize and friends measure short and the column's tail
-        // (the Insert button) is measured with no room and clipped.
-        val sheetMaxHeight = LocalConfiguration.current.screenHeightDp.dp - 8.dp
-        Box(Modifier.fillMaxWidth().height(sheetMaxHeight + 8.dp)) {
+        // Size from the real constraints: the Dialog window is fitted
+        // between the system bars (its frame is the screen minus the
+        // status and navigation bars), so the configuration's full
+        // screen height overstates the room the sheet actually has
+        // by exactly those bars, and a sheet sized from it puts its
+        // bottom (the Insert button) below the window's surface.
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val sheetMaxHeight = maxHeight - 8.dp
+            Box(Modifier.fillMaxSize()) {
                 // Scrim: at least the top 8dp stays scrim (the surface
                 // is height-capped below); tapping it dismisses.
                 Box(
@@ -458,6 +470,7 @@ fun ScheduleOverlay(
                     }
                 }
             }
+        }
     }
 }
 
