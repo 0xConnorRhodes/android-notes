@@ -79,19 +79,19 @@ import kotlinx.coroutines.launch
 
 /** Reserved height of the "Warning starts …" line: one bodySmall line. The
  *  reservation keeps the sheet's height identical before and after a pick. */
-private val WARNING_LINE_HEIGHT = 22.dp
+private val WARNING_LINE_HEIGHT = 18.dp
 
 /** Reserved height of the Inserts preview block: label + up to three
  *  monospace lines of preview (the realistic worst case on a phone-width
  *  sheet). Content beyond three lines still grows the block, but the
  *  common 0 → 1–2 line transition — the one that made the overlay jump —
  *  no longer changes the layout. */
-private val PREVIEW_BLOCK_HEIGHT = 44.dp
+private val PREVIEW_BLOCK_HEIGHT = 38.dp
 
 /** Height of one day-cell row. The grid always lays out [GRID_WEEKS] rows
  *  at this height, so the calendar (and everything below it in the sheet)
  *  never changes height between a 5-row and a 6-row month. */
-private val DAY_CELL_HEIGHT = 27.dp
+private val DAY_CELL_HEIGHT = 25.dp
 private const val GRID_WEEKS = 6
 private val CALENDAR_GRID_HEIGHT = DAY_CELL_HEIGHT * GRID_WEEKS
 
@@ -281,28 +281,17 @@ fun ScheduleOverlay(
                     tonalElevation = 1.dp,
                 ) {
                     Column {
-                        // The modal sheet's drag handle, kept as a visual
-                        // affordance only: it has no gesture handling.
-                        Box(
-                            Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(
-                                Modifier
-                                    .size(width = 32.dp, height = 4.dp)
-                                    .background(
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
-                                        RoundedCornerShape(2.dp),
-                                    ),
-                            )
-                        }
+                        // No drag handle (v105): the sheet does not drag,
+                        // and the tallest state needs the vertical room
+                        // more than it needs the affordance.
+                        Spacer(Modifier.height(6.dp))
                         CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Text(
                 section.rawTitle ?: "Schedule",

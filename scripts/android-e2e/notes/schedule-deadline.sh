@@ -144,6 +144,36 @@ sys.exit("Insert button not in dump")
 # Bottom edge (y2) of the preview text node (the "SCHEDULED: ... /
 # DEADLINE: ..." line directly above the Insert button). Unlike the
 # button, this node reports real bounds in the tallest state.
+# Prints "x1 y1 x2 y2 tapx tapy": the Insert button's derived rect.
+# From one dump: the "Inserts:" label top and the preview text's
+# bounds, plus the display density for the dp constants (preview
+# block max(38dp, content), 5dp spacing, 48dp button height, 16dp
+# side padding).
+insert_geometry() {
+    local dpi
+    dpi=$(adb_e shell wm density | grep -oE '[0-9]+' | tail -1)
+    e2e_dump | DPI="$dpi" python3 -c '
+import os, sys, xml.etree.ElementTree as ET
+root = ET.fromstring(sys.stdin.read())
+d = int(os.environ["DPI"]) / 160.0
+def b_of(el):
+    return [int(v) for v in (el.get("bounds") or "").replace("][", ",").strip("[]").split(",")]
+label = text = None
+for el in root.iter():
+    t = el.get("text") or ""
+    if t == "Inserts:":
+        label = b_of(el)
+    if t.startswith("SCHEDULED:") or t.startswith("DEADLINE:"):
+        text = b_of(el)
+if label is None or text is None:
+    sys.exit("preview geometry not in dump")
+block_bottom = max(label[1] + round(38 * d), text[3])
+y1 = block_bottom + round(5 * d)
+y2 = y1 + round(48 * d)
+x1 = text[0]; x2 = text[2]
+print(x1, y1, x2, y2, (x1 + x2) // 2, (y1 + y2) // 2)
+'
+}
 preview_bottom() {
     e2e_dump | python3 -c '
 import sys, xml.etree.ElementTree as ET
@@ -200,26 +230,23 @@ assert_insert_reachable() { # LABEL
         return 0
     fi
     # The button's own dump bounds read as [0,0][0,0] in this state,
-    # but the preview text directly above it reports real bounds, and
-    # the layout between them is fixed: 6dp spacing, then the button
-    # (117px tall at this density, measured when its bounds did read).
-    # So derive the button's rect from the preview's bottom edge and
-    # assert that rect is fully inside the screen. insert_sheet then
-    # taps the derived center, and the sheet closing plus the written
-    # planning line prove the tap landed.
-    local pb
-    pb=$(preview_bottom) || { echo "e2e: FAIL - preview text not in dump: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
+    # but the preview block above it reports real bounds, and the
+    # layout from there is fixed by constants: the block is
+    # max(38dp, its content), then 5dp spacing, then the 48dp button.
+    # Derive the button's rect from the dump + density and assert it
+    # is fully inside the screen. insert_sheet then taps the derived
+    # center, and the sheet closing plus the written planning line
+    # prove the tap landed.
+    local geo
+    geo=$(insert_geometry) || { echo "e2e: FAIL - preview geometry not in dump: $label" >&2; e2e_screenshot fail-insert-reachable; exit 1; }
     e2e_dump > "${E2E_OUT:-/tmp}/assert-dump.xml" 2>/dev/null || true
-    # Worst case: the preview block's reserved height can extend up to
-    # ~20px below the text, then 16px spacing, then the 117px button.
-    x1=39; x2=$((w - 39)); y1=$((pb + 36)); y2=$((y1 + 117))
+    read -r x1 y1 x2 y2 INSERT_TAP_X INSERT_TAP_Y <<< "$geo"
     if [ "$y2" -ge "$((h - 20))" ]; then
         echo "e2e: FAIL - Insert button clipped (derived): $label (derived bounds $x1,$y1-$x2,$y2, screen ${w}x${h})" >&2
         e2e_screenshot fail-insert-clipped
         exit 1
     fi
     echo "e2e: ok - Insert button fully visible and reachable (derived from preview): $label (bounds $x1,$y1-$x2,$y2)"
-    INSERT_TAP_X=$(( (x1 + x2) / 2 )); INSERT_TAP_Y=$((pb + 74))
 }
 
 insert_sheet() {
