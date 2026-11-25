@@ -29,6 +29,11 @@ PKG="${E2E_PKG:-com.connor.notes}"
 e2e_disable_app_sync "$PKG"
 NAME=zzsched
 
+# Pooled AVDs drift in font scale, and the sheet's no-scroll fit
+# budget assumes the default. Pin it so the fit assertion measures
+# the layout, not whichever AVD instance the pool handed out.
+adb_e shell settings put system font_scale 1.0
+
 seed_note() {
     local tmp b64
     tmp=$(mktemp)

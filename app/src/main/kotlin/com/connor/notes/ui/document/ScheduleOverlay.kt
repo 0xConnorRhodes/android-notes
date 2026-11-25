@@ -45,8 +45,11 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import android.view.Gravity
+import android.view.ViewGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +57,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
@@ -91,7 +96,7 @@ private val PREVIEW_BLOCK_HEIGHT = 38.dp
 /** Height of one day-cell row. The grid always lays out [GRID_WEEKS] rows
  *  at this height, so the calendar (and everything below it in the sheet)
  *  never changes height between a 5-row and a 6-row month. */
-private val DAY_CELL_HEIGHT = 25.dp
+private val DAY_CELL_HEIGHT = 30.dp
 private const val GRID_WEEKS = 6
 private val CALENDAR_GRID_HEIGHT = DAY_CELL_HEIGHT * GRID_WEEKS
 
@@ -243,10 +248,13 @@ fun ScheduleOverlay(
     //
     // No scrolling either (Connor, 2026-11-25, v105): v104 capped the
     // surface at viewport minus 56dp and scrolled the content inside,
-    // but the scroll viewport started below the drag handle, so its
-    // bottom sat handle-height below the surface's bottom edge and the
-    // Insert button stayed clipped at the screen edge on the real
-    // phone, in both postures. Scroll-then-tap is also two inputs
+    // and the Insert button stayed clipped at the screen edge on the
+    // real phone, in both postures. Two stacked causes: the scroll
+    // viewport started below the drag handle, so its bottom sat
+    // handle-height below the surface's bottom edge; and the Dialog
+    // window never grows past its first composition, so the height
+    // the sheet is measured against was roughly half the screen all
+    // along (the window is forced to full size below). Scroll-then-tap is also two inputs
     // where one tap should do. So the surface takes the height the
     // content needs, capped only by a minimal 8dp scrim strip at the
     // top, and the content column does not scroll: title, toggle, date
@@ -260,6 +268,22 @@ fun ScheduleOverlay(
             decorFitsSystemWindows = false,
         ),
     ) {
+        // The Dialog window sizes itself to its first composition and
+        // does not grow afterwards, which left BoxWithConstraints with
+        // a maxHeight of roughly half the screen and capped the
+        // surface there no matter what cap the sheet itself set (the
+        // real v105 clipping cause: the tallest state overflowed a
+        // ~535dp cap, not the ~986dp the sheet asked for). Force the
+        // window to the full display so the sheet's own cap governs.
+        val dialogView = LocalView.current
+        SideEffect {
+            val window = (dialogView.parent as? DialogWindowProvider)?.window
+            window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+            window?.setGravity(Gravity.BOTTOM)
+        }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val sheetMaxHeight = maxHeight - 8.dp
             Box(Modifier.fillMaxSize()) {
