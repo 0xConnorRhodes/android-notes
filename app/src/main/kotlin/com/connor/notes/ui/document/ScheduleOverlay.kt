@@ -46,11 +46,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import android.view.WindowManager
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -264,18 +260,6 @@ fun ScheduleOverlay(
             decorFitsSystemWindows = false,
         ),
     ) {
-        // The keyboard must not resize this window (v105 follow-up):
-        // with the default adjustResize, opening the IME for the time /
-        // warning fields shrank the window, the surface shrank with it,
-        // and the Insert button fell out of the layout (zero bounds in
-        // accessibility dumps, clipped on screen) until the window
-        // resized back. ADJUST_NOTHING: the IME overlays the sheet's
-        // bottom while typing and nothing moves.
-        val dialogView = LocalView.current
-        SideEffect {
-            (dialogView.parent as? DialogWindowProvider)?.window
-                ?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
-        }
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val sheetMaxHeight = maxHeight - 8.dp
             Box(Modifier.fillMaxSize()) {
