@@ -104,11 +104,19 @@ dismiss_anr() { # startup ANR dialog under concurrent emulator load: choose Wait
         if e2e_text_on_screen "isn't responding"; then e2e_tap_text "Wait" || true; sleep 2; else return 0; fi
     done
 }
+wait_home() { # home screen, dismissing a startup ANR whenever it appears
+    local i
+    for i in $(seq 1 45); do
+        e2e_text_on_screen "New note" && return 0
+        if e2e_text_on_screen "isn't responding"; then e2e_tap_text "Wait" || true; fi
+        sleep 2
+    done
+    echo "e2e: home screen never appeared" >&2; exit 1
+}
 open_editor() {
     adb_e shell am force-stop "$PKG"
     e2e_launch "$PKG"
-    dismiss_anr
-    e2e_wait_text "New note" 60
+    wait_home
     sleep 1
     e2e_tap_text "Search"
     e2e_wait_text "Search notes" 15
@@ -130,8 +138,7 @@ hide_ime() {
 adb_e shell am force-stop "$PKG"
 e2e_launch "$PKG"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
-dismiss_anr
-e2e_wait_text "New note" 60
+wait_home
 seed "$SRC" "* Source note
 body text here
 "
