@@ -98,9 +98,16 @@ tap_link_button() {
     e2e_dump | grep -oE 'content-desc="[^"]*"' | sort -u >&2 || true
     echo "e2e: Link button not reachable" >&2; exit 1
 }
+dismiss_anr() { # startup ANR dialog under concurrent emulator load: choose Wait
+    local i
+    for i in 1 2 3 4 5 6; do
+        if e2e_text_on_screen "isn't responding"; then e2e_tap_text "Wait" || true; sleep 2; else return 0; fi
+    done
+}
 open_editor() {
     adb_e shell am force-stop "$PKG"
     e2e_launch "$PKG"
+    dismiss_anr
     e2e_wait_text "New note" 60
     sleep 1
     e2e_tap_text "Search"
@@ -123,6 +130,7 @@ hide_ime() {
 adb_e shell am force-stop "$PKG"
 e2e_launch "$PKG"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+dismiss_anr
 e2e_wait_text "New note" 60
 seed "$SRC" "* Source note
 body text here
