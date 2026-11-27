@@ -149,6 +149,12 @@ fun OrgEditor(
      *  its autosave first). Null (section/capture editors) disables the
      *  gesture entirely. */
     onOpenNote: ((String) -> Unit)? = null,
+    /** Link picker (Option A): directory of all notes and the current
+     *  note's root-relative path, for computing relative file links.
+     *  Null directory disables the picker; the Link button then keeps
+     *  its old URL/description behavior (narrow/capture editors). */
+    linkNotesDir: File? = null,
+    linkCurrentPath: String = "",
     /** Toolbar customization snapshot (order, hidden buttons, whole bar).
      *  Hosts pass the live prefs value so a settings change recomposes an
      *  already-open editor's bar immediately. */
@@ -431,6 +437,7 @@ fun OrgEditor(
     // lines range); null = none.
     var specialKeySub by remember { mutableStateOf<SpecialKeyEntry?>(null) }
     var checklistOpen by remember { mutableStateOf(false) }
+    var linkPickerOpen by remember { mutableStateOf(false) }
     var snippetPickerOpen by remember { mutableStateOf(false) }
 
     /** Caret-only move (no text change): no undo entry, no autosave. */
@@ -751,6 +758,7 @@ fun OrgEditor(
                 onChecklistDialog = { checklistOpen = true },
                 onSnippetPicker = { snippetPickerOpen = true },
                 onSnippetRepeat = ::repeatLastSnippet,
+                onLinkPicker = if (linkNotesDir != null) ({ linkPickerOpen = true }) else null,
                 onStartNewLine = { above -> transform { startNewLine(it, above) } },
             )
         }
@@ -816,6 +824,17 @@ fun OrgEditor(
                 moveCaretTo(offset)
             },
             onDismiss = { checklistOpen = false },
+        )
+    }
+    if (linkPickerOpen && linkNotesDir != null) {
+        LinkPickerSheet(
+            notesDir = linkNotesDir,
+            currentPath = linkCurrentPath,
+            onInsert = { link ->
+                linkPickerOpen = false
+                transform { tv -> insertSnippetAt(tv, link) }
+            },
+            onDismiss = { linkPickerOpen = false },
         )
     }
     if (snippetPickerOpen) {
@@ -890,6 +909,7 @@ private fun EditorToolbar(
     onSnippetPicker: () -> Unit,
     onSnippetRepeat: () -> Unit,
     onStartNewLine: (Boolean) -> Unit,
+    onLinkPicker: (() -> Unit)? = null,
     onAttachImage: (() -> Unit)? = null,
     attachBusy: Boolean = false,
 ) {
@@ -922,7 +942,9 @@ private fun EditorToolbar(
                     ToolbarButton.Underline -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "_", "_") } }
                     ToolbarButton.Strikethrough -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "+", "+") } }
                     ToolbarButton.Code -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "~", "~") } }
-                    ToolbarButton.Link -> ToolbarBtn(button.icon(), button.label) { onTransform { insertLink(it) } }
+                    ToolbarButton.Link -> ToolbarBtn(button.icon(), button.label) {
+                        if (onLinkPicker != null) onLinkPicker() else onTransform { insertLink(it) }
+                    }
                     ToolbarButton.AttachImage -> if (onAttachImage != null) {
                         ToolbarBtn(button.icon(), button.label, enabled = !attachBusy) { onAttachImage() }
                     }

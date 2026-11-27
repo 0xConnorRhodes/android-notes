@@ -142,6 +142,8 @@ fun EditorScreen(
                 // buffer itself is never rewritten while editing.
                 onClose(normalizeProjPrefix(latestText), line)
             },
+            linkNotesDir = (src as? FileDataSource)?.let { app.notesDir },
+            linkCurrentPath = (src as? FileDataSource)?.relativePath ?: "",
             onOpenNote = onOpenNote?.let { open ->
                 { path ->
                     // Leaving via note-switch: flush the autosave so the
