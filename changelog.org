@@ -1,5 +1,52 @@
 #+title: notes changelog
 
+* Editor: IME echo-revert fight during hand typing fixed (v107)
+<2026-11-26 Thu>
+
+Hand typing in "weekly groceries.org" (v106, 2026-11-26 evening)
+produced visible lag and nine ime_echo_revert_rejected telemetry
+events in bursts: the same stale buffer re-committed by Gboard every
+~170 ms (len 37 at ms_after 308/482/659/826, then len 106, then len
+126/127), each one rejected, for about 50 seconds. No text was lost
+and no revert got through. No crash doc for the session's abrupt end
+had landed in the_diagnostics_record as of 2026-11-26 19:40 CST
+(newest crash doc in the DB is 2026-11-24, the already-fixed indent
+family).
+
+Cause: the echo guard armed on every accepted edit. noteAppliedChange
+ran unconditionally at the end of onType (and in transform, undo and
+redo), so an ordinary keystroke recorded the pre-keystroke buffer as
+the echo target. Programmatic rewrites in the typing path
+(continueList, spliceCaretFix) feed a value back that differs from
+what the IME sent, which desyncs Gboard's composing mirror; the
+mirror then re-commits the pre-edit buffer, the guard rejected it,
+and because a rejection changed no state and never disarmed, the
+mirror was never resynced and kept re-committing until the 1 s
+window expired, whereupon the next keystroke re-armed it.
+
+Fix: the guard is now a pure state machine (EchoRevertGuard). It
+arms only for accessibility-shaped commits (shouldArmEchoGuard: a
+spliceCaretFix re-anchor, or a single event changing at least two
+characters; never a single-character keystroke, never a
+continueList rewrite). The first echo inside the window is rejected
+and telemetered once, as before; repeats are latched and handled as
+selection-only updates (keep the applied text, take the echo's
+caret, coerced), with no further telemetry, so a repeating echo can
+neither revert the edit nor spin the reject path. After the window
+the same text is a legitimate edit again.
+
+Verified: new EchoRevertGuardTest (17 tests) covers the typing path
+(a simulated per-character typing sequence with a stale mirror
+re-committing after every keystroke never rejects), the dictation
+path (multi-char and splice-re-anchored commits arm, first echo
+rejected, repeats suppressed), and caret coercion. Full unit suite
+green: 405 tests, 0 failures. The dictate-scroll e2e passes on the
+AVD (accessibility-shaped insertion lands at the exact caret, no
+scroll jump). The real Gboard desync itself was not reproduced in
+the AVD: its text injection is accessibility-shaped, so the proof
+for the hand-typing path is the state-machine tests plus the
+telemetry shape.
+
 * Create a note from search: in-field "+" button and no-results row (v106)
 <2026-11-25 Wed>
 
