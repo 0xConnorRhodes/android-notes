@@ -162,6 +162,9 @@ adb_e shell input text "zzlnkgrd"
 sleep 2
 e2e_wait_text "$TGT" 15
 shot 02-picker-filtered
+# Fuzzy filter must also EXCLUDE non-matches: zzlinksrc does not
+# contain z-z-l-n-k-g-r-d as a subsequence.
+if e2e_text_on_screen "$SRC"; then echo "e2e: non-matching note $SRC still listed after fuzzy filter" >&2; exit 1; fi
 hide_ime
 e2e_tap_text "$TGT"
 sleep 2
