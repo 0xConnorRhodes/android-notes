@@ -79,16 +79,27 @@ fun SelectableAnnotatedText(
     modifier: Modifier = Modifier,
     onClick: ((Int) -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    /** Double tap, with the layout-resolved caret offset in [text] for the
+     *  SECOND tap's position. When this is set, `detectTapGestures` holds
+     *  the single-tap callback until it knows the tap is not a double tap,
+     *  so a double tap never fires the single-tap action (link, timestamp,
+     *  citation) on its way through; single taps keep their behavior, just
+     *  after the double-tap timeout. */
+    onDoubleTap: ((Int) -> Unit)? = null,
 ) {
     var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-    val tapModifier = if (onClick != null || onLongClick != null) {
-        Modifier.pointerInput(text, onClick, onLongClick) {
+    val tapModifier = if (onClick != null || onLongClick != null || onDoubleTap != null) {
+        Modifier.pointerInput(text, onClick, onLongClick, onDoubleTap) {
             detectTapGestures(
                 onTap = { offset ->
                     val cb = onClick ?: return@detectTapGestures
                     val lr = layoutResult ?: return@detectTapGestures
                     val pos = lr.getOffsetForPosition(offset)
                     cb(pos)
+                },
+                onDoubleTap = if (onDoubleTap == null) null else { offset ->
+                    val lr = layoutResult
+                    if (lr != null) onDoubleTap(lr.getOffsetForPosition(offset))
                 },
                 onLongPress = { onLongClick?.invoke() },
             )

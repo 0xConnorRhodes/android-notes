@@ -1,0 +1,227 @@
+#!/usr/bin/env bash
+# notes double-tap-edit — double-tapping the note body in view mode opens
+# the editor with the caret at the second tap's position.
+#
+# Seeds a note with a headline, a body paragraph, and a list item whose
+# content is "alpha bravo charlie delta echo" (source line 4, starting at
+# source offset 50; "charlie" starts at source offset 64). Asserts:
+#   1. Single taps keep working: one tap on the headline folds the section
+#      (body paragraph disappears), a second single tap unfolds it. The
+#      editor does NOT open.
+#   2. A double tap on the list item content, aimed at the left quarter of
+#      the "c" of "charlie" (rendered offset 12 of the content), opens the
+#      editor. The debug build's open-caret trace (logcat tag
+#      NotesEditorScroll) must read exactly caret=64: the item's source
+#      slice start (50) + bullet prefix (2) + rendered offset (12).
+#   3. Typing "Z" inserts it at that caret: the autosaved file gains
+#      "bravo Zcharlie delta echo".
+#
+# The double tap is synthesized with the harness's MT.java injector
+# (movie_player/MT.java, `dtap` command: one app_process process injects
+# both presses with exact dwell/gap timing). `input tap` cannot do it:
+# each invocation pays a full app_process startup (~300-500ms on this
+# AVD), so the second tap's DOWN lands outside the 300ms double-tap
+# window no matter how the calls are batched (verified: two batched
+# `input tap`s, and an emulator-console `event send` batch, each
+# produced exactly one single-tap callback in the app). Guest
+# /dev/input/event* is root-only and this AVD's adbd cannot root.
+#
+# Runs in both fold postures on the fold AVD (real hinge state, never wm
+# size overrides); single pass on a flat AVD.
+#
+#   scripts/bin/android-e2e notes double-tap-edit
+. "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
+PKG="${E2E_PKG:-com.connor.notes}"
+# Seed notes must stay local: disable sync before the first launch.
+e2e_disable_app_sync "$PKG"
+NAME=zzdoubletap
+CONTENT_TEXT="alpha bravo charlie delta echo"
+EXPECTED_CARET=64
+
+fail() { echo "e2e: $1" >&2; exit 1; }
+
+absent() { # SUBSTRING — fail if it is on screen
+    if e2e_text_on_screen "$1"; then
+        echo "e2e: '$1' should not be on screen" >&2
+        e2e_dump > "$E2E_OUT/fail-present.xml" || true
+        return 1
+    fi
+}
+
+# ---------------------------------------------------------------- fold posture
+# Copied from dictate-scroll.sh: real hinge state only — with a wm size
+# override active, dump coords and input injection desync and every tap
+# silently misses.
+posture() { adb_e shell cmd device_state print-state 2>/dev/null | head -1 | tr -dc '0-9'; }
+set_posture() { # fold|unfold — no-op on a flat AVD; retries the flip
+    local want="$1" cur target attempt waited
+    [ -n "$(posture)" ] || return 0
+    target=0; [ "$want" = unfold ] && target=2
+    for attempt in 1 2 3 4 5; do
+        cur="$(posture)"
+        if [ "$cur" != "$target" ]; then
+            if [ "$want" = fold ]; then adb_e emu fold >/dev/null 2>&1; else adb_e emu unfold >/dev/null 2>&1; fi
+        fi
+        waited=0
+        while [ "$(posture)" != "$target" ] && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited+1)); done
+        [ "$(posture)" = "$target" ] && { sleep 3; return 0; }
+        sleep 3   # posture flips can silently fail on a busy AVD — retry
+    done
+    echo "e2e: posture never became $want" >&2
+    return 1
+}
+
+# The display the notes task renders on (folded: the cover display — plain
+# `input` targets the dead inner display and taps land on nothing).
+notes_display() {
+    adb_e shell dumpsys activity activities 2>/dev/null | tr -d '\r' \
+        | python3 -c '
+import re, sys
+for block in sys.stdin.read().split("Task{"):
+    if "com.connor.notes" in block:
+        m = re.search(r"displayId=(\d+)", block)
+        if m:
+            print(m.group(1)); break
+'
+}
+INP_D=0
+inp() { adb_e shell input -d "$INP_D" "$@"; }
+tap_text() { # TEXT — e2e_tap_text but injecting on the app's display
+    local center i
+    for i in 1 2 3 4 5 6 7 8; do
+        if center=$(e2e_node_center "$1" 2>/dev/null); then
+            inp tap $center
+            sleep 0.7
+            return 0
+        fi
+        sleep 1
+    done
+    echo "e2e: node not found after retries: $1" >&2
+    return 1
+}
+
+seed_note() {
+    # Ship the note as one base64 blob (the device shell re-parses quoted
+    # strings; see edit-view-scroll.sh).
+    local tmp b64
+    tmp=$(mktemp)
+    {
+        printf '* zzfoldcheck section\n\n'
+        printf 'foldbody marker paragraph\n\n'
+        printf -- '- alpha bravo charlie delta echo\n\n'
+        printf 'trailing line\n'
+    } > "$tmp"
+    b64=$(base64 -w0 "$tmp")
+    rm -f "$tmp"
+    adb_e shell "run-as $PKG mkdir -p files/notes"
+    adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/$NAME.org'"
+}
+
+# --- build + push the MT touch injector (from movie_player's scenarios) ---
+MT_SH="CLASSPATH=/data/local/tmp/mtinject.dex app_process /system/bin MT"
+build_mt() {
+    : "${ANDROID_HOME:?ANDROID_HOME not set}"
+    local w jar d8
+    w=$(mktemp -d)
+    jar="$ANDROID_HOME/platforms/android-35/android.jar"
+    d8=$(ls "$ANDROID_HOME"/build-tools/*/d8 | sort -V | tail -1)
+    javac --release 11 -cp "$jar" -d "$w" "$(dirname "${BASH_SOURCE[0]}")/../movie_player/MT.java" || return 1
+    "$d8" --lib "$jar" --release "$w"/MT.class --output "$w" || return 1
+    adb_e push "$w/classes.dex" /data/local/tmp/mtinject.dex >/dev/null || return 1
+}
+build_mt || fail "mt injector build failed"
+
+# True double tap at display pixel (X, Y): 60ms press, 80ms gap, 60ms press.
+double_tap() { # X Y
+    adb_e shell "$MT_SH dtap $1 $2 60 80 60"
+}
+
+open_caret() { # -> last "open caret=N" from the editor's debug trace
+    adb_e shell "logcat -d -s NotesEditorScroll:v" 2>/dev/null | tr -d '\r' | \
+        { grep -o 'open caret=[0-9-]*' || true; } | tail -1 | cut -d= -f2
+}
+
+run_pass() { # LABEL
+    local label="$1"
+    seed_note
+    adb_e shell am force-stop "$PKG"
+    e2e_launch "$PKG"
+    adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    e2e_wait_text "New note" 60
+    INP_D="$(notes_display)"; INP_D="${INP_D:-0}"
+    sleep 1
+
+    # Open the seeded note via search.
+    tap_text "Search"
+    e2e_wait_text "Search notes" 15
+    sleep 0.5
+    inp text "$NAME"
+    e2e_wait_text "$NAME" 15
+    tap_text "$NAME"
+    e2e_wait_text "foldbody marker paragraph" 20
+    e2e_wait_text "$CONTENT_TEXT" 10
+    e2e_screenshot "$label-01-view"
+
+    # --- 1. single taps still fold/unfold the headline ---------------------
+    tap_text "* zzfoldcheck section"
+    sleep 1   # headline clicks now resolve after the double-tap timeout
+    absent "foldbody marker paragraph" || fail "$label: single tap did not fold the section"
+    absent "Insert headline" || fail "$label: single tap opened the editor"
+    # Folded headlines gain the org "..." ellipsis in their rendered text.
+    tap_text "* zzfoldcheck section..."
+    sleep 1
+    e2e_wait_text "foldbody marker paragraph" 10 || fail "$label: second single tap did not unfold"
+    e2e_screenshot "$label-02-single-taps"
+
+    # --- 2. double tap the list item at "charlie" --------------------------
+    local bounds x1 y1 x2 y2 tx ty
+    bounds=$(e2e_node_bounds "$CONTENT_TEXT") || fail "$label: list content node not found"
+    read -r x1 y1 x2 y2 <<< "$bounds"
+    # Left quarter of the "c" of charlie: rendered char index 12 of 31.
+    tx=$(python3 -c "print(int($x1 + ($x2-$x1) * 12.3 / 31))")
+    ty=$(( (y1 + y2) / 2 ))
+    double_tap "$tx" "$ty"
+    sleep 2
+    adb_e shell "logcat -d -s NotesEditorScroll:v" > "$E2E_OUT/$label-dt.log" 2>/dev/null || true
+    e2e_wait_text "Insert headline" 20 || fail "$label: double tap did not open the editor"
+    sleep 1
+    local caret
+    caret="$(open_caret)"
+    [ "$caret" = "$EXPECTED_CARET" ] || fail "$label: editor opened with caret=$caret, expected $EXPECTED_CARET"
+    e2e_screenshot "$label-03-editor"
+
+    # --- 3. typing lands at the caret --------------------------------------
+    inp text Z
+    local i ok=0
+    for i in $(seq 1 20); do
+        sleep 1
+        if adb_e shell "run-as $PKG cat files/notes/$NAME.org" 2>/dev/null | grep -q "bravo Zcharlie delta echo"; then
+            ok=1; break
+        fi
+    done
+    [ "$ok" = 1 ] || fail "$label: typed Z did not land at the double-tap caret in the saved file"
+
+    tap_text "Close"
+    e2e_wait_text "Zcharlie delta echo" 15 || fail "$label: back in view mode after close, edited text not rendered"
+    e2e_screenshot "$label-04-view-after"
+    echo "notes double-tap-edit [$label]: OK (caret=$caret)"
+}
+
+# Fold postures only on a fold AVD (the runner's default notes device is
+# the flat phone pool, whose device_state service answers but has no
+# hinge to flip). On the fold AVD: folded pass, then unfolded pass.
+AVD_NAME=$(adb_e emu avd name 2>/dev/null | head -1 | tr -d '\r')
+case "$AVD_NAME" in
+    *fold*|*Fold*)
+        set_posture fold
+        run_pass folded
+        set_posture unfold
+        run_pass unfolded
+        ;;
+    *)
+        run_pass flat
+        ;;
+esac
+
+echo "notes double-tap-edit: OK"

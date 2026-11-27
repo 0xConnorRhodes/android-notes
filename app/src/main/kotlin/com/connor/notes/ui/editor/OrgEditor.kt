@@ -460,6 +460,11 @@ fun OrgEditor(
                 Log.d(SCROLL_TRACE_TAG, "scroll=$v max=${scrollState.maxValue}")
             }
         }
+        // The caret the editor opened with (double-tap-to-edit e2e asserts
+        // it: scripts/android-e2e/notes/double-tap-edit.sh).
+        LaunchedEffect(Unit) {
+            Log.d(SCROLL_TRACE_TAG, "open caret=$startCaret scrollLine=$initialScrollLine")
+        }
     }
     var didInitialScroll by remember { mutableStateOf(initialScrollLine < 0) }
 

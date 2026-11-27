@@ -197,6 +197,11 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 onEdit = { line ->
                     nav.navigate(Routes.editor(vm.sourceType, vm.sourceArg, scrollLine = line))
                 },
+                onDoubleTapEdit = { caret, line ->
+                    nav.navigate(
+                        Routes.editor(vm.sourceType, vm.sourceArg, autoFocus = true, caret = caret, scrollLine = line)
+                    )
+                },
                 onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
                 onOpenDocument = { type, arg -> nav.navigate(Routes.document(type, arg)) },
                 // Opened from the pull-down search overlay: replace the current

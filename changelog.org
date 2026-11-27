@@ -1,5 +1,47 @@
 #+title: notes changelog
 
+* View mode: double-tap a note to edit at that spot (v108)
+<2026-11-26 Thu>
+
+Double-tapping the note body in view mode now opens the editor with
+the caret at the text offset nearest the second tap, ready to type
+(keyboard up). The tap position goes through the row's real Compose
+TextLayoutResult.getOffsetForPosition (no line-height arithmetic):
+view mode renders as a LazyColumn of per-row texts, so each row maps
+its own tap, and a pure-JVM alignment (org/ViewTapOffset.kt) then
+translates the rendered offset into a source offset for that row's
+source lines, skipping hidden syntax (a tap on a link's description
+lands inside the description in the source, not in the URL; list
+items skip the bullet/checkbox prefix; a folded headline's trailing
+"..." clamps to the line end). Taps past a line's end land at the
+line end; a double tap in the empty area below the last line (or
+anywhere in an empty note) lands at the end of the text. Headlines
+map through their own layout result the same way (their single tap
+still folds, long press still narrows). Code blocks and tables have
+no double-tap handler yet.
+
+Single taps are unchanged in effect: Compose's tap detector now
+waits out the double-tap window before dispatching a single tap, so
+a double tap never fires the single-tap action (link open,
+timestamp, citation, checkbox-adjacent text) at all, and a plain
+single tap fires it exactly once, ~300 ms later than before. Text
+selection in view mode is untouched.
+
+Unit tests: ViewTapOffsetTest (9 tests: mid-line, past-end-of-line,
+below-last-line, empty note, multi-line paragraph, link description,
+folded headline, list item, identity alignment). Full debug suite:
+414 tests, 0 failures. E2E: new scenario double-tap-edit (single tap
+on a headline still folds/unfolds without opening the editor;
+double tap on the word "charlie" in a list item opens the editor at
+caret 64, the source offset of the c of charlie; typing Z lands as
+"bravo Zcharlie delta echo" in the saved file). Passed flat, folded
+and unfolded, caret 64 asserted in every posture. The harness cannot
+synthesize a double tap with `input tap` (each invocation's
+app_process startup exceeds the 300 ms double-tap window), so the
+scenario injects both presses with the MT.java MotionEvent injector
+(movie_player's, `dtap` command, 60 ms press / 80 ms gap / 60 ms
+press), which is a true double tap to the app's gesture detector.
+
 * Editor: IME echo-revert fight during hand typing fixed (v107)
 <2026-11-26 Thu>
 

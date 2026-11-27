@@ -69,6 +69,9 @@ data class DocumentUiState(
     /** 0-based source line view mode should scroll to after the editor
      *  closes. Cleared once the list has moved. */
     val pendingScrollLine: Int? = null,
+    /** The raw source text [doc] was parsed from, kept in step with every
+     *  edit so view mode can map a double tap to a source caret offset. */
+    val sourceText: String = "",
 )
 
 /** Resolves a [sourceType]/[sourceArg] pair into a concrete [DataSource].
@@ -185,6 +188,7 @@ class DocumentViewModel(
                     loading = false,
                     title = doc.title ?: src.name,
                     doc = resolved,
+                    sourceText = text,
                 )
                 com.connor.notes.telemetry.Telemetry.event(
                     "note_open", mapOf("path" to sourceArg, "bytes" to text.length, "type" to sourceType)
@@ -219,6 +223,7 @@ class DocumentViewModel(
             redoStack.clear()
             _state.value = _state.value.copy(
                 doc = resolved,
+                sourceText = text,
                 canUndo = false,
                 canRedo = false,
                 revision = _state.value.revision + 1,
@@ -374,7 +379,7 @@ class DocumentViewModel(
             // Same emission as the new doc, so the list scrolls against the
             // re-parsed tree (fresh source lines) rather than the one the
             // editor just replaced.
-            commitEdit(newDoc, serialize = false, scrollLine = scrollLine)
+            commitEdit(newDoc, serialize = false, scrollLine = scrollLine, sourceTextOverride = newText)
         }
         // …but persist on the durable app scope, outside viewModelScope. The
         // editor's Save is a discrete, user-initiated action — it must reach
@@ -391,6 +396,7 @@ class DocumentViewModel(
         scrollLine: Int = -1,
         immediate: Boolean = false,
         announce: Boolean = true,
+        sourceTextOverride: String? = null,
     ) {
         val old = _state.value.doc
         if (old != null) {
@@ -398,15 +404,17 @@ class DocumentViewModel(
             if (undoStack.size > 50) undoStack.removeAt(0)
             redoStack.clear()
         }
+        val serialized = if (serialize) OrgSerializer.serialize(newDoc) else null
         _state.value = _state.value.copy(
             doc = newDoc,
+            sourceText = sourceTextOverride ?: serialized ?: _state.value.sourceText,
             canUndo = undoStack.isNotEmpty(),
             canRedo = false,
             pendingScrollLine = if (scrollLine >= 0) scrollLine else _state.value.pendingScrollLine,
         )
-        if (serialize) {
+        if (serialized != null) {
             scheduleSave(
-                OrgSerializer.serialize(newDoc),
+                serialized,
                 debounce = !immediate,
                 announce = announce,
             )
@@ -439,10 +447,12 @@ class DocumentViewModel(
         val current = _state.value.doc ?: return
         redoStack.add(current)
         val prev = undoStack.removeAt(undoStack.lastIndex)
+        val serializedPrev = OrgSerializer.serialize(prev)
         _state.value = _state.value.copy(
-            doc = prev, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
+            doc = prev, sourceText = serializedPrev,
+            canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
         )
-        scheduleSave(OrgSerializer.serialize(prev))
+        scheduleSave(serializedPrev)
     }
 
     fun redo() {
@@ -450,10 +460,12 @@ class DocumentViewModel(
         val current = _state.value.doc ?: return
         undoStack.add(current)
         val next = redoStack.removeAt(redoStack.lastIndex)
+        val serializedNext = OrgSerializer.serialize(next)
         _state.value = _state.value.copy(
-            doc = next, canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
+            doc = next, sourceText = serializedNext,
+            canUndo = undoStack.isNotEmpty(), canRedo = redoStack.isNotEmpty(),
         )
-        scheduleSave(OrgSerializer.serialize(next))
+        scheduleSave(serializedNext)
     }
 
     private fun scheduleSave(markup: String, debounce: Boolean = true, announce: Boolean = true) {

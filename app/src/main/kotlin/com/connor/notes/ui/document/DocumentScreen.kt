@@ -110,6 +110,10 @@ fun DocumentScreen(
     vm: DocumentViewModel,
     prefs: PreferencesData,
     onEdit: (scrollLine: Int) -> Unit,
+    /** Double tap on the note body: open the editor with the caret at this
+     *  source character offset on this source line (keyboard up, ready to
+     *  type there). */
+    onDoubleTapEdit: (caret: Int, scrollLine: Int) -> Unit,
     onNarrow: (target: String) -> Unit,
     onOpenDocument: (type: String, arg: String) -> Unit,
     onOpenNote: (path: String) -> Unit,
@@ -431,6 +435,14 @@ fun DocumentScreen(
                                 revision = state.revision,
                                 modifier = Modifier.weight(1f),
                                 listState = listState,
+                                sourceText = state.sourceText,
+                                onDoubleTapEdit = { caret ->
+                                    val line = com.connor.notes.org.sourceLineAtChar(state.sourceText, caret)
+                                    scope.launch {
+                                        vm.awaitPersisted()
+                                        onDoubleTapEdit(caret, line)
+                                    }
+                                },
                             )
                         }
                         PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))

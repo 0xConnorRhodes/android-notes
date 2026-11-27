@@ -8,6 +8,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -87,6 +92,8 @@ import com.connor.notes.org.OrgParagraph
 import com.connor.notes.org.OrgRule
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.SourceScrollTarget
+import com.connor.notes.org.sourceOffsetForListItemTap
+import com.connor.notes.org.sourceOffsetForTap
 import com.connor.notes.org.scrollTargetForLine
 import com.connor.notes.org.sourceLineAtViewport
 import com.connor.notes.org.OrgTable
@@ -444,6 +451,12 @@ fun OrgDocumentView(
     revision: Int = 0,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
+    /** Raw source text of [doc], used to map a double tap to a source
+     *  caret offset. Empty disables the mapping (double tap does nothing). */
+    sourceText: String = "",
+    /** Double tap on the note body: enter edit mode with the caret at this
+     *  source character offset (from the SECOND tap's position). */
+    onDoubleTapEdit: ((Int) -> Unit)? = null,
 ) {
     // Key flatten on revision: visibility is mutated in place on the AST.
     val rows = remember(doc, filter, revision) { flattenDocument(doc, filter) }
@@ -459,9 +472,37 @@ fun OrgDocumentView(
         modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp),
     ) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
-            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+            val row = rows[i]
+            val startLine = row.sourceLine()
+            val endLine = (i + 1 until rows.size).firstNotNullOfOrNull { j ->
+                rows[j].sourceLine().takeIf { it > startLine }
+            }
+            val tapHandler: ((String, Int) -> Unit)? =
+                if (onDoubleTapEdit != null && sourceText.isNotEmpty() && startLine >= 0) {
+                    { rendered, off ->
+                        onDoubleTapEdit(sourceOffsetForTap(sourceText, startLine, endLine, rendered, off))
+                    }
+                } else null
+            val listTapHandler: ((List<String>, Int, String, Int) -> Unit)? =
+                if (onDoubleTapEdit != null && sourceText.isNotEmpty() && startLine >= 0) {
+                    { itemTexts, idx, rendered, off ->
+                        onDoubleTapEdit(
+                            sourceOffsetForListItemTap(sourceText, startLine, endLine, itemTexts, idx, rendered, off)
+                        )
+                    }
+                } else null
+            RenderRowView(row, doc, settings, searchQuery, ix, colors, tapHandler, listTapHandler)
         }
-        item { Spacer(Modifier.size(72.dp)) }
+        item {
+            // Below the last row: a double tap here lands at the end of the
+            // text (an empty note has only this spacer, so it lands at 0).
+            val endTap = if (onDoubleTapEdit != null) {
+                Modifier.pointerInput(sourceText) {
+                    detectTapGestures(onDoubleTap = { onDoubleTapEdit(sourceText.length) })
+                }
+            } else Modifier
+            Spacer(Modifier.size(72.dp).then(endTap))
+        }
     }
 }
 
@@ -508,11 +549,13 @@ private fun RenderRowView(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     colors: OrgColors,
+    onDoubleTapText: ((String, Int) -> Unit)? = null,
+    onListDoubleTap: ((List<String>, Int, String, Int) -> Unit)? = null,
 ) {
     when (row) {
-        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors)
-        is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth, colors)
-        is ListRow -> ListComposable(row.list, settings, searchQuery, ix, row.depth, colors)
+        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors, onDoubleTapText)
+        is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
+        is ListRow -> ListComposable(row.list, settings, searchQuery, ix, row.depth, colors, onListDoubleTap)
         is BlockRow -> BlockComposable(row.block, settings, colors)
         is TableRow -> TableComposable(row.table, settings, colors)
         is RuleRow -> HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
@@ -520,19 +563,25 @@ private fun RenderRowView(
             text = AnnotatedString(": " + row.fw.text),
             style = baseTextStyle(settings).copy(color = colors.codeColor),
             modifier = Modifier.padding(start = (row.depth * 4).dp),
+            onDoubleTap = onDoubleTapText?.let { h -> { off: Int -> h(": " + row.fw.text, off) } },
         )
         is KeywordRow -> SelectableAnnotatedText(
             text = AnnotatedString("#+${row.kw.key}: ${row.kw.value}"),
             style = baseTextStyle(settings).copy(color = colors.metaColor),
             modifier = Modifier.padding(start = (row.depth * 4).dp, top = 1.dp, bottom = 1.dp),
+            onDoubleTap = onDoubleTapText?.let { h -> { off: Int -> h("#+${row.kw.key}: ${row.kw.value}", off) } },
         )
         is CommentRow -> SelectableAnnotatedText(
             text = AnnotatedString("#${row.comment.text}"),
             style = baseTextStyle(settings).copy(color = colors.metaColor),
             modifier = Modifier.padding(start = (row.depth * 4).dp, top = 1.dp, bottom = 1.dp),
+            onDoubleTap = onDoubleTapText?.let { h -> { off: Int -> h("#" + row.comment.text, off) } },
         )
         is FootnoteRow -> SelectableAnnotatedText(
             text = AnnotatedString("[fn:${row.fn.label}] " + row.fn.body.joinToString("") { it.toPlainText() }),
+            onDoubleTap = onDoubleTapText?.let { h ->
+                { off: Int -> h("[fn:${row.fn.label}] " + row.fn.body.joinToString("") { it.toPlainText() }, off) }
+            },
             style = baseTextStyle(settings).copy(
                 color = colors.footnoteColor,
                 fontSize = ((BASE_FONT_SP - 1) * settings.textScale).sp,
@@ -567,6 +616,7 @@ private fun HeadlineComposable(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     colors: OrgColors,
+    onDoubleTapText: ((String, Int) -> Unit)? = null,
 ) {
     val headline = section.headline ?: return
     val isArchive = headline.tags.any { it.equals("ARCHIVE", ignoreCase = false) }
@@ -588,6 +638,13 @@ private fun HeadlineComposable(
     // Native Android ripple (expands from the touch point) for both tap and
     // long-press — mirrors the original's Ink feedback on a tappable headline.
     val interactionSource = remember { MutableInteractionSource() }
+    // Double-tap-to-edit: combinedClickable's onDoubleClick carries no
+    // position, so the row's own text layout plus the last pointer-down
+    // position (observed, never consumed, in the Initial pass) supply the
+    // second tap's coordinates. The observer sits inside the row's 2.dp
+    // vertical padding, so its positions are already in text coordinates.
+    var headlineLayout by remember(section) { mutableStateOf<TextLayoutResult?>(null) }
+    var lastDownPos by remember(section) { mutableStateOf(Offset.Zero) }
 
     // --- Swipe actions (the original's section slide, both directions) ------------
     // Right: reveal the Cycle TODO pane; fire past half the pane width. Left:
@@ -669,6 +726,12 @@ private fun HeadlineComposable(
                     indication = LocalIndication.current,
                     onClick = { ix.onToggleSection(section) },
                     onLongClick = { ix.onLongPressSection(section) },
+                    onDoubleClick = onDoubleTapText?.let { h ->
+                        {
+                            val lr = headlineLayout
+                            if (lr != null) h(annotated.text, lr.getOffsetForPosition(lastDownPos))
+                        }
+                    },
                 )
                 .then(if (ix.enableSwipeTodo) Modifier.pointerInput(section) {
                     var acc = 0f
@@ -715,7 +778,15 @@ private fun HeadlineComposable(
                         scope.launch { slideX.snapTo(acc) }
                     }
                 } else Modifier)
-                .padding(top = 2.dp, bottom = 2.dp),
+                .padding(top = 2.dp, bottom = 2.dp)
+                .then(if (onDoubleTapText == null) Modifier else Modifier.pointerInput(section) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            ev.changes.forEach { if (it.changedToDown()) lastDownPos = it.position }
+                        }
+                    }
+                }),
         ) {
             // Headline is the title line only. Text after the source newline
             // (planning cookies, descriptions, …) lives in body rows below.
@@ -726,6 +797,7 @@ private fun HeadlineComposable(
             Text(
                 text = annotated,
                 style = base,
+                onTextLayout = { headlineLayout = it },
                 modifier = Modifier.widthIn(max = 1000.dp),
             )
         }
@@ -886,6 +958,7 @@ private fun ParagraphComposable(
     ix: RowInteractions,
     depth: Int,
     colors: OrgColors,
+    onDoubleTapText: ((String, Int) -> Unit)? = null,
 ) {
     val single = para.content.singleOrNull()
     if (single is OrgLink && single.isImage) {
@@ -897,6 +970,7 @@ private fun ParagraphComposable(
         text = annotated,
         style = baseTextStyle(settings).copy(lineHeight = lineHeightSp(settings, 1.4)),
         onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
+        onDoubleTap = onDoubleTapText?.let { h -> { off: Int -> h(annotated.text, off) } },
         modifier = Modifier.fillMaxWidth().padding(start = (depth * 4).dp, top = 2.dp, bottom = 2.dp),
     )
 }
@@ -952,9 +1026,15 @@ private fun ListComposable(
     ix: RowInteractions,
     depth: Int,
     colors: OrgColors,
+    onListDoubleTap: ((List<String>, Int, String, Int) -> Unit)? = null,
 ) {
+    // Rendered content of every item, in order: the double-tap mapping
+    // locates the tapped item's source slice by finding these in order.
+    val itemRenderedTexts = remember(list, settings, searchQuery, colors) {
+        list.items.map { renderInline(it.content, settings, searchQuery, colors, settings.readerMode).text }
+    }
     Column(modifier = Modifier.padding(start = (depth * 4).dp, bottom = 4.dp)) {
-        list.items.forEach { item ->
+        list.items.forEachIndexed { itemIndex, item ->
             Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth().padding(vertical = 1.dp)) {
                 // the upstream Flutter package renders the literal bullet ("-"/"+"/"*"/"1.") and
                 // the checkbox ("[ ]"/"[-]/"[X]") as bold text — not a "•" glyph.
@@ -992,6 +1072,9 @@ private fun ListComposable(
                     text = annotated,
                     style = baseTextStyle(settings).copy(lineHeight = lineHeightSp(settings, 1.4)),
                     onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
+                    onDoubleTap = onListDoubleTap?.let { h ->
+                        { off: Int -> h(itemRenderedTexts, itemIndex, annotated.text, off) }
+                    },
                     modifier = Modifier.widthIn(max = 700.dp),
                 )
             }
