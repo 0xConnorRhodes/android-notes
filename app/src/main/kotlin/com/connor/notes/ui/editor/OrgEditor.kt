@@ -185,19 +185,26 @@ fun OrgEditor(
     // apps such as the dictation driver) travel through the IME session as
     // DeleteAll+CommitText. The keyboard's own mirror of the field is stale
     // after that, and it re-commits the pre-edit buffer a few milliseconds
-    // later — reverting the insertion and leaving the caret mid-text (the
-    // "dictated text lands at the wrong position" bug). Such an echo always
-    // arrives as an onValueChange whose text is byte-identical to the buffer
-    // BEFORE the change the field just applied. Refuse it: keep the applied
-    // edit and its caret; the recomposition resets Compose's EditProcessor to
-    // the kept value and the IME resyncs. Continue-list rewrites already use
-    // this feed-back-a-different-value pattern.
-    var appliedBeforeLast by remember { mutableStateOf(fieldValue.text) }
-    var lastAppliedAtMs by remember { mutableStateOf(0L) }
+    // later, reverting the insertion (the "dictated text lands at the wrong
+    // position" bug). Such an echo arrives as an onValueChange whose text is
+    // byte-identical to the buffer BEFORE the change the field just applied.
+    //
+    // The v106 fight (2026-11-26, "weekly groceries.org"): the old guard armed
+    // on EVERY accepted keystroke and stayed armed while it kept rejecting, so
+    // a stale Gboard mirror re-committed the same pre-keystroke buffer every
+    // ~170 ms and every attempt was rejected (and telemetered) for the whole
+    // 1 s window, then re-armed by the next keystroke. The user's keystrokes
+    // never landed; that churn was the visible lag. Two changes break it:
+    // (1) [EchoRevertGuard] is armed only for accessibility-shaped commits
+    // (see [shouldArmEchoGuard]), never for a single-character keystroke or a
+    // continueList rewrite; (2) the first rejection latches the echo text for
+    // the rest of the window, and repeats are handled as selection-only
+    // updates (keep the text, take the caret) with no further telemetry, so a
+    // repeating echo can neither revert the edit nor spin the reject path.
+    val echoGuard = remember { EchoRevertGuard() }
 
     fun noteAppliedChange(beforeText: String) {
-        appliedBeforeLast = beforeText
-        lastAppliedAtMs = System.currentTimeMillis()
+        echoGuard.arm(beforeText, System.currentTimeMillis())
     }
 
 
@@ -224,14 +231,25 @@ fun OrgEditor(
         followCaret = true
         if (tv.text != fieldValue.text) {
             val now = System.currentTimeMillis()
-            // A keyboard-side echo of a just-applied accessibility edit: revert
-            // it (see the guard notes above).
-            if (tv.text == appliedBeforeLast && now - lastAppliedAtMs <= ECHO_REVERT_WINDOW_MS) {
-                Telemetry.event(
-                    "ime_echo_revert_rejected",
-                    mapOf("ms_after" to (now - lastAppliedAtMs), "len" to tv.text.length),
-                )
-                return
+            // A keyboard-side echo of a just-applied accessibility edit (see
+            // the guard notes above). The first echo is rejected and
+            // telemetered once; repeats inside the window are latched and
+            // handled as selection-only updates, so a keyboard that keeps
+            // re-committing its stale mirror cannot spin a reject fight.
+            when (echoGuard.onIncoming(tv.text, now)) {
+                EchoRevertGuard.Decision.REJECT -> {
+                    Telemetry.event(
+                        "ime_echo_revert_rejected",
+                        mapOf("ms_after" to echoGuard.lastRejectMsAfter(now), "len" to tv.text.length),
+                    )
+                    fieldValue = echoSelectionOnly(fieldValue, tv)
+                    return
+                }
+                EchoRevertGuard.Decision.SUPPRESS -> {
+                    fieldValue = echoSelectionOnly(fieldValue, tv)
+                    return
+                }
+                EchoRevertGuard.Decision.PROCEED -> Unit
             }
             // List continuation: pressing Enter at the end of a list item
             // carries the indentation + bullet (and checkbox, if any) onto
@@ -262,7 +280,14 @@ fun OrgEditor(
             if (now - lastPushMs > 400) pushHistory()
             lastPushMs = now
             onChange(effective.text.withTrailingLineBreak())
-            noteAppliedChange(fieldValue.text)
+            // Arm only for accessibility-shaped commits. An ordinary
+            // keystroke or a continueList rewrite disarms any stale arm, so
+            // hand typing can never be rejected as an echo.
+            if (shouldArmEchoGuard(fieldValue, tv, effective)) {
+                noteAppliedChange(fieldValue.text)
+            } else {
+                echoGuard.disarm()
+            }
             if (BuildConfig.E2E) {
                 Log.d(
                     SCROLL_TRACE_TAG,
@@ -928,6 +953,103 @@ private fun looksLikeUrl(s: String): Boolean {
 /** How long after an applied edit an IME echo-revert of that same edit is
  *  still recognized and rejected (see OrgEditor's echo-revert guard). */
 internal const val ECHO_REVERT_WINDOW_MS = 1000L
+
+/** State machine for the IME echo-revert guard. Pure and clock-injected so
+ *  the typing and dictation paths are unit-testable without a keyboard.
+ *
+ *  [arm] records the buffer from immediately before an applied edit.
+ *  [onIncoming] classifies the next text-changing value:
+ *  - PROCEED: not an echo of the armed edit (or the window has expired).
+ *  - REJECT: first echo inside the window. The caller keeps its text,
+ *    telemeters once, and latches the echo text.
+ *  - SUPPRESS: the same echo text again inside the window. The caller
+ *    keeps its text and applies only the caret, with no telemetry. A
+ *    keyboard re-committing a stale mirror every ~170 ms (the v106 fight)
+ *    therefore gets exactly one rejection per armed edit and can never
+ *    revert the text inside the window, and after the window the same
+ *    text is a legitimate edit again. */
+internal class EchoRevertGuard(private val windowMs: Long = ECHO_REVERT_WINDOW_MS) {
+    enum class Decision { PROCEED, REJECT, SUPPRESS }
+
+    private var armedBefore: String? = null
+    private var armedAtMs: Long = 0L
+    private var latchedEcho: String? = null
+    private var latchUntilMs: Long = 0L
+
+    fun arm(beforeText: String, nowMs: Long) {
+        armedBefore = beforeText
+        armedAtMs = nowMs
+        latchedEcho = null
+        latchUntilMs = 0L
+    }
+
+    fun disarm() {
+        armedBefore = null
+        latchedEcho = null
+        latchUntilMs = 0L
+    }
+
+    /** Milliseconds between the armed edit and the rejection just returned. */
+    fun lastRejectMsAfter(nowMs: Long): Long = nowMs - armedAtMs
+
+    fun onIncoming(incomingText: String, nowMs: Long): Decision {
+        val latched = latchedEcho
+        if (latched != null) {
+            if (nowMs <= latchUntilMs && incomingText == latched) return Decision.SUPPRESS
+            if (nowMs > latchUntilMs) {
+                latchedEcho = null
+                latchUntilMs = 0L
+            }
+        }
+        val before = armedBefore ?: return Decision.PROCEED
+        if (nowMs - armedAtMs > windowMs) {
+            armedBefore = null
+            return Decision.PROCEED
+        }
+        if (incomingText != before) return Decision.PROCEED
+        latchedEcho = incomingText
+        latchUntilMs = armedAtMs + windowMs
+        armedBefore = null
+        return Decision.REJECT
+    }
+}
+
+/** Keep the editor's text, take only the echo's caret (coerced into the
+ *  kept text). The a11y echo that motivated the guard is a caret move
+ *  (ACTION_SET_SELECTION) applied against the pre-edit buffer, so its
+ *  selection is the part worth honoring; its text is the stale mirror. */
+internal fun echoSelectionOnly(
+    current: TextFieldValue,
+    echo: TextFieldValue,
+): TextFieldValue {
+    val s = echo.selection.start.coerceIn(0, current.text.length)
+    val e = echo.selection.end.coerceIn(0, current.text.length)
+    return TextFieldValue(current.text, TextRange(minOf(s, e), maxOf(s, e)))
+}
+
+/** Whether accepting [incoming] (rewritten to [effective]) should arm the
+ *  echo guard with the pre-edit buffer [old].
+ *
+ *  Arm only for accessibility-shaped commits, the shape that produces a
+ *  stale-mirror echo: a whole-buffer transport whose caret had to be
+ *  re-anchored by [spliceCaretFix], or a single event that changed at
+ *  least two characters at once (a dictation commit, a paste, a swipe or
+ *  composing commit). A single-character insertion or deletion is an
+ *  ordinary keystroke and never arms. A programmatic rewrite
+ *  ([effective] differs from [incoming], e.g. continueList) never arms:
+ *  feeding a different value back is already the resync, and arming on it
+ *  is what desynced hand typing in v106. */
+internal fun shouldArmEchoGuard(
+    old: TextFieldValue,
+    incoming: TextFieldValue,
+    effective: TextFieldValue,
+): Boolean {
+    if (effective.text != incoming.text) return false
+    if (effective.selection != incoming.selection) return true
+    val diff = firstDiffRange(old.text, incoming.text)
+    val changed = (diff.prevEnd - diff.start) + (diff.nextEnd - diff.start)
+    return changed >= 2
+}
 
 /** Logcat tag for the debug-build scroll trace (see the snapshotFlow logger in
  *  OrgEditor; consumed by scripts/android-e2e/notes/dictate-scroll.sh). */
