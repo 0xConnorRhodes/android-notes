@@ -40,21 +40,62 @@ set_posture() { # fold|unfold
     while [ "$(posture)" != "$target" ] && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited+1)); done
     sleep 3
 }
-shot() { # NAME
-    e2e_screenshot "$1"
+shot() { # NAME - screencap the display the app is on (fold-safe, like toolbar-buttons)
+    local idx=0 ids id
+    if [ -n "$(posture)" ] && [ "$(posture)" = "0" ]; then idx=1; fi
+    ids=$(adb_e shell dumpsys SurfaceFlinger --display-id 2>/dev/null | grep -oE '[0-9]{10,}')
+    id=$(printf '%s\n' "$ids" | sed -n "$((idx + 1))p")
+    [ -z "$id" ] && id=$(printf '%s\n' "$ids" | head -1)
+    adb_e shell screencap -d "$id" -p /data/local/tmp/e2e_lp.png >/dev/null 2>&1 || adb_e shell screencap -p /data/local/tmp/e2e_lp.png >/dev/null
+    adb_e pull /data/local/tmp/e2e_lp.png "$E2E_OUT/$1.png" >/dev/null
     e2e_assert_status_bar_legible "$E2E_OUT/$1.png" "$1" || { echo "e2e: status bar illegible in $1" >&2; exit 1; }
 }
+notes_display() {
+    adb_e shell dumpsys activity activities 2>/dev/null | tr -d '\r' | python3 -c '
+import re, sys
+for block in sys.stdin.read().split("Task{"):
+    if "com.connor.notes" in block:
+        m = re.search(r"displayId=(\d+)", block)
+        if m: print(m.group(1)); break
+'
+}
+INP_D=0
+onscreen_desc_center() { # DESC - center only when fully within screen width
+    local W; W=$(adb_e shell wm size | grep -oE '[0-9]+x[0-9]+' | head -1 | cut -d x -f1)
+    e2e_dump | E2E_D="$1" E2E_W="$W" python3 -c '
+import os, re, sys
+want, W = os.environ["E2E_D"], int(os.environ["E2E_W"])
+for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
+    tag = node.group(0)
+    m = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    if not m or m.group(1) != want: continue
+    b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\", tag)
+    if not b: continue
+    x1, y1, x2, y2 = map(int, b.groups())
+    if x1 >= 0 and x2 <= W and y2 > y1: print((x1+x2)//2, (y1+y2)//2); break
+'
+}
 # Tap the toolbar Link button: the bar scrolls horizontally, so swipe
-# it left until the Link node appears, then tap by content-desc.
+# it left (on the app's own display) until Link is fully on screen.
 tap_link_button() {
-    local i y
-    for i in $(seq 1 12); do
-        if e2e_tap_desc "Link" 2>/dev/null; then sleep 1; return 0; fi
+    local i c p="" y x
+    INP_D=$(notes_display); INP_D=${INP_D:-0}
+    for i in $(seq 1 30); do
+        c=$(onscreen_desc_center "Link")
+        if [ -n "$c" ]; then
+            if [ "$c" = "$p" ]; then
+                read -r x y <<< "$c"
+                adb_e shell input -d "$INP_D" tap "$x" "$y"; sleep 2; return 0
+            fi
+            p="$c"; sleep 0.5; continue
+        fi
+        p=""
         c=$(e2e_node_center "Undo" 2>/dev/null || true); y=${c##* }
         [ -n "$y" ] && [ "$y" != "$c" ] || y=1000
-        adb_e shell input swipe 700 "$y" 200 "$y" 300 >/dev/null 2>&1 || true
+        adb_e shell input -d "$INP_D" swipe 700 "$y" 200 "$y" 300 >/dev/null 2>&1 || true
         sleep 1
     done
+    e2e_dump | grep -oE 'content-desc="[^"]*"' | sort -u >&2 || true
     echo "e2e: Link button not reachable" >&2; exit 1
 }
 open_editor() {
