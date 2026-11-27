@@ -92,8 +92,13 @@ tap_link_button() {
             p="$c"; sleep 0.5; continue
         fi
         p=""
-        c=$(e2e_node_center "Undo" 2>/dev/null || true); y=${c##* }
-        [ -n "$y" ] && [ "$y" != "$c" ] || y=1000
+        y=""
+        for d in Undo Bold Italic Code; do
+            c=$(e2e_node_center "$d" 2>/dev/null || true); y=${c##* }
+            [ -n "$y" ] && [ "$y" != "$c" ] && break
+            y=""
+        done
+        [ -n "$y" ] || y=2100
         adb_e shell input -d "$INP_D" swipe 700 "$y" 200 "$y" 300 >/dev/null 2>&1 || true
         sleep 1
     done
