@@ -1,5 +1,27 @@
 #+title: notes changelog
 
+* Link picker in the editor: insert note and heading links (v111)
+<2026-11-27 Fri>
+
+The editor toolbar Link button now opens a bottom-sheet link
+picker (design Option A) instead of wrapping a typed URL. Stage 1
+lists every note with a fuzzy search box (subsequence match on
+file name and path, matched letters highlighted, best matches
+first); tapping a note inserts a whole-note link at the cursor,
+[[file:<relative path>][<note name>]], and closes the sheet. Each
+note row also has a # button that drills into that note's
+headings inside the same sheet: a breadcrumb with back, a pinned
+"Link to whole note" row first, then the headings in document
+order indented by level, filtered by the same fuzzy search.
+Tapping a heading inserts
+[[file:<relative path>::*<heading>][<heading>]]. Relative paths
+reuse the rename/move link computation, so picker links spell
+targets exactly like rename-rewritten links. Heading text is
+sanitized (brackets become parentheses) so it cannot break the
+link. Editors without a notes tree (section and capture editors)
+keep the old URL-wrap Link behavior. Covered by NoteLinkTest unit
+tests and the link-picker e2e scenario (folded and unfolded).
+
 * Notification icon: asterisk instead of bell (v110)
 <2026-11-27 Fri>
 
