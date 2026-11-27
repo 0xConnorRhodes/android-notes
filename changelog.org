@@ -1,5 +1,30 @@
 #+title: notes changelog
 
+* Notification icon: asterisk instead of bell (v110)
+<2026-11-27 Fri>
+
+Agenda notifications now use a new asterisk small icon
+(res/drawable/ic_notification_asterisk.xml) instead of the system
+bell (android.R.drawable.ic_popup_reminder). The icon is a bold
+six-spoke asterisk with rounded ends, one spoke pointing straight
+up: plain white silhouette on transparency in a 24 x 24 viewBox,
+center (12, 12), outer radius 9.6, stroke width 3.7, round caps,
+shipped as a stroke-based vector drawable for the system to tint.
+
+AgendaNotifier.postTitled was the only setSmallIcon call site in
+the app, and the manifest declares no default notification icon,
+so that one change covers every notification the app posts. The
+old bell was a system drawable, not an app resource, so there was
+no bell drawable to remove. No other notification behavior
+changed: channel, titles, text, actions, deep links, and sounds
+are untouched.
+
+Proof: full unit suite passes (414 tests, 0 failures). The
+notification-tap e2e on the AVD posted real agenda notifications
+and passed; its notification shade screenshot shows the asterisk
+as the small icon in the status bar and on the notification card
+header, next to "Notes".
+
 * View mode: double-tap edit no longer scrolls (v109)
 <2026-11-26 Thu>
 

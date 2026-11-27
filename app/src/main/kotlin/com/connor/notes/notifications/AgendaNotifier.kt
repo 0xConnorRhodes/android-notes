@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import com.connor.notes.R
 import com.connor.notes.org.agendaEntries
 import com.connor.notes.org.OrgParser
 import com.connor.notes.org.applyDefaultVisibility
@@ -134,7 +135,7 @@ object AgendaNotifier {
             )
         }
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
+            .setSmallIcon(R.drawable.ic_notification_asterisk)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(title + "\n" + body + (path?.let { " ($it)" } ?: "")))
