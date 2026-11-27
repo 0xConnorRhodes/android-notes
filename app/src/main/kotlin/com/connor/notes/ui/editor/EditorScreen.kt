@@ -49,6 +49,10 @@ fun EditorScreen(
     caret: Int = -1,
     /** 0-based source line to show at the top. -1 opens at the top of the note. */
     scrollLine: Int = -1,
+    /** Screen Y (px) the tapped line sat at in view mode (double-tap
+     *  entry): the editor keeps that line at that Y instead of pinning
+     *  it to the top. -1 disables the anchor. */
+    anchorY: Int = -1,
     /** Note-switcher search result: open [path] in view mode. [text] is the
      *  flushed buffer (already persisted) for the splice-back into the
      *  document below. Null disables the pull-to-search gesture. */
@@ -121,6 +125,7 @@ fun EditorScreen(
             autoFocus = autoFocus,
             initialCaret = caret,
             initialScrollLine = scrollLine,
+            initialAnchorY = anchorY,
             textScale = prefs.textScale.toFloat(),
             toolbar = prefs.toolbar,
             attachScope = app.appScope,

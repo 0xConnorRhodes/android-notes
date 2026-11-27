@@ -1,5 +1,36 @@
 #+title: notes changelog
 
+* View mode: double-tap edit no longer scrolls (v109)
+<2026-11-26 Thu>
+
+v108's double-tap entry pinned the tapped line to the top of the
+editor, so the note visibly jumped on every double tap. Now the tap
+also records the tapped line's screen Y (the row's real layout:
+LazyColumn window position + item offset + the line's top within the
+row, all in px), it travels through the editor route as anchorY, and
+the editor's initial scroll places that line at that exact screen Y
+instead of pinning it to the top. The Edit button path is unchanged
+(no anchor, still pins its scroll line to the top).
+
+One mechanical wrinkle: a short note's editor scroll range is only
+~22 px (the text area is min-height filler), far less than an anchor
+can need (the seeded e2e note needed 129 px: rendered view rows pack
+blank lines away, the editor counts them, so the same line sits
+lower). For an anchored open the editor grows its bottom padding by
+exactly the deficit once, which extends the scroll range invisibly
+(the blank area below the text already fills the viewport).
+
+E2E (double-tap-edit, extended): the tapped line's screen top is
+recorded from the view-mode dump and compared with the editor's
+anchor trace in every posture. Measured shifts: list line 1 px flat
+(373 -> 372), 0 px folded (422 -> 422), 0 px unfolded (406 -> 406);
+headline 1 px in all three (248 -> 247 flat, 313 -> 312 folded,
+297 -> 296 unfolded), with the first visible line asserted line 0
+in both modes for the headline tap. Caret assertions unchanged
+(charlie still opens at caret 64, typed Z still lands as
+"bravo Zcharlie delta echo"). Full debug suite: 414 tests,
+0 failures. edit-view-scroll e2e still passes.
+
 * View mode: double-tap a note to edit at that spot (v108)
 <2026-11-26 Thu>
 

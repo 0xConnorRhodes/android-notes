@@ -60,6 +60,8 @@ import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -126,6 +128,12 @@ fun OrgEditor(
     /** 0-based source line to align to the top on open. -1 keeps the default
      *  (top of the buffer, caret-follow enabled immediately). */
     initialScrollLine: Int = -1,
+    /** Screen Y (px, window coordinates) at which the [initialScrollLine]'s
+     *  top sat in view mode, for the double-tap entry: when >= 0 the
+     *  initial scroll keeps that line at that exact screen Y instead of
+     *  pinning it to the top of the viewport. -1 pins to the top (the
+     *  Edit button's behavior). */
+    initialAnchorY: Int = -1,
     textScale: Float = 1f,
     /** Persistent warning line above the text (e.g. save-refused notice).
      *  Null hides it. */
@@ -161,6 +169,17 @@ fun OrgEditor(
     }
     // Declared before onType so the debug trace below can capture it.
     val scrollState = rememberScrollState()
+    // Screen Y of the text viewport's top edge (window coordinates),
+    // measured on the text area's outer Box; the double-tap anchor math
+    // needs it to place a line at an absolute screen Y.
+    var viewportWindowTop by remember { mutableStateOf(-1) }
+    // Extra bottom padding grown on demand for an anchored open: a short
+    // note's scroll range is only ~22px (the text area is min-height
+    // filler), far less than the scroll an anchor can need, so the range
+    // is extended by exactly the deficit. Invisible in practice: it only
+    // lengthens the blank area below the text, which already fills the
+    // viewport.
+    var anchorExtraBottomPx by remember { mutableStateOf(0) }
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -463,7 +482,7 @@ fun OrgEditor(
         // The caret the editor opened with (double-tap-to-edit e2e asserts
         // it: scripts/android-e2e/notes/double-tap-edit.sh).
         LaunchedEffect(Unit) {
-            Log.d(SCROLL_TRACE_TAG, "open caret=$startCaret scrollLine=$initialScrollLine")
+            Log.d(SCROLL_TRACE_TAG, "open caret=$startCaret scrollLine=$initialScrollLine anchor=$initialAnchorY")
         }
     }
     var didInitialScroll by remember { mutableStateOf(initialScrollLine < 0) }
@@ -492,24 +511,51 @@ fun OrgEditor(
     // parks the viewport there without moving the caret. Caret-follow stays
     // off, so a caret still sitting at offset 0 cannot pull the view back
     // to the top. A tap or keystroke arms follow.
-    LaunchedEffect(layoutResult, scrollState.maxValue) {
+    LaunchedEffect(layoutResult, scrollState.maxValue, viewportWindowTop) {
         if (didInitialScroll || followCaret) {
             didInitialScroll = true
             return@LaunchedEffect
         }
         val layout = layoutResult ?: return@LaunchedEffect
         if (scrollState.viewportSize == 0) return@LaunchedEffect
+        // The anchor math needs the viewport's screen position; wait for
+        // the first global-position measurement.
+        if (initialAnchorY >= 0 && viewportWindowTop < 0) return@LaunchedEffect
         val offset = charOffsetOfSourceLine(fieldValue.text, initialScrollLine)
             .coerceIn(0, fieldValue.text.length)
         val visual = layout.getLineForOffset(offset)
-        val y = (padTopPx + layout.getLineTop(visual)).toInt()
+        val lineTopPx = padTopPx + layout.getLineTop(visual)
+        // No anchor: pin the line to the top (Edit button). Anchored
+        // (double tap): scroll only enough that the line's top lands at
+        // the same screen Y it had in view mode — no shift at all when
+        // the two layouts agree, and never a jump to the top.
+        val y = if (initialAnchorY >= 0) {
+            (lineTopPx - (initialAnchorY - viewportWindowTop)).toInt()
+        } else {
+            lineTopPx.toInt()
+        }
         // maxValue lags the text layout by a frame. Don't lock in a scroll
         // clamped to a not-yet-real range — wait until the scrollable is at
         // least as tall as the text.
         val measured = scrollState.maxValue + scrollState.viewportSize
         val contentBottom = (padTopPx + layout.size.height).toInt()
         if (measured + 2 < contentBottom) return@LaunchedEffect
+        // Anchored open on a short note: the scroll range (~22px of
+        // filler) can be far smaller than the scroll the anchor needs.
+        // Grow the bottom padding by the deficit once; the maxValue
+        // change re-runs this effect, which then scrolls for real.
+        if (initialAnchorY >= 0 && y > scrollState.maxValue && anchorExtraBottomPx == 0) {
+            anchorExtraBottomPx = y - scrollState.maxValue
+            return@LaunchedEffect
+        }
         scrollState.scrollTo(y.coerceIn(0, scrollState.maxValue))
+        if (BuildConfig.E2E && initialAnchorY >= 0) {
+            Log.d(
+                SCROLL_TRACE_TAG,
+                "anchor lineScreenY=${viewportWindowTop + (lineTopPx - scrollState.value).toInt()} " +
+                    "topLine=${viewportSourceLine()} scroll=${scrollState.value}",
+            )
+        }
         didInitialScroll = true
     }
 
@@ -639,6 +685,7 @@ fun OrgEditor(
                 Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .onGloballyPositioned { viewportWindowTop = it.positionInWindow().y.toInt() }
                     .then(if (onOpenNote != null) Modifier.pullToSearch(pullSearch) else Modifier),
             ) {
                 BoxWithConstraints(
@@ -653,7 +700,7 @@ fun OrgEditor(
                         .heightIn(min = minEditorHeight)
                         .verticalScroll(scrollState)
                         .padding(horizontal = 12.dp, vertical = 8.dp)
-                        .padding(bottom = 72.dp),
+                        .padding(bottom = 72.dp + with(LocalDensity.current) { anchorExtraBottomPx.toDp() }),
                 ) {
                     val fieldMin = minEditorHeight - 8.dp - 72.dp
                     // Colored overlay (below): owns the syntax colors.

@@ -15,6 +15,13 @@
 #      slice start (50) + bullet prefix (2) + rendered offset (12).
 #   3. Typing "Z" inserts it at that caret: the autosaved file gains
 #      "bravo Zcharlie delta echo".
+#   4. NO SHIFT: entering edit mode must not scroll. The tapped line's
+#      screen top in edit mode (from the editor's anchor trace: the
+#      initial scroll places the line at the exact screen Y it had in
+#      view mode) must match its view-mode top within 12px. Asserted for
+#      the list line (2) and again for the headline (below), where the
+#      first visible line is also asserted: line 0 at the top in view
+#      mode, line 0 at the top in edit mode.
 #
 # The double tap is synthesized with the harness's MT.java injector
 # (movie_player/MT.java, `dtap` command: one app_process process injects
@@ -142,6 +149,23 @@ open_caret() { # -> last "open caret=N" from the editor's debug trace
         { grep -o 'open caret=[0-9-]*' || true; } | tail -1 | cut -d= -f2
 }
 
+trace_num() { # PATTERN — last "PATTERN=<int>" in the NotesEditorScroll trace
+    adb_e shell "logcat -d -s NotesEditorScroll:v" 2>/dev/null | tr -d '\r' | \
+        { grep -o "$1=[0-9-]*" || true; } | tail -1 | cut -d= -f2
+}
+
+# assert_no_shift VIEW_TOP LABEL — the editor's anchor trace must place
+# the tapped line's top within 12px of its view-mode screen top.
+assert_no_shift() { # VIEW_TOP WHAT
+    local view_top="$1" what="$2" ed_y dy
+    ed_y=$(trace_num 'anchor lineScreenY')
+    [ -n "$ed_y" ] || fail "$label: no editor anchor trace for $what"
+    dy=$(( ed_y - view_top )); [ $dy -lt 0 ] && dy=$(( -dy ))
+    echo "notes double-tap-edit [$label]: $what line viewY=$view_top editorY=$ed_y shift=${dy}px"
+    [ "$dy" -le 12 ] || fail "$label: $what line shifted ${dy}px entering edit mode (view top=$view_top, editor top=$ed_y)"
+    LAST_SHIFT=$dy
+}
+
 run_pass() { # LABEL
     local label="$1"
     seed_note
@@ -189,6 +213,10 @@ run_pass() { # LABEL
     local caret
     caret="$(open_caret)"
     [ "$caret" = "$EXPECTED_CARET" ] || fail "$label: editor opened with caret=$caret, expected $EXPECTED_CARET"
+    # No shift: the list line's top (y1 from the view dump above) must be
+    # the editor's line top too.
+    assert_no_shift "$y1" "charlie"
+    local shift1=$LAST_SHIFT
     e2e_screenshot "$label-03-editor"
 
     # --- 3. typing lands at the caret --------------------------------------
@@ -205,7 +233,27 @@ run_pass() { # LABEL
     tap_text "Close"
     e2e_wait_text "Zcharlie delta echo" 15 || fail "$label: back in view mode after close, edited text not rendered"
     e2e_screenshot "$label-04-view-after"
-    echo "notes double-tap-edit [$label]: OK (caret=$caret)"
+
+    # --- 4. double tap the headline: no shift, first line stays first ----
+    local hbounds hx1 hy1 hx2 hy2 hcx hcy h_first h_top
+    hbounds=$(e2e_node_bounds "* zzfoldcheck section") || fail "$label: headline node not found after close"
+    read -r hx1 hy1 hx2 hy2 <<< "$hbounds"
+    hcx=$(( (hx1 + hx2) / 2 )); hcy=$(( (hy1 + hy2) / 2 ))
+    adb_e shell logcat -c >/dev/null 2>&1 || true
+    double_tap "$hcx" "$hcy"
+    e2e_wait_text "Insert headline" 20 || fail "$label: headline double tap did not open the editor"
+    sleep 1
+    assert_no_shift "$hy1" "headline"
+    local shift2=$LAST_SHIFT
+    h_first=$(trace_num 'firstLine')
+    h_top=$(trace_num 'topLine')
+    [ "$h_first" = "0" ] || fail "$label: view-mode first visible line was $h_first, expected 0"
+    [ "$h_top" = "0" ] || fail "$label: editor first visible line is $h_top, expected 0 (same as view mode)"
+    echo "notes double-tap-edit [$label]: first visible line view=0 editor=$h_top"
+    e2e_screenshot "$label-05-editor-headline"
+    tap_text "Close"
+    e2e_wait_text "trailing line" 15 || fail "$label: back in view mode after headline edit close"
+    echo "notes double-tap-edit [$label]: OK (caret=$caret, charlie shift=${shift1}px, headline shift=${shift2}px, first line 0 in both modes)"
 }
 
 # Fold postures only on a fold AVD (the runner's default notes device is

@@ -112,8 +112,9 @@ fun DocumentScreen(
     onEdit: (scrollLine: Int) -> Unit,
     /** Double tap on the note body: open the editor with the caret at this
      *  source character offset on this source line (keyboard up, ready to
-     *  type there). */
-    onDoubleTapEdit: (caret: Int, scrollLine: Int) -> Unit,
+     *  type there), keeping the tapped line at this screen Y (px; -1
+     *  unknown) instead of scrolling it to the top. */
+    onDoubleTapEdit: (caret: Int, scrollLine: Int, anchorY: Int) -> Unit,
     onNarrow: (target: String) -> Unit,
     onOpenDocument: (type: String, arg: String) -> Unit,
     onOpenNote: (path: String) -> Unit,
@@ -436,11 +437,17 @@ fun DocumentScreen(
                                 modifier = Modifier.weight(1f),
                                 listState = listState,
                                 sourceText = state.sourceText,
-                                onDoubleTapEdit = { caret ->
+                                onDoubleTapEdit = { caret, anchorY ->
                                     val line = com.connor.notes.org.sourceLineAtChar(state.sourceText, caret)
+                                    if (com.connor.notes.BuildConfig.E2E) {
+                                        android.util.Log.d(
+                                            "NotesEditorScroll",
+                                            "view anchorY=$anchorY firstLine=${viewportSourceLine()} tappedLine=$line",
+                                        )
+                                    }
                                     scope.launch {
                                         vm.awaitPersisted()
-                                        onDoubleTapEdit(caret, line)
+                                        onDoubleTapEdit(caret, line, anchorY)
                                     }
                                 },
                             )

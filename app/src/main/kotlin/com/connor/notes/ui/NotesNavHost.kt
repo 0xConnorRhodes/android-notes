@@ -28,7 +28,7 @@ import com.connor.notes.ui.settings.ToolbarSettingsScreen
 object Routes {
     const val syncedNotes = "syncedNotes"
     const val document = "document/{sourceType}/{sourceArg}"
-    const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}&scrollLine={scrollLine}"
+    const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}&scrollLine={scrollLine}&anchorY={anchorY}"
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
     const val settings = "settings"
     const val toolbarSettings = "toolbarSettings"
@@ -42,12 +42,14 @@ object Routes {
         autoFocus: Boolean = false,
         caret: Int = -1,
         scrollLine: Int = -1,
+        anchorY: Int = -1,
     ): String {
         val base = "editor/$type/${enc(arg)}"
         val q = buildList {
             if (autoFocus) add("autoFocus=true")
             if (caret >= 0) add("caret=$caret")
             if (scrollLine >= 0) add("scrollLine=$scrollLine")
+            if (anchorY >= 0) add("anchorY=$anchorY")
         }
         return if (q.isEmpty()) base else "$base?${q.joinToString("&")}"
     }
@@ -197,9 +199,12 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 onEdit = { line ->
                     nav.navigate(Routes.editor(vm.sourceType, vm.sourceArg, scrollLine = line))
                 },
-                onDoubleTapEdit = { caret, line ->
+                onDoubleTapEdit = { caret, line, anchorY ->
                     nav.navigate(
-                        Routes.editor(vm.sourceType, vm.sourceArg, autoFocus = true, caret = caret, scrollLine = line)
+                        Routes.editor(
+                            vm.sourceType, vm.sourceArg,
+                            autoFocus = true, caret = caret, scrollLine = line, anchorY = anchorY,
+                        )
                     )
                 },
                 onNarrow = { target -> nav.navigate(Routes.narrow(vm.sourceType, vm.sourceArg, target)) },
@@ -224,6 +229,7 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 navArgument("autoFocus") { type = NavType.BoolType; defaultValue = false },
                 navArgument("caret") { type = NavType.IntType; defaultValue = -1 },
                 navArgument("scrollLine") { type = NavType.IntType; defaultValue = -1 },
+                navArgument("anchorY") { type = NavType.IntType; defaultValue = -1 },
             ),
         ) { entry ->
             EditorScreen(
@@ -233,6 +239,7 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 autoFocus = entry.arguments?.getBoolean("autoFocus") ?: false,
                 caret = entry.arguments?.getInt("caret") ?: -1,
                 scrollLine = entry.arguments?.getInt("scrollLine") ?: -1,
+                anchorY = entry.arguments?.getInt("anchorY") ?: -1,
                 onClose = { text, line ->
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
                     nav.previousBackStackEntry?.savedStateHandle?.set("scrollLine", line)
