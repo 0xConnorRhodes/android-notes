@@ -50,14 +50,8 @@ tap_link_button() {
     local i y
     for i in $(seq 1 12); do
         if e2e_tap_desc "Link" 2>/dev/null; then sleep 1; return 0; fi
-        y=$(e2e_dump | python3 -c '
-import re,sys
-for n in re.finditer(r"<node [^>]*>", sys.stdin.read()):
-    if "content-desc=\"Undo\"" in n.group(0):
-        b=re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\", n.group(0))
-        if b: print((int(b.group(2))+int(b.group(4)))//2); break
-')
-        [ -n "$y" ] || y=1000
+        c=$(e2e_node_center "Undo" 2>/dev/null || true); y=${c##* }
+        [ -n "$y" ] && [ "$y" != "$c" ] || y=1000
         adb_e shell input swipe 700 "$y" 200 "$y" 300 >/dev/null 2>&1 || true
         sleep 1
     done
