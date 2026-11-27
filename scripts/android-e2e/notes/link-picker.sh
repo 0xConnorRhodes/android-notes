@@ -65,13 +65,15 @@ onscreen_desc_center() { # DESC - center only when fully within screen width
     e2e_dump | E2E_D="$1" E2E_W="$W" python3 -c '
 import os, re, sys
 want, W = os.environ["E2E_D"], int(os.environ["E2E_W"])
+q = chr(34)
+needle = "content-desc=" + q + want + q
 for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
     tag = node.group(0)
-    m = re.search(r"content-desc=\"([^\"]*)\"", tag)
-    if not m or m.group(1) != want: continue
-    b = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\", tag)
-    if not b: continue
-    x1, y1, x2, y2 = map(int, b.groups())
+    if needle not in tag: continue
+    seg = tag.split("bounds=", 1)[-1]
+    nums = [int(x) for x in re.findall(r"\d+", seg)[:4]]
+    if len(nums) < 4: continue
+    x1, y1, x2, y2 = nums
     if x1 >= 0 and x2 <= W and y2 > y1: print((x1+x2)//2, (y1+y2)//2); break
 '
 }
