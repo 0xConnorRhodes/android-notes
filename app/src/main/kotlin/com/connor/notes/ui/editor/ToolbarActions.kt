@@ -32,6 +32,9 @@ import androidx.compose.material.icons.filled.FormatUnderlined
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -334,6 +337,90 @@ internal fun insertSnippetAt(tv: TextFieldValue, content: String): TextFieldValu
     val newText = text.substring(0, s) + content + text.substring(s)
     val caret = (s + content.length).coerceIn(0, newText.length)
     return TextFieldValue(newText, TextRange(caret, caret))
+}
+
+/** Org hyperlink for [url]/[description]: `[[url][description]]`, or
+ *  `[[url]]` when the description is blank. */
+internal fun hyperlinkText(url: String, description: String): String {
+    val u = url.trim()
+    val d = description.trim()
+    return if (d.isEmpty()) "[[$u]]" else "[[$u][$d]]"
+}
+
+/** Replace the selection (or insert at the caret) with a hyperlink to
+ *  [url]; caret lands right after the inserted link. Blank URL is a no-op. */
+internal fun insertHyperlink(tv: TextFieldValue, url: String, description: String): TextFieldValue {
+    if (url.isBlank()) return tv
+    val text = tv.text
+    val s = minOf(tv.selection.start, tv.selection.end).coerceIn(0, text.length)
+    val e = maxOf(tv.selection.start, tv.selection.end).coerceIn(0, text.length)
+    val replacement = hyperlinkText(url, description)
+    val newText = text.substring(0, s) + replacement + text.substring(e)
+    val caret = (s + replacement.length).coerceIn(0, newText.length)
+    return TextFieldValue(newText, TextRange(caret, caret))
+}
+
+/** The trimmed [text] if it looks like a single web URL, else empty.
+ *  Used for the clipboard prefill: one token, a scheme or www. head,
+ *  and a dot in the host part. */
+internal fun hyperlinkPrefillUrl(text: String?): String {
+    val t = text?.trim().orEmpty()
+    if (t.isEmpty() || t.any { it.isWhitespace() }) return ""
+    val rest = when {
+        t.startsWith("https://", ignoreCase = true) -> t.substring(8)
+        t.startsWith("http://", ignoreCase = true) -> t.substring(7)
+        t.startsWith("www.", ignoreCase = true) -> t.substring(4)
+        else -> return ""
+    }
+    return if (rest.contains('.') && rest.none { it == '[' || it == ']' }) t else ""
+}
+
+/** Selected text of [tv] (bounds-safe), for the description prefill. */
+internal fun selectedText(tv: TextFieldValue): String {
+    val s = minOf(tv.selection.start, tv.selection.end).coerceIn(0, tv.text.length)
+    val e = maxOf(tv.selection.start, tv.selection.end).coerceIn(0, tv.text.length)
+    return tv.text.substring(s, e)
+}
+
+/** Small non-scrollable overlay for the hyperlink button: URL field
+ *  (prefilled from a URL-looking clipboard) and description field
+ *  (prefilled from the editor selection). Confirm inserts; cancel and
+ *  dismiss change nothing. Sized to fit its content at once. */
+@Composable
+internal fun HyperlinkDialog(
+    initialUrl: String,
+    initialDescription: String,
+    onInsert: (url: String, description: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var url by remember { mutableStateOf(initialUrl) }
+    var description by remember { mutableStateOf(initialDescription) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Insert hyperlink") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("URL") },
+                    singleLine = true,
+                    modifier = Modifier.semantics { contentDescription = "Hyperlink URL" },
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description") },
+                    singleLine = true,
+                    modifier = Modifier.semantics { contentDescription = "Hyperlink description" },
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = url.isNotBlank(), onClick = { onInsert(url, description) }) { Text("Insert") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 /** Insert [before]/[after] around the selection/caret, caret before [after]
@@ -700,6 +787,7 @@ internal fun ToolbarButton.icon(): ImageVector = when (this) {
     ToolbarButton.Strikethrough -> Icons.Filled.FormatStrikethrough
     ToolbarButton.Code -> Icons.Filled.Code
     ToolbarButton.Link -> Icons.Filled.Link
+    ToolbarButton.Hyperlink -> Icons.Filled.Public
     ToolbarButton.AttachImage -> Icons.Filled.Image
     ToolbarButton.InsertDate -> Icons.Filled.CalendarToday
     ToolbarButton.SpecialKey -> Icons.Filled.Keyboard

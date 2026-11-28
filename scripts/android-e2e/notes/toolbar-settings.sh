@@ -63,7 +63,7 @@ bar_y() {
     e2e_dump | python3 -c '
 import re, sys
 labels = ["Undo","Redo","Insert headline","Unordered list","Ordered list","Outdent","Indent",
-    "Bold","Italic","Underline","Strikethrough","Code","Link","Attach image","Insert date",
+    "Bold","Italic","Underline","Strikethrough","Code","Link","Insert hyperlink","Attach image","Insert date",
     "Special Key","Check list","Duplicate lines","Delete lines","Insert snippet","Start new line","Quote"]
 xml = sys.stdin.read()
 for node in re.finditer(r"<node [^>]*>", xml):
@@ -158,7 +158,7 @@ open_editor_and_bar() { # open the note's editor; echo the bar desc order into a
     settle
     # Collect the bar's button order by scrolling it: only near-viewport
     # buttons carry usable bounds in the dump. Ordered fragments are merged
-    # (first-seen order) until all 22 are seen. Dump-to-file first: a
+    # (first-seen order) until all 23 are seen. Dump-to-file first: a
     # `e2e_dump | python3 -` pipe cannot coexist with a heredoc program.
     local W; W=$(screen_w)
     : > "$1"
@@ -167,7 +167,7 @@ open_editor_and_bar() { # open the note's editor; echo the bar desc order into a
         python3 -c '
 import re, sys
 labels = ["Undo","Redo","Insert headline","Unordered list","Ordered list","Outdent","Indent",
-    "Bold","Italic","Underline","Strikethrough","Code","Link","Attach image","Insert date",
+    "Bold","Italic","Underline","Strikethrough","Code","Link","Insert hyperlink","Attach image","Insert date",
     "Special Key","Check list","Duplicate lines","Delete lines","Insert snippet","Start new line","Quote"]
 xml = open("bar-dump.xml").read()
 have = [l.strip() for l in open(sys.argv[1]) if l.strip()]
@@ -201,7 +201,7 @@ print(len(have), lasty)
         done
         for _ in $(seq 1 16); do
             read -r count lasty < <(collect_bar_row "$1")
-            [ "$count" -ge 22 ] && break 2
+            [ "$count" -ge 23 ] && break 2
             [ "$lasty" -gt 0 ] || break   # no toolbar buttons at all (bar hidden)
             adb_e shell input swipe $((W - 180)) "$lasty" $((W - 180 - 380)) "$lasty" 300
             sleep 0.6
@@ -225,7 +225,7 @@ adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/${NOTE}.org'
 
 open_settings_toolbar
 
-# --- Screen content: explanatory header, whole-bar switch, reset row, 22 rows.
+# --- Screen content: explanatory header, whole-bar switch, reset row, 23 rows.
 e2e_assert_text "Changes apply to open editors immediately" || fail "header" "explanatory text missing"
 e2e_assert_text "Show toolbar" || fail "show-toolbar" "whole-bar row missing"
 scroll_until_text "Reset toolbar to defaults" || fail "reset-row" "reset row missing"
@@ -289,7 +289,7 @@ assert order.index("Italic") < order.index("Bold"), "Italic not before Bold on t
 # The drag moved Bold past Underline (2+ rows below its post-move-up slot).
 assert "Underline" in order and "Bold" in order, f"bar incomplete: {order}"
 assert order.index("Bold") > order.index("Underline"), "Bold did not move past Underline"
-assert len(order) == 22, f"bar shows {len(order)} buttons, not 22"
+assert len(order) == 23, f"bar shows {len(order)} buttons, not 23"
 PY
 echo "e2e: reorder (up + drag) applied to the editor bar"
 
@@ -334,7 +334,7 @@ open_editor_and_bar "$E2E_OUT/bar-rowdrag.txt"
 python3 - "$E2E_OUT/bar-rowdrag.txt" <<'PY' || { echo "e2e: bar order wrong after row drag" >&2; exit 1; }
 import sys
 order = open(sys.argv[1]).read().splitlines()
-assert len(order) == 22, f"bar shows {len(order)} buttons, not 22"
+assert len(order) == 23, f"bar shows {len(order)} buttons, not 23"
 # The row drag moved Italic up 2+ slots: past Outdent (its pre-drag slot
 # sat directly below Indent).
 assert order.index("Italic") < order.index("Outdent"), "Italic not above Outdent after row drag"
@@ -398,7 +398,7 @@ open_editor_and_bar "$E2E_OUT/bar-reset.txt"
 python3 - "$E2E_OUT/bar-reset.txt" <<'PY' || { echo "e2e: bar not back to shipped defaults" >&2; exit 1; }
 import sys
 default = ["Undo","Redo","Insert headline","Unordered list","Ordered list","Outdent","Indent",
-    "Bold","Italic","Underline","Strikethrough","Code","Link","Attach image","Insert date",
+    "Bold","Italic","Underline","Strikethrough","Code","Link","Insert hyperlink","Attach image","Insert date",
     "Special Key","Check list","Duplicate lines","Delete lines","Insert snippet","Start new line","Quote"]
 order = open(sys.argv[1]).read().splitlines()
 assert order == default, f"bar order is {order}"

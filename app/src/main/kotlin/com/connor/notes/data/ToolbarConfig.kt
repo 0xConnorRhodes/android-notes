@@ -23,6 +23,7 @@ enum class ToolbarButton(val id: String, val label: String) {
     Strikethrough("strikethrough", "Strikethrough"),
     Code("code", "Code"),
     Link("link", "Link"),
+    Hyperlink("hyperlink", "Insert hyperlink"),
     AttachImage("attach_image", "Attach image"),
     InsertDate("insert_date", "Insert date"),
     SpecialKey("special_key", "Special Key"),

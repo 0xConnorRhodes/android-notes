@@ -62,6 +62,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -444,6 +445,10 @@ fun OrgEditor(
     var checklistOpen by remember { mutableStateOf(false) }
     var linkPickerOpen by remember { mutableStateOf(false) }
     var snippetPickerOpen by remember { mutableStateOf(false) }
+    // Hyperlink overlay prefills, captured when the globe button is tapped:
+    // (clipboard URL or "", editor selection). Null = overlay closed.
+    var hyperlinkPrefill by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val clipboardManager = LocalClipboardManager.current
 
     /** Caret-only move (no text change): no undo entry, no autosave. */
     fun moveCaretTo(offset: Int) {
@@ -764,6 +769,9 @@ fun OrgEditor(
                 onSnippetPicker = { snippetPickerOpen = true },
                 onSnippetRepeat = ::repeatLastSnippet,
                 onLinkPicker = if (linkNotesDir != null) ({ linkPickerOpen = true }) else null,
+                onHyperlink = {
+                    hyperlinkPrefill = hyperlinkPrefillUrl(clipboardManager.getText()?.text) to selectedText(fieldValue)
+                },
                 onStartNewLine = { above -> transform { startNewLine(it, above) } },
             )
         }
@@ -846,6 +854,17 @@ fun OrgEditor(
             onDismiss = { linkPickerOpen = false },
         )
     }
+    hyperlinkPrefill?.let { (prefillUrl, prefillDesc) ->
+        HyperlinkDialog(
+            initialUrl = prefillUrl,
+            initialDescription = prefillDesc,
+            onInsert = { url, description ->
+                hyperlinkPrefill = null
+                transform { tv -> insertHyperlink(tv, url, description) }
+            },
+            onDismiss = { hyperlinkPrefill = null },
+        )
+    }
     if (snippetPickerOpen) {
         SnippetPickerDialog(
             store = snippetStore,
@@ -919,6 +938,7 @@ private fun EditorToolbar(
     onSnippetRepeat: () -> Unit,
     onStartNewLine: (Boolean) -> Unit,
     onLinkPicker: (() -> Unit)? = null,
+    onHyperlink: (() -> Unit)? = null,
     onAttachImage: (() -> Unit)? = null,
     attachBusy: Boolean = false,
 ) {
@@ -953,6 +973,9 @@ private fun EditorToolbar(
                     ToolbarButton.Code -> ToolbarBtn(button.icon(), button.label) { onTransform { insertSurround(it, "~", "~") } }
                     ToolbarButton.Link -> ToolbarBtn(button.icon(), button.label) {
                         if (onLinkPicker != null) onLinkPicker() else onTransform { insertLink(it) }
+                    }
+                    ToolbarButton.Hyperlink -> ToolbarBtn(button.icon(), button.label) {
+                        if (onHyperlink != null) onHyperlink() else onTransform { insertLink(it) }
                     }
                     ToolbarButton.AttachImage -> if (onAttachImage != null) {
                         ToolbarBtn(button.icon(), button.label, enabled = !attachBusy) { onAttachImage() }
