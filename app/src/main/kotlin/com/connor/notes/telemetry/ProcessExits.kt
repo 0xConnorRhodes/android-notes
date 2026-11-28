@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.connor.notes.BuildConfig
 import java.time.Instant
 
 /**
@@ -48,12 +49,12 @@ object ProcessExitReporter {
      *  about (a normal exit, the user stopping the app, an update, the
      *  cached-app freezer). Pure, so it is unit-tested on the JVM. */
     fun exitKind(reason: Int): String? = when (reason) {
-        ActivityManager.REASON_ANR -> "anr"
-        ActivityManager.REASON_CRASH -> "java_crash"
-        ActivityManager.REASON_CRASH_NATIVE -> "native_crash"
-        ActivityManager.REASON_LOW_MEMORY -> "low_memory"
-        ActivityManager.REASON_EXCESSIVE_RESOURCE_USAGE -> "excessive_resource"
-        ActivityManager.REASON_SIGNALED -> "signalled"
+        ApplicationExitInfo.REASON_ANR -> "anr"
+        ApplicationExitInfo.REASON_CRASH -> "java_crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native_crash"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "low_memory"
+        ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "excessive_resource"
+        ApplicationExitInfo.REASON_SIGNALED -> "signalled"
         else -> null
     }
 
