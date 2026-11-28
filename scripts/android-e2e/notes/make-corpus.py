@@ -15,7 +15,8 @@ On 2026-11-28 that was 1790 notes / 3.0 MB; the app's own skip list drops
 0600 and nothing is printed about note contents, only counts.
 
 Credentials: COUCH_PASSWORD, else /run/secrets/couchdb/adminPassword
-(the build host), else `sops -d secrets.yaml` at the repo root (thinkpad).
+(the build host), else `sops -d --extract` on secrets.yaml at the repo root
+(thinkpad) — the same extract path forge-secrets.gradle uses.
 """
 import argparse
 import io
@@ -38,13 +39,16 @@ def password(repo_root: Path) -> str:
         return Path("/run/secrets/couchdb/adminPassword").read_text().strip()
     except OSError:
         pass
+    # Extract by key path, as forge-secrets.gradle does: a text scan for
+    # `  adminPassword:` broke when the file's nesting changed (and there is
+    # a second adminPassword under another top-level key).
     out = subprocess.run(
-        ["sops", "-d", "secrets.yaml"], cwd=repo_root, capture_output=True, text=True, check=True
-    ).stdout
-    for line in out.splitlines():
-        if line.startswith("  adminPassword:"):
-            return line.split(":", 1)[1].strip().strip('"')
-    sys.exit("adminPassword not found in secrets.yaml")
+        ["sops", "-d", "--extract", '["couchdb"]["adminPassword"]', "secrets.yaml"],
+        cwd=repo_root, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    if not out:
+        sys.exit("couchdb.adminPassword not found in secrets.yaml")
+    return out
 
 
 def main() -> None:

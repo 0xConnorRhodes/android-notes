@@ -255,6 +255,11 @@ fun expandAll(doc: OrgDocument) {
     doc.allSections().forEach { s -> s.headline?.let { it.visibility = Visibility.subtree } }
 }
 
+/** [OrgParser.parse] plus the app's open-time visibility defaults, everything
+ *  expanded: the document every reader of a note starts from. */
+fun parseExpanded(text: String): OrgDocument =
+    OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
+
 // ---------------------------------------------------------------------------
 // Visibility cycling. Global toolbar cycle still mirrors the upstream Flutter package's
 // `folding.dart` / `_cycleVisibility`. Per-headline taps (`cycleVisibilityOf`)

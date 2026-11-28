@@ -21,6 +21,8 @@ app/src/main/kotlin/com/connor/notes/
     OrgInline.kt       # inline parser (emphasis, links, timestamps, latex)
     OrgSerializer.kt   # AST → org markup (for saving edits)
     OrgAnalysis.kt     # document analysis + checkbox/stats
+    Agenda.kt          # todoEntries + HeadlineId/HeadlineRef (find a task after its line moved)
+    NoteEdits.kt       # whole-note edits one at a time (read → change → write under one lock)
     NativeLineReader.kt
   data/                # DataSource hierarchy, RememberedFile, Preferences (DataStore)
   sync/                # CouchDB replication (faithful port of the original's couchdb_sync/)
@@ -36,6 +38,9 @@ app/src/main/kotlin/com/connor/notes/
     document/          # DocumentScreen + OrgRenderer (the Compose AST renderer)
     editor/            # plain-text editor (save → push)
     settings/          # theme + policy toggles
+    agenda/            # the Agenda tab: TodoScan (vault scan + per-note cache),
+                       # AgendaViewModel (list + reader pane; every edit is a
+                       # NoteEdits read-modify-write), AgendaSplitScreen
   NotesApp.kt          # app container (Preferences + CouchSync + notesDir + crash handler)
   telemetry/Telemetry.kt  # best-effort event + crash reporting → the_diagnostics_record CouchDB DB
   MainActivity.kt

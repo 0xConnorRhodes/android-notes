@@ -42,6 +42,26 @@ class SingleFlightTest {
     }
 
     @Test
+    fun requestsFromOtherThreadsCoalesceToo() = runBlocking {
+        // The Agenda reloads from Main and from the IO scope that wrote an
+        // edit; request() takes its own monitor, so those calls are safe.
+        val started = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        var runs = 0
+        val flight = SingleFlight(this)
+        flight.request { started.complete(Unit); runs++; gate.await() }
+        started.await()
+        val threads = (1..8).map { Thread { flight.request { runs++ } } }
+        threads.forEach { it.start() }
+        threads.forEach { it.join() }
+        assertEquals(1, runs)
+        gate.complete(Unit)
+        flight.join()
+        assertEquals(2, runs)
+        assertFalse(flight.isRunning)
+    }
+
+    @Test
     fun aRequestAfterCompletionStartsAFreshRun() = runBlocking {
         var runs = 0
         val flight = SingleFlight(this)

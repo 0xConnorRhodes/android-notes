@@ -1,84 +1,95 @@
 #+title: notes changelog
 
-* Agenda tab: the "crash" was an ANR; the vault scan is 8x cheaper and cached; ANR and native deaths now reach telemetry (v115)
+* Agenda: taps keep applying right after a state change; tasks are found by what they are, not by a line the last edit moved (v116)
 <2026-11-28 Sat>
 
-Switching to the Agenda tab killed the app on Connor's phone
-(2026-11-27, v113) and nothing reached telemetry: three lone app_open
-sessions, no crash doc. Reproduced on the emulator against a realistic
-vault (the new agenda-corpus e2e scenario seeds ~1.8k notes pulled from
-the notes DB): the app is declared unresponsive, not crashed. "Notes
-isn't responding" over an empty Agenda list, and the system's exit
-record reads REASON_ANR, "Broadcast of Intent {
-act=android.intent.action.BOOT_COMPLETED ...
-AgendaEventReceiver }", ended by Close app. An ANR is a system kill:
-no uncaught exception, so the crash handler, which only ever saw Java
-exceptions, had nothing to report. That is the capture gap.
+After marking a task DONE in the Agenda, swiping the state of other rows
+often did nothing (Connor's recording, 2026-11-28 06:15, v115: 244
+tasks, one cycled to DONE, then several swipes on "***REMOVED***
+Buy more cutlery for the parish" never take while a later one removes a different task). Intermittent
+from the first state change on.
 
-Cause: the tab parsed the whole vault on every trigger, and several
-fire together. The Agenda page is composed off-screen from launch (the
-pager keeps both tabs), so its init scan and the resume scan run at
-launch; each tab activation fires two more; the debounced alarm
-refresh from onCreate parses the vault again; and the boot / app-update
-receiver parses it twice more (catchUp and refresh) inside a goAsync
-window. Five concurrent full parses of 2.7 MB. The ANR trace shows five
-DefaultDispatcher threads inside OrgParser and the main thread
-Runnable in Compose's draw pass, starved: frames do not finish, so the
-list never populates, and the receiver's window expires. On the phone
-that lines up with how the app ships: every APK update starts the
-process on the receiver path, and the app gets opened and the Agenda
-tab tapped right after.
+Cause: a task was addressed by (note, line), and every Agenda edit
+moves lines. The edit reads the note, cycles the section at the entry's
+line, and writes the whole note back through the serializer, which is
+not idempotent: it drops the blank line between sections, upper-cases
+#+title:, re-spaces tags and skips prologue comments. On the real vault
+(1788 notes pulled from the notes DB) only 19 of the 180 notes with an
+active task round-trip byte-identical, and cycling a note's first task
+changes its line count in 123 of them. The task list kept the pre-edit
+lines until its re-scan landed (0.3-1.5 s per warm scan on the emulator
+with a phone-sized vault), and a swipe in that window looked the stale
+line up in the rewritten file: of 61 other tasks in the same notes as a
+cycled one, 29 landed on a line that is no longer a headline and were
+dropped without a word, 5 landed on a different headline and cycled
+that one, 27 happened to still resolve. Rows were keyed by line as
+well, so the re-scan rebuilt every moved row under the finger and
+cancelled a gesture in progress. Two edits a few ms apart also both
+read the pre-edit file and the second write reverted the first.
 
-Fix, one measured change at a time on the real corpus:
-- OrgParser.mayHaveActiveTodo, a line-scan gate that follows the
-  parser's own keyword rule (first token after the stars, against the
-  note's own #+TODO: sequences plus the default, via logic shared with
-  parse()). 79% of the vault's bytes have no active TODO headline and
-  are never parsed. Same 251 entries; 2132 ms -> 262 ms median (8.1x).
-- AgendaViewModel scans are single-flight (N triggers cost one running
-  scan plus at most one rerun) and run entirely on background
-  dispatchers; todoEntries used to run on the main thread, with three
-  main-thread hops per note.
-- TodoScan keeps a per-note (mtime, size) cache, so a re-activation
-  over an unchanged vault is a directory listing. Emulator, real
-  corpus: the tap re-scan went from 8338 ms to 643 ms.
-- AgendaAlarmPlanner skips notes with no SCHEDULED: or DEADLINE: line
-  (87% of the bytes) before parsing, which empties the receiver's
-  window.
-- Telemetry.ProcessExitReporter reads ApplicationExitInfo at launch
-  (API 30+) and posts every abnormal exit since the previous launch as
-  a crash doc: payload.kind anr, native_crash, low_memory,
-  excessive_resource, signalled or java_crash, with the system's trace
-  and the version and source hash that were running. From now on the
-  usual crash query also answers "why did the app disappear".
+Fix:
+- HeadlineId (level, plain title, tags, ordinal among the note's
+  identically worded headlines) + the line when last seen make a
+  HeadlineRef; OrgDocument.findSection resolves it against the current
+  text (one candidate wins; otherwise the remembered ordinal, then the
+  nearest line). TodoEntry carries the id.
+- Task rows are keyed by (note, id) and the swipe row resets on (path,
+  id, keyword): a re-scan that shifts lines no longer touches the row
+  under the finger, and the reader-pane highlight follows the id.
+- NoteEdits: every Agenda edit (cycle from the list or the reader,
+  Schedule, Refile) is one read-modify-write under a Mutex, on the app
+  scope, through FileDataSource (merge-on-write against a sync pull
+  that lands mid-edit; push and alarm refresh as before). The edit sees
+  the note as it is on disk now, so a Schedule/Refile overlay's older
+  copy of the note can no longer overwrite a newer edit.
+- The reader pane's line map is recomputed from the serialized text on
+  every edit, fold state carries over by id, and a miss or a failed
+  write is toasted and logged (agenda_edit_miss / agenda_edit_failed)
+  instead of vanishing.
+- Found while reading those rows: the selected task's highlight has been
+  invisible since v113 (a background on the row's modifier sits under the
+  swipe row's opaque surface, and ListItem paints its own container over
+  both). It is now ListItem's container color, in surfaceVariant, the
+  reader header's tone: this theme's secondaryContainer is #1B5E20 and
+  left the title unreadable.
+- SingleFlight.request takes a monitor. The Agenda reloads from Main and
+  from the IO scope that wrote the edit; the rerun flag was plain, and a
+  reload landing as a scan was finishing was lost, which left the list
+  stale until the next tab activation or sync event.
 
-Measured and not done: hoisting the parser's loop-body Regex
-constructions changed nothing in interpreted mode (20367 -> 20339 ms).
-A sampled profile of the cold scan puts OrgInline.parse on the stack
-in 73% of samples, so the remaining cold cost is the inline parser's
-matching; it was left alone because the launch scan is off-screen and
-no tap waits on it any more. If v113's exit records are still on the
-phone when this version first launches, they are posted then, which
-will say which of the two deaths was the ANR.
-
-Proof: :app:testDebugUnitTest passes, with TodoScanGateTest,
-SingleFlightTest, TodoScanTest, ProcessExitKindTest and a planner gate
-test added. The agenda-corpus scenario on the pre-fix build fails with
-the ANR, saves the dropbox and lastanr traces, and logs "process exit
-reported kind=anr"; that doc is in the_diagnostics_record
-(exit-1795849255249-anr). On this build it passes on the phone pool
-with no ANR: launch scan 53933 ms (host load about 17), tap re-scan
-643 ms (cached=1758, parsed=0), and the reporter is proven again on a
-deliberate am crash (java_crash). On the fold pool on a calm host
-(load about 3): launch scan 10674 ms, tap re-scan 274 ms, re-activation
-213 ms, status bar legible and the real list checked in both postures
-and after the posture flip. agenda-tab-swipe passes folded and
-unfolded with the list and reader pane read in both postures (tap-only
-tabs, row and heading swipes, the heading menu, and the post-edit
-reload that empties the list); schedule-deadline, refile-heading,
-headline-cycle, back-nav and properties-card pass on the fold pool
-too. Emulator numbers are only comparable within a run; the JVM A/B is
-the clean before/after.
+Proof: :app:testDebugUnitTest passes (452 tests; new HeadlineIdentityTest
+pins that a cycle through the real path moves the later tasks and that
+the old line lookup misses, then that stale refs find their headline,
+duplicates keep distinct ids, level and tags separate same-worded tasks
+and a renamed headline is null; NoteEditsTest fires four taps at once
+from one pre-edit list against a note the serializer rewrites: all four
+land, each exactly once, no other headline changes, the same task twice
+cycles twice, a task that is gone is reported; SingleFlightTest gains a
+cross-thread request test). The new agenda-tap-after-done e2e seeds six
+tasks in two notes plus 6000 filler notes so a re-scan takes as long as
+on the phone (0.3-2.3 s warm on the emulator, solo): A one swipe
+verified alone on disk, B three swipes from one device shell across both
+notes, C the recording's shape (reader open, a heading swipe in the
+reader pane then at once a row swipe below), each phase comparing the
+on-disk headlines with the seeded ones. Pre-fix build: B fails with the
+count stuck at 3 (Zeta still listed). This build: the fold pool unfolded
+and folded passes, the phone pool passes, with the list, the split view
+(and the restored highlight) and the empty list read in both postures
+and the status bar legible on every screenshot. agenda-tab-swipe passes
+on both pools and both postures; agenda-corpus passes on the phone pool
+with no ANR (launch scan 72773 ms, tap re-scan 863 ms over 1758 notes,
+exit reporter verified). On the fold pool schedule-deadline,
+refile-heading, properties-card, headline-cycle and back-nav pass; on
+the phone pool refile-heading, back-nav and properties-card (none of
+them opens the Agenda). schedule-deadline on the
+phone pool fails at "calendar moved 27px on the deadline pick"
+before and after this change; it is written for the fold pool. One
+scenario-authoring trap is in the learning: a 250 ms injected swipe on
+a host running two emulators reached the app as DOWN and UP alone, and
+the row took it as a tap; the swipes are 400 ms now.
+scripts/android-e2e/notes/make-corpus.py now reads the CouchDB password
+with `sops -d --extract`, the path forge-secrets.gradle uses (its text
+scan for `  adminPassword:` broke when secrets.yaml's nesting changed).
 
 * Link picker fuzzy search treats separators as interchangeable (v114)
 <2026-11-27 Fri>

@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -52,6 +53,7 @@ import com.connor.notes.NotesApp
 import com.connor.notes.data.Policy
 import com.connor.notes.data.PreferencesData
 import com.connor.notes.org.OrgDocument
+import com.connor.notes.org.HeadlineId
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.TodoEntry
 import com.connor.notes.sync.SyncSnapshot
@@ -130,7 +132,7 @@ fun AgendaSplitScreen(
                 AgendaListPane(
                     entries = filtered,
                     selectedPath = null,
-                    selectedLine = null,
+                    selectedId = null,
                     loading = listState.loading,
                     emptyMessage = if (query.isNotBlank())
                         "No tasks match \"${query.trim()}\"." else "No TODO items.\nAdd a TODO headline to any note.",
@@ -156,7 +158,7 @@ fun AgendaSplitScreen(
                 AgendaListPane(
                     entries = listState.entries,
                     selectedPath = docState.path,
-                    selectedLine = docState.selectedLine,
+                    selectedId = docState.selectedId,
                     loading = false,
                     emptyMessage = "No TODO items.",
                     onSelect = { vm.select(it) },
@@ -172,7 +174,10 @@ fun AgendaSplitScreen(
                     section = action.section,
                     onInsert = { scheduled, deadline ->
                         entryAction = null
+                        // Applied asynchronously ([AgendaViewModel.applySchedule]);
+                        // a refusal is toasted, so the overlay never stays up.
                         vm.applySchedule(action.path, action.doc, action.section, scheduled, deadline)
+                        null
                     },
                     onDismiss = { entryAction = null },
                 )
@@ -321,6 +326,7 @@ private fun AgendaReaderPane(
                 onInsert = { scheduled, deadline ->
                     scheduleFor = null
                     vm.applySchedule(path, doc, section, scheduled, deadline)
+                    null
                 },
                 onDismiss = { scheduleFor = null },
             )
@@ -385,7 +391,7 @@ private fun ReaderHeader(
 private fun AgendaListPane(
     entries: List<TodoEntry>,
     selectedPath: String?,
-    selectedLine: Int?,
+    selectedId: HeadlineId?,
     loading: Boolean,
     emptyMessage: String,
     onSelect: (TodoEntry) -> Unit,
@@ -398,9 +404,12 @@ private fun AgendaListPane(
         entries.isEmpty() -> EmptyHint(emptyMessage)
         else -> {
             val colors = orgColors()
+            // Rows are keyed by (note, headline id), never by line: an edit
+            // shifts the other tasks' lines until the re-scan, and a line key
+            // would rebuild every row under the finger mid-gesture.
             LazyColumn(Modifier.fillMaxSize()) {
-                items(entries, key = { "${it.sourcePath}:${it.line}" }) { entry ->
-                    val selected = entry.sourcePath == selectedPath && entry.line == selectedLine
+                items(entries, key = { it.sourcePath to it.id }) { entry ->
+                    val selected = entry.sourcePath == selectedPath && entry.id == selectedId
                     TodoRow(
                         entry = entry,
                         selected = selected,
@@ -430,13 +439,18 @@ private fun TodoRow(
     onSchedule: () -> Unit,
     onRefile: () -> Unit,
 ) {
-    val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+    // The selected row's highlight: ListItem paints its own container over
+    // anything in its modifier, so it goes in its colors, not a background
+    // (it had been invisible since v113). surfaceVariant, the reader
+    // header's tone: this theme's secondaryContainer is #1B5E20, and the
+    // title is onSurface.
+    val container = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent
   HeadingSwipeRow(
     isDone = false,
     onCycleTodo = onCycle,
     onSchedule = onSchedule,
     onRefile = onRefile,
-    resetKey = "${entry.sourcePath}:${entry.line}:${entry.keyword}",
+    resetKey = Triple(entry.sourcePath, entry.id, entry.keyword),
   ) { swipeModifier ->
     ListItem(
         headlineContent = {
@@ -477,9 +491,9 @@ private fun TodoRow(
             }
         },
         leadingContent = { KeywordChip(entry.keyword, todoColor) },
+        colors = ListItemDefaults.colors(containerColor = container),
         modifier = Modifier
             .fillMaxWidth()
-            .background(bg)
             .clickable { onClick() }
             .then(swipeModifier),
     )

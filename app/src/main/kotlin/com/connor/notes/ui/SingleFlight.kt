@@ -11,30 +11,39 @@ import kotlinx.coroutines.launch
  * vault for the Agenda list — so N triggers in quick succession cost one
  * running scan plus at most one more, never N concurrent scans.
  *
- * Confined to [scope]'s dispatcher (a ViewModel's Main), so [job] and
- * [rerun] need no synchronisation. Requests from another thread are a
- * programming error.
+ * [request] may be called from any thread (the Agenda calls it from Main
+ * and from the IO scope that writes an edit), and a request that lands as
+ * a run is finishing is never lost: the run's exit is decided under the
+ * same monitor as the request. It used to be an unsynchronised `rerun`
+ * flag, and a reload landing in that window left the task list stale
+ * until the next tab activation or sync event.
  */
 class SingleFlight(private val scope: CoroutineScope) {
-    private var job: Job? = null
+    @Volatile private var job: Job? = null
     private var rerun = false
 
     /** Run [block] now, or once more after the run in progress. */
     fun request(block: suspend () -> Unit) {
-        if (job?.isActive == true) {
-            rerun = true
-            return
-        }
-        job = scope.launch {
-            do {
-                rerun = false
-                block()
-            } while (rerun)
+        synchronized(this) {
+            if (job?.isActive == true) {
+                rerun = true
+                return
+            }
+            job = scope.launch {
+                while (true) {
+                    synchronized(this@SingleFlight) { rerun = false }
+                    block()
+                    val again = synchronized(this@SingleFlight) {
+                        rerun.also { if (!it) job = null }
+                    }
+                    if (!again) return@launch
+                }
+            }
         }
     }
 
     /** True while a run is in progress (including a queued rerun). */
-    val isRunning: Boolean get() = job?.isActive == true
+    val isRunning: Boolean get() = synchronized(this) { job?.isActive == true }
 
     /** Suspend until no run is in progress and no rerun is queued. */
     suspend fun join() {
