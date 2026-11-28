@@ -33,6 +33,29 @@ class AgendaAlarmPlannerTest {
     private fun note(vararg sections: String): List<Pair<String, String>> =
         listOf("agenda.org" to sections.joinToString("\n"))
 
+    // --- whole-vault scan gate ---------------------------------------------
+
+    @Test
+    fun notesWithoutAPlanningKeywordAreSkippedAndChangeNothing() {
+        // A note can only plan a reminder if it carries the literal keyword
+        // the parser lifts timestamps from; anything else is skipped whole.
+        assertFalse(AgendaAlarmPlanner.hasPlanningLine("* TODO nothing dated\njust body text\n"))
+        assertFalse(AgendaAlarmPlanner.hasPlanningLine("CLOSED: [2026-11-24 Tue]\n"))
+        // Case-sensitive, exactly like the parser: a lowercase line lifts nothing.
+        assertFalse(AgendaAlarmPlanner.hasPlanningLine("* TODO a\nscheduled: <2026-11-24 Tue 09:00>\n"))
+        assertTrue(AgendaAlarmPlanner.hasPlanningLine("* TODO a\nSCHEDULED: <2026-11-24 Tue 09:00>\n"))
+        assertTrue(AgendaAlarmPlanner.hasPlanningLine("* TODO a\nDEADLINE: <2026-11-24 Tue>\n"))
+
+        // The plan over a mixed vault equals the plan over its dated notes.
+        val dated = "a.org" to "* TODO Review PR\nSCHEDULED: <2026-11-24 Tue 09:00>"
+        val undated = listOf(
+            "b.org" to "* TODO nothing scheduled",
+            "c.org" to "CLOSED: [2026-11-24 Tue]",
+            "d.org" to "* TODO a\nscheduled: <2026-11-24 Tue 09:00>",
+        )
+        assertEquals(AgendaAlarmPlanner.plan(listOf(dated), now), AgendaAlarmPlanner.plan(listOf(dated) + undated, now))
+    }
+
     // --- timed tasks -------------------------------------------------------
 
     @Test

@@ -26,17 +26,84 @@ object OrgParser {
         Regex("(SCHEDULED|DEADLINE|CLOSED):\\s*([<\\[])(.*?)[>\\]]")
     private val drawerBeginRe = Regex("^\\s*:(PROPERTIES|CLOCK|LOGBOOK|END):\\s*$", RegexOption.IGNORE_CASE)
     private val footnoteDefRe = Regex("^\\[fn:([^]]+)\\]\\s*(.*)$")
+    private val whitespaceRe = Regex("\\s+")
+
+    /** The keyword prologue of a document: `#+KEYWORD:` lines before the
+     *  first headline, with their parsed settings and the line the body
+     *  starts on. */
+    private class Prologue(
+        val keywords: List<OrgKeyword>,
+        val todoSequences: List<TodoSequence>,
+        val startupTokens: List<String>,
+        /** 0-based index of the first body line (== lines.size when the
+         *  document is all prologue). */
+        val bodyStart: Int,
+    )
 
     fun parse(text: String): OrgDocument {
         val raw = NativeLineReader.lines(text)
+        val prologue = parsePrologue(raw)
+        val todoSettings = todoSettingsFrom(prologue.todoSequences)
+        val startup = StartupOptions.parse(prologue.startupTokens)
+
+        // Body from where the prologue stopped. [i] is the 0-based line the
+        // body starts on; ParseContext adds it so sourceLine is a file line,
+        // not an index into the body slice.
+        val i = prologue.bodyStart
+        val bodyLines = raw.subList(i, raw.size)
+        val sections = parseSections(bodyLines, todoSettings, startup, lineBase = i)
+
+        return OrgDocument(sections, prologue.keywords, todoSettings, startup)
+    }
+
+    /** The TODO settings a document's prologue declares — exactly the ones
+     *  [parse] folds into [OrgDocument.todoSettings]: the file's `#+TODO:`
+     *  sequences, then the built-in TODO | DONE. */
+    fun todoSettingsOf(text: String): TodoSettings =
+        todoSettingsFrom(parsePrologue(NativeLineReader.lines(text)).todoSequences)
+
+    private fun todoSettingsFrom(sequences: List<TodoSequence>): TodoSettings =
+        if (sequences.isEmpty()) TodoSettings.default
+        else TodoSettings(sequences + TodoSettings.default.sequences.distinctBy { it.keywords })
+
+    /** Cheap gate for TODO scans: true when some column-0 headline starts
+     *  with an active (not-done) keyword under this document's own TODO
+     *  settings, i.e. when a full [parse] can have a
+     *  [OrgDocument.todoEntries] entry. A line scan; no AST.
+     *
+     *  Never false for a document that does have such a headline — a miss
+     *  would silently drop a task — so it follows [parse]'s headline rule
+     *  exactly: the keyword is the first token after the stars, matched
+     *  case-insensitively against the file's own `#+TODO:` sequences plus
+     *  the default. May be true when [parse] then filters the headline out
+     *  (a CLOSED planning line): one wasted parse, never a wrong list.
+     *
+     *  Why it exists: on the vault this app ships against, 79% of the bytes
+     *  are notes with no active TODO headline at all, and full parsing was
+     *  98% of the Agenda tab's scan time. */
+    fun mayHaveActiveTodo(text: String): Boolean {
+        val lines = NativeLineReader.lines(text)
+        var settings: TodoSettings? = null
+        for (line in lines) {
+            if (line.isEmpty() || line[0] != '*') continue
+            val rest = headlineRe.matchEntire(line)?.groupValues?.get(2) ?: continue
+            // Same first-token rule as parseHeadlineLine (tags sit at the
+            // end and never change the first token).
+            val first = rest.trim().split(whitespaceRe, limit = 2).getOrNull(0) ?: continue
+            val s = settings ?: todoSettingsOf(text).also { settings = it }
+            if (s.isTodo(first) && !s.isDone(first)) return true
+        }
+        return false
+    }
+
+    // First pass: collect document-level keywords / settings and figure out
+    // where the body begins. Keywords are valid only before the first
+    // headline and only if blank-or-keyword separated (we allow them in the
+    // prologue run).
+    private fun parsePrologue(raw: List<String>): Prologue {
         val keywords = mutableListOf<OrgKeyword>()
         val todoSettingsList = mutableListOf<TodoSequence>()
         val startupTokens = mutableListOf<String>()
-
-        // First pass: collect document-level keywords / settings and figure out
-        // where the body begins. Keywords are valid only before the first
-        // headline and only if blank-or-keyword separated (we allow them in the
-        // prologue run).
         var i = 0
         // Skip leading blank lines.
         while (i < raw.size && raw[i].isBlank()) i++
@@ -51,7 +118,7 @@ object OrgParser {
                 when (key) {
                     "TODO", "TYP_TODO" -> parseTodoLine(value)?.let { todoSettingsList += it }
                     "SEQ_TODO" -> parseTodoLine(value)?.let { todoSettingsList += it }
-                    "STARTUP" -> startupTokens += value.split(Regex("\\s+")).filter { it.isNotBlank() }
+                    "STARTUP" -> startupTokens += value.split(whitespaceRe).filter { it.isNotBlank() }
                 }
                 i++
                 continue
@@ -66,18 +133,7 @@ object OrgParser {
             // Any other content ends the keyword prologue.
             break
         }
-
-        val todoSettings = if (todoSettingsList.isEmpty()) TodoSettings.default
-        else TodoSettings(todoSettingsList + TodoSettings.default.sequences.distinctBy { it.keywords })
-        val startup = StartupOptions.parse(startupTokens)
-
-        // Body from where we stopped. [i] is the 0-based line the body starts
-        // on; ParseContext adds it so sourceLine is a file line, not an index
-        // into the body slice.
-        val bodyLines = raw.subList(i, raw.size)
-        val sections = parseSections(bodyLines, todoSettings, startup, lineBase = i)
-
-        return OrgDocument(sections, keywords, todoSettings, startup)
+        return Prologue(keywords, todoSettingsList, startupTokens, i)
     }
 
     // --- Section / headline parsing ---------------------------------------

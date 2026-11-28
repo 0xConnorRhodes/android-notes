@@ -128,6 +128,21 @@ object AgendaAlarmPlanner {
         return false
     }
 
+    /** Cheap gate for whole-vault planning: a note can only contribute a
+     *  reminder through a SCHEDULED or DEADLINE timestamp, and the parser
+     *  lifts one only from a line carrying that literal, case-sensitive
+     *  keyword (OrgParser's planning pattern). So a note with neither
+     *  substring is skipped without a parse; never the reverse.
+     *
+     *  On the vault this app ships against, 87% of the bytes have neither.
+     *  Parsing every note on boot / app update is what the alarm receiver
+     *  was still doing when the system declared the app unresponsive
+     *  (2026-11-27: `ANR ... Broadcast of Intent { act=BOOT_COMPLETED ...
+     *  AgendaEventReceiver }`, with the Agenda tab's own scans competing
+     *  for the CPU). */
+    fun hasPlanningLine(text: String): Boolean =
+        text.contains("SCHEDULED:") || text.contains("DEADLINE:")
+
     /** Same local calendar day (year + day-of-year), evaluated in the device's
      *  current timezone. */
     fun isSameLocalDay(millis: Long, now: Calendar): Boolean {
@@ -145,6 +160,7 @@ object AgendaAlarmPlanner {
     ): List<PlannedAlarm> {
         val out = mutableListOf<PlannedAlarm>()
         for ((path, text) in notes) {
+            if (!hasPlanningLine(text)) continue
             val doc = runCatching { OrgParser.parse(text) }.getOrNull() ?: continue
             for (section in doc.allSections()) {
                 val h = section.headline ?: continue
