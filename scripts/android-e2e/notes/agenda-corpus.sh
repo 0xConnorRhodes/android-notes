@@ -34,9 +34,16 @@
 #
 # The corpus is a tar.gz of a `notes/` directory, from $E2E_NOTES_CORPUS
 # (default /tmp/notes-corpus.tgz), extracted into files/notes/ with run-as.
-# Sync stays off (e2e_no_sync) so the corpus never reaches CouchDB.
+# Build it from the live vault with make-corpus.py in this directory:
 #
-# Usage: E2E_NOTES_CORPUS=/path/notes-corpus.tgz android-e2e notes agenda-corpus
+#   uv run --with requests scripts/android-e2e/notes/make-corpus.py
+#   E2E_NOTES_CORPUS=/tmp/notes-corpus.tgz android-e2e notes agenda-corpus
+#
+# It may include s/ and dotfiles; the app applies its own skip list, so the
+# scan sees what it would on the phone. The vault is live: if the probe row
+# below has changed, pass E2E_AGENDA_PROBE (the first row in list order:
+# keyword, then path, then line). Sync stays off (e2e_no_sync) so the corpus
+# never reaches CouchDB.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
