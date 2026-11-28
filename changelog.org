@@ -1,5 +1,85 @@
 #+title: notes changelog
 
+* Agenda tab: the "crash" was an ANR; the vault scan is 8x cheaper and cached; ANR and native deaths now reach telemetry (v115)
+<2026-11-28 Sat>
+
+Switching to the Agenda tab killed the app on Connor's phone
+(2026-11-27, v113) and nothing reached telemetry: three lone app_open
+sessions, no crash doc. Reproduced on the emulator against a realistic
+vault (the new agenda-corpus e2e scenario seeds ~1.8k notes pulled from
+the notes DB): the app is declared unresponsive, not crashed. "Notes
+isn't responding" over an empty Agenda list, and the system's exit
+record reads REASON_ANR, "Broadcast of Intent {
+act=android.intent.action.BOOT_COMPLETED ...
+AgendaEventReceiver }", ended by Close app. An ANR is a system kill:
+no uncaught exception, so the crash handler, which only ever saw Java
+exceptions, had nothing to report. That is the capture gap.
+
+Cause: the tab parsed the whole vault on every trigger, and several
+fire together. The Agenda page is composed off-screen from launch (the
+pager keeps both tabs), so its init scan and the resume scan run at
+launch; each tab activation fires two more; the debounced alarm
+refresh from onCreate parses the vault again; and the boot / app-update
+receiver parses it twice more (catchUp and refresh) inside a goAsync
+window. Five concurrent full parses of 2.7 MB. The ANR trace shows five
+DefaultDispatcher threads inside OrgParser and the main thread
+Runnable in Compose's draw pass, starved: frames do not finish, so the
+list never populates, and the receiver's window expires. On the phone
+that lines up with how the app ships: every APK update starts the
+process on the receiver path, and the app gets opened and the Agenda
+tab tapped right after.
+
+Fix, one measured change at a time on the real corpus:
+- OrgParser.mayHaveActiveTodo, a line-scan gate that follows the
+  parser's own keyword rule (first token after the stars, against the
+  note's own #+TODO: sequences plus the default, via logic shared with
+  parse()). 79% of the vault's bytes have no active TODO headline and
+  are never parsed. Same 251 entries; 2132 ms -> 262 ms median (8.1x).
+- AgendaViewModel scans are single-flight (N triggers cost one running
+  scan plus at most one rerun) and run entirely on background
+  dispatchers; todoEntries used to run on the main thread, with three
+  main-thread hops per note.
+- TodoScan keeps a per-note (mtime, size) cache, so a re-activation
+  over an unchanged vault is a directory listing. Emulator, real
+  corpus: the tap re-scan went from 8338 ms to 643 ms.
+- AgendaAlarmPlanner skips notes with no SCHEDULED: or DEADLINE: line
+  (87% of the bytes) before parsing, which empties the receiver's
+  window.
+- Telemetry.ProcessExitReporter reads ApplicationExitInfo at launch
+  (API 30+) and posts every abnormal exit since the previous launch as
+  a crash doc: payload.kind anr, native_crash, low_memory,
+  excessive_resource, signalled or java_crash, with the system's trace
+  and the version and source hash that were running. From now on the
+  usual crash query also answers "why did the app disappear".
+
+Measured and not done: hoisting the parser's loop-body Regex
+constructions changed nothing in interpreted mode (20367 -> 20339 ms).
+A sampled profile of the cold scan puts OrgInline.parse on the stack
+in 73% of samples, so the remaining cold cost is the inline parser's
+matching; it was left alone because the launch scan is off-screen and
+no tap waits on it any more. If v113's exit records are still on the
+phone when this version first launches, they are posted then, which
+will say which of the two deaths was the ANR.
+
+Proof: :app:testDebugUnitTest passes, with TodoScanGateTest,
+SingleFlightTest, TodoScanTest, ProcessExitKindTest and a planner gate
+test added. The agenda-corpus scenario on the pre-fix build fails with
+the ANR, saves the dropbox and lastanr traces, and logs "process exit
+reported kind=anr"; that doc is in the_diagnostics_record
+(exit-1795849255249-anr). On this build it passes on the phone pool
+with no ANR: launch scan 53933 ms (host load about 17), tap re-scan
+643 ms (cached=1758, parsed=0), and the reporter is proven again on a
+deliberate am crash (java_crash). On the fold pool on a calm host
+(load about 3): launch scan 10674 ms, tap re-scan 274 ms, re-activation
+213 ms, status bar legible and the real list checked in both postures
+and after the posture flip. agenda-tab-swipe passes folded and
+unfolded with the list and reader pane read in both postures (tap-only
+tabs, row and heading swipes, the heading menu, and the post-edit
+reload that empties the list); schedule-deadline, refile-heading,
+headline-cycle, back-nav and properties-card pass on the fold pool
+too. Emulator numbers are only comparable within a run; the JVM A/B is
+the clean before/after.
+
 * Link picker fuzzy search treats separators as interchangeable (v114)
 <2026-11-27 Fri>
 
