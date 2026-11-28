@@ -53,6 +53,9 @@ object Telemetry {
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private val rng = SecureRandom()
     private val queue = ConcurrentLinkedQueue<PendingEvent>()
+    /** Pre-built docs (custom `_id`) waiting for upload; see
+     *  [reportProcessExit]. */
+    private val docQueue = ConcurrentLinkedQueue<JSONObject>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val workerStarted = AtomicBoolean(false)
 
@@ -86,6 +89,10 @@ object Telemetry {
         sourceHash = BuildConfig.SOURCE_HASH
         startWorker()
         ensureDb()
+        // Why did the last process die? On this thread: it reads a trace
+        // stream off disk, and an ANR is the one death the crash handler
+        // below can never see.
+        scope.launch { ProcessExitReporter.reportNew(context.applicationContext) }
     }
 
     /** Create the DB if missing (idempotent; 412 if it already exists). */
@@ -132,6 +139,51 @@ object Telemetry {
         Log.e(TAG, "crash on ${thread.name}: $throwable")
     }
 
+    /** Record an abnormal process death found in the system's exit history
+     *  (see [ProcessExitReporter]): an ANR, a native crash, a low-memory
+     *  kill. A `crash` doc, so the usual crash query finds it; the payload
+     *  says which kind and carries the trace the system took at the time.
+     *
+     *  Idempotent: the `_id` derives from the exit time, so reporting the
+     *  same death twice collides on the server and the second is dropped.
+     *  Queued like an event, because unlike [reportCrash] this process is
+     *  not the one dying. */
+    fun reportProcessExit(
+        kind: String,
+        reasonCode: Int,
+        description: String?,
+        status: Int,
+        pssKb: Long,
+        rssKb: Long,
+        exitTsMillis: Long,
+        trace: String?,
+        versionCodeAtExit: Int,
+        sourceHashAtExit: String?,
+    ) {
+        val payload = JSONObject().apply {
+            put("source", "exit_info")
+            put("kind", kind)
+            put("reason_code", reasonCode)
+            put("message", description ?: "")
+            put("status", status)
+            put("pss_kb", pssKb)
+            put("rss_kb", rssKb)
+            // The doc's own version fields describe THIS (reporting)
+            // launch; these say what was running when it died.
+            put("version_code_at_exit", versionCodeAtExit)
+            put("source_hash_at_exit", sourceHashAtExit ?: "")
+            put("reported_at", Instant.now().toString())
+            if (trace != null) put("stack", trace)
+        }
+        val doc = baseDoc(
+            "crash",
+            ts = Instant.ofEpochMilli(exitTsMillis).toString(),
+            payloadJson = payload,
+        ).apply { put("_id", "exit-$exitTsMillis-$kind") }
+        docQueue.add(doc)
+        wake.trySend(Unit)
+    }
+
     /** On launch, re-upload any crash captured last run, then delete it. */
     fun flushPendingCrash() {
         val ep = endpoint ?: return
@@ -160,6 +212,10 @@ object Telemetry {
 
     private fun flushQueue() {
         val ep = endpoint ?: return
+        while (true) {
+            val doc = docQueue.poll() ?: break
+            post(ep, doc)
+        }
         while (true) {
             val batch = ArrayList<PendingEvent>(MAX_BATCH)
             while (batch.size < MAX_BATCH) {
