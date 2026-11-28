@@ -163,7 +163,7 @@ run_flow() {
     adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 
     echo "e2e: waiting for the notes home (launch-time agenda scan runs in the background)"
-    wait_text_or_anr "New note" 120; rc=$?
+    rc=0; wait_text_or_anr "New note" 120 || rc=$?
     [ "$rc" -ne 1 ] || { echo "e2e: ANR before the Agenda tab was even tapped"; anr_flow; }
     [ "$rc" -eq 0 ] || fail "notes home did not appear"
     e2e_dismiss_cling || true
@@ -173,13 +173,13 @@ run_flow() {
     echo "e2e: tapping Agenda (timing from logcat)"
     adb_e shell log -t e2e_agenda "tap_agenda"
     e2e_tap_text "Agenda" || fail "Agenda tab not tappable"
-    wait_text_or_anr "$PROBE" 1800; rc=$?
+    rc=0; wait_text_or_anr "$PROBE" 1800 || rc=$?
     [ "$rc" -ne 1 ] || anr_flow
     [ "$rc" -eq 0 ] || fail "corpus task \"$PROBE\" never rendered"
     ! e2e_text_on_screen "…" || fail "agenda header still loading"
     on_screen "$PROBE" || fail "corpus task not laid out on screen"
     timings "tap_agenda"
-    e2e_screenshot_matching_display "agenda-corpus-01-populated"
+    e2e_screenshot_matching_display "agenda-corpus-01-populated" || fail "screenshot agenda-corpus-01-populated failed"
     e2e_assert_status_bar_legible "$E2E_OUT/agenda-corpus-01-populated.png" "agenda-corpus-01" || fail "status bar illegible"
 
     # Re-activation must not crash, blank, or re-freeze the list.
@@ -187,10 +187,10 @@ run_flow() {
     sleep 1
     adb_e shell log -t e2e_agenda "tap_agenda_again"
     e2e_tap_text "Agenda" || fail "Agenda tab not tappable (2nd)"
-    wait_text_or_anr "$PROBE" 120; rc=$?
+    rc=0; wait_text_or_anr "$PROBE" 120 || rc=$?
     [ "$rc" -ne 1 ] || anr_flow
     [ "$rc" -eq 0 ] || fail "corpus task vanished on re-activation"
-    e2e_screenshot_matching_display "agenda-corpus-02-reactivated"
+    e2e_screenshot_matching_display "agenda-corpus-02-reactivated" || fail "screenshot agenda-corpus-02-reactivated failed"
     e2e_assert_status_bar_legible "$E2E_OUT/agenda-corpus-02-reactivated.png" "agenda-corpus-02" || fail "status bar illegible (2)"
 
     # Fold pool: flip posture with the list up and re-check it.
@@ -198,10 +198,10 @@ run_flow() {
         local state; state=$(adb_e shell cmd device_state print-state 2>/dev/null | head -1 | tr -dc '0-9')
         if [ "$state" = "2" ]; then adb_e emu fold >/dev/null 2>&1; else adb_e emu unfold >/dev/null 2>&1; fi
         sleep 5
-        wait_text_or_anr "$PROBE" 60; rc=$?
+        rc=0; wait_text_or_anr "$PROBE" 60 || rc=$?
         [ "$rc" -eq 0 ] || fail "corpus task not on screen after posture flip"
         on_screen "$PROBE" || fail "corpus task clipped after posture flip"
-        e2e_screenshot_matching_display "agenda-corpus-03-posture-flip"
+        e2e_screenshot_matching_display "agenda-corpus-03-posture-flip" || fail "screenshot agenda-corpus-03-posture-flip failed"
         e2e_assert_status_bar_legible "$E2E_OUT/agenda-corpus-03-posture-flip.png" "agenda-corpus-03" || fail "status bar illegible (3)"
     fi
 
@@ -212,7 +212,7 @@ run_flow() {
     dismiss_crash_dialog
     e2e_launch "$PKG" || fail "relaunch after am crash"
     wait_log "process exit reported kind=java_crash" 60 || fail "exit reporter did not report the am crash"
-    wait_text_or_anr "New note" 60; rc=$?
+    rc=0; wait_text_or_anr "New note" 60 || rc=$?
     [ "$rc" -eq 0 ] || fail "notes home did not return after relaunch"
     echo "e2e: exit reporter verified (java_crash)"
 
