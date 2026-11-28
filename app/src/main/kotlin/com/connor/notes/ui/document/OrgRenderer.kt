@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -91,6 +92,7 @@ import com.connor.notes.org.OrgList
 import com.connor.notes.org.OrgMarkup
 import com.connor.notes.org.OrgNode
 import com.connor.notes.org.OrgParagraph
+import com.connor.notes.org.OrgPropertyDrawer
 import com.connor.notes.org.OrgRule
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.SourceScrollTarget
@@ -186,6 +188,10 @@ private class CommentRow(val comment: com.connor.notes.org.OrgComment, val depth
     override val key get() = comment
     override fun searchText() = comment.text
 }
+private class PropertiesRow(val drawer: OrgPropertyDrawer, val depth: Int) : RenderRow() {
+    override val key get() = drawer
+    override fun searchText() = drawer.properties.joinToString(" ") { (k, v) -> "$k $v" }
+}
 /** 0-based source line where this row's block begins, or -1 if unknown. */
 private fun RenderRow.sourceLine(): Int = when (this) {
     is HeadlineRow -> section.sourceLine
@@ -198,6 +204,7 @@ private fun RenderRow.sourceLine(): Int = when (this) {
     is FootnoteRow -> fn.sourceLine
     is KeywordRow -> kw.sourceLine
     is CommentRow -> comment.sourceLine
+    is PropertiesRow -> drawer.sourceLine
 }
 
 private fun rowStartLines(rows: List<RenderRow>): List<Int> = rows.map { it.sourceLine() }
@@ -307,6 +314,8 @@ fun flattenSubtree(section: OrgSection): List<RenderRow> {
 fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): List<RenderRow> {
     val out = mutableListOf<RenderRow>()
     if (section.headline != null) out += HeadlineRow(section, 0)
+    section.headline?.propertyDrawer?.takeIf { it.properties.isNotEmpty() }
+        ?.let { out += PropertiesRow(it, 1) }
     section.body.filter { it !is OrgSection }.forEach { flattenNode(it, 1, filter, out) }
     section.childrenSections.forEach { flattenSection(it, 1, filter, out) }
     return out
@@ -330,6 +339,7 @@ private fun rowKey(row: RenderRow, index: Int): String = when (row) {
     is FootnoteRow -> "f-${row.fn.hashCode()}-$index"
     is KeywordRow -> "k-${row.kw.hashCode()}-$index"
     is CommentRow -> "c-${row.comment.hashCode()}-$index"
+    is PropertiesRow -> "props-${row.drawer.hashCode()}-$index"
     is FixedWidthRow -> "w-$index"
     is RuleRow -> "r-$index"
 }
@@ -345,6 +355,8 @@ private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, 
         h.visibility == Visibility.subtree || h.visibility == Visibility.unchanged
     val showChildren = h == null || h.visibility != Visibility.folded && h.visibility != Visibility.hidden
     if (showBody) {
+        h?.propertyDrawer?.takeIf { it.properties.isNotEmpty() }
+            ?.let { out += PropertiesRow(it, depth + 1) }
         section.body.filter { it !is OrgSection }.forEach { flattenNode(it, depth + 1, filter, out) }
     }
     if (showChildren) {
@@ -355,6 +367,8 @@ private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, 
 /** Fully-expanded flatten (narrow view): ignore per-section visibility. */
 private fun flattenSectionExpanded(section: OrgSection, depth: Int, out: MutableList<RenderRow>) {
     if (section.headline != null) out += HeadlineRow(section, depth)
+    section.headline?.propertyDrawer?.takeIf { it.properties.isNotEmpty() }
+        ?.let { out += PropertiesRow(it, depth + 1) }
     section.body.filter { it !is OrgSection }.forEach { flattenNodeExpanded(it, depth + 1, out) }
     section.childrenSections.forEach { flattenSectionExpanded(it, depth + 1, out) }
 }
@@ -371,6 +385,7 @@ private fun flattenNode(node: OrgNode, depth: Int, filter: FilterData, out: Muta
         is com.connor.notes.org.OrgKeyword -> out += KeywordRow(node, depth)
         is com.connor.notes.org.OrgComment -> out += CommentRow(node, depth)
         is OrgFootnote -> out += FootnoteRow(node, depth)
+        is OrgPropertyDrawer -> if (node.properties.isNotEmpty()) out += PropertiesRow(node, depth)
         else -> {}
     }
 }
@@ -585,6 +600,7 @@ private fun RenderRowView(
     val density = LocalDensity.current
     when (row) {
         is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors, onDoubleTapText)
+        is PropertiesRow -> PropertiesCardComposable(row.drawer, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
         is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
         is ListRow -> ListComposable(row.list, settings, searchQuery, ix, row.depth, colors, onListDoubleTap)
         is BlockRow -> BlockComposable(row.block, settings, colors)
@@ -985,6 +1001,66 @@ private fun dispatchInlineClick(
         ix.onLinkTap(it.item); return
     }
     fallback()
+}
+
+// --- Properties drawer (metadata card) -------------------------------
+
+/** View-mode rendering of a `:PROPERTIES:` drawer (design B, approved
+ *  2026-11-27): a compact card at the drawer's position under its
+ *  heading, one row per property. The key is muted, the value is
+ *  normal text. Values go through the inline parser and the same
+ *  renderer as body text, so an org link in a value stays tappable.
+ *  The raw `:PROPERTIES:` / `:KEY:` / `:END:` lines never render.
+ *  Edit mode is untouched: it still edits the raw drawer text. */
+@Composable
+private fun PropertiesCardComposable(
+    drawer: OrgPropertyDrawer,
+    settings: OrgRenderSettings,
+    searchQuery: SearchQuery?,
+    ix: RowInteractions,
+    depth: Int,
+    colors: OrgColors,
+    onDoubleTapText: ((String, Int, Float) -> Unit)? = null,
+) {
+    val keyStyle = baseTextStyle(settings).copy(
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = ((BASE_FONT_SP - 2) * settings.textScale).sp,
+        lineHeight = lineHeightSp(settings, 1.3),
+    )
+    val valueStyle = baseTextStyle(settings).copy(
+        fontSize = ((BASE_FONT_SP - 2) * settings.textScale).sp,
+        lineHeight = lineHeightSp(settings, 1.3),
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 4).dp, top = 4.dp, bottom = 6.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        drawer.properties.forEach { (key, value) ->
+            Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
+                Text(text = key, style = keyStyle, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                val annotated = renderInline(
+                    OrgInline.parse(value), settings, searchQuery, colors, settings.readerMode,
+                )
+                Box(Modifier.weight(2f)) {
+                    SelectableAnnotatedText(
+                        text = annotated,
+                        style = valueStyle,
+                        onClick = { off -> dispatchInlineClick(annotated, off, ix) {} },
+                        onDoubleTap = onDoubleTapText?.let { h ->
+                            { off: Int, lt: Float -> h(annotated.text, off, lt) }
+                        },
+                    )
+                }
+            }
+        }
+    }
 }
 
 // --- Paragraph / list / block / table --------------------------------
