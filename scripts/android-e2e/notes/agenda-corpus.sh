@@ -108,6 +108,22 @@ wait_text_or_anr() { # TEXT TIMEOUT_S
     return 2
 }
 
+# 0 = the header shows a count (no scan running), 1 = ANR, 2 = timeout.
+# The header reads "…" while ANY scan runs — on tab activation the reload
+# sets loading while the previous list stays on screen — so "populated" is
+# the row on screen AND this. e2e_node_bounds is an exact match; a task
+# title containing an ellipsis would fool the substring helper.
+wait_header_settled() { # TIMEOUT_S
+    local deadline=$(( $(date +%s) + $1 ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
+        anr_seen && return 1
+        e2e_node_bounds "…" >/dev/null 2>&1 || return 0
+        sleep 0.5
+    done
+    anr_seen && return 1
+    return 2
+}
+
 wait_log() { # REGEX TIMEOUT_S
     local deadline=$(( $(date +%s) + $2 ))
     while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -133,15 +149,17 @@ for line in open(path, errors="replace"):
         start = t(line)
     if "e2e_agenda" in line and marker in line:
         tap = t(line)
-    m = re.search(r"agenda_scan_ms=(\d+) files=(\d+) entries=(\d+)", line)
+    m = re.search(r"agenda_scan_ms=(\d+) (files=.*)$", line.rstrip())
     if m and t(line) is not None:
-        scans.append((t(line), int(m[1])))
+        scans.append((t(line), int(m[1]), m[2]))
 if start is not None and scans:
-    first = min(s for s, _ in scans)
+    first = min(s for s, _, _ in scans)
     print(f"agenda-corpus: launch_scan_ms={first - start} (process start -> first scan done)")
-print("agenda-corpus: scan_lines=" + ";".join(str(ms) for _, ms in scans))
+    for s, ms, tail in scans:
+        rel = "" if tap is None or s < tap else f" (+{s - tap} ms after the tap)"
+        print(f"agenda-corpus: scan agenda_scan_ms={ms} {tail}{rel}")
 if tap is not None:
-    after = [s for s, _ in scans if s >= tap]
+    after = [s for s, _, _ in scans if s >= tap]
     if after:
         print(f"agenda-corpus: populate_ms={max(after) - tap} (tap -> last scan done after the tap)")
 PY
@@ -176,7 +194,9 @@ run_flow() {
     rc=0; wait_text_or_anr "$PROBE" 1800 || rc=$?
     [ "$rc" -ne 1 ] || anr_flow
     [ "$rc" -eq 0 ] || fail "corpus task \"$PROBE\" never rendered"
-    ! e2e_text_on_screen "…" || fail "agenda header still loading"
+    rc=0; wait_header_settled 120 || rc=$?
+    [ "$rc" -ne 1 ] || anr_flow
+    [ "$rc" -eq 0 ] || fail "agenda header still loading 120 s after the list rendered"
     on_screen "$PROBE" || fail "corpus task not laid out on screen"
     timings "tap_agenda"
     e2e_screenshot_matching_display "agenda-corpus-01-populated" || fail "screenshot agenda-corpus-01-populated failed"
@@ -190,6 +210,9 @@ run_flow() {
     rc=0; wait_text_or_anr "$PROBE" 120 || rc=$?
     [ "$rc" -ne 1 ] || anr_flow
     [ "$rc" -eq 0 ] || fail "corpus task vanished on re-activation"
+    rc=0; wait_header_settled 60 || rc=$?
+    [ "$rc" -ne 1 ] || anr_flow
+    [ "$rc" -eq 0 ] || fail "header still loading 60 s after re-activation"
     e2e_screenshot_matching_display "agenda-corpus-02-reactivated" || fail "screenshot agenda-corpus-02-reactivated failed"
     e2e_assert_status_bar_legible "$E2E_OUT/agenda-corpus-02-reactivated.png" "agenda-corpus-02" || fail "status bar illegible (2)"
 

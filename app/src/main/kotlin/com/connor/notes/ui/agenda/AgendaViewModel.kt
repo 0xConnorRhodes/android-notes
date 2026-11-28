@@ -34,12 +34,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Note folders excluded from the agenda, mirroring Emacs'
- *  `me/collect-org-agenda-files` skip list: `s/` holds saved-article dumps
- *  with no actionable TODOs; `.git/` is the repo metadata. Paths are relative
- *  to the notes vault root (the same relpaths the sync engine stores). */
-private val AGENDA_SKIP_PREFIXES = listOf("s/", ".git/")
-
 data class AgendaListState(
     val loading: Boolean = true,
     val entries: List<TodoEntry> = emptyList(),
@@ -91,70 +85,51 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
     // normally ready before the tab is first tapped.
     init { reload() }
 
-    private class ScanResult(val entries: List<TodoEntry>, val files: Int, val skipped: Int)
+    /** The scan + its per-note cache: one scan at a time (single-flight
+     *  above), so this instance is confined and needs no locking. */
+    private val todoScan = TodoScan()
 
     /** Re-scan every synced note for TODO headlines. Safe to call on sync
-     *  updates / resume / tab activation; concurrent calls coalesce. */
+     *  updates / resume / tab activation; concurrent calls coalesce, and
+     *  notes whose mtime+size are unchanged are not read again. */
     fun reload() = scans.request { scan() }
 
     private suspend fun scan() {
         val t0 = android.os.SystemClock.elapsedRealtime()
         _list.value = _list.value.copy(loading = true)
         val sync = app.sync
-        // The whole scan runs on background dispatchers, one hop in and one
+        // The whole scan runs on a background dispatcher, one hop in and one
         // out. It used to return to the main thread three times per note
         // (after listing, reading and parsing) and ran todoEntries — a
         // regex pass over every line of the note — on the main thread;
         // with ~1.8k notes that kept the main looper busy for the whole
         // scan and the system declared the app unresponsive (2026-11-27).
-        val result = withContext(Dispatchers.IO) {
+        val result = withContext(Dispatchers.Default) {
             // The sync engine's list is just the local .org files; when
             // there is no engine (e2e sync opt-out) list the notes dir
             // directly, the same local-only pattern AgendaAlarms uses,
             // so the agenda still reflects what is on disk.
             val notes = if (sync != null) sync.listNotes() else listOrgFiles(app.notesDir)
-            val scanned = notes.filter { e -> AGENDA_SKIP_PREFIXES.none { e.path.startsWith(it) } }
-            // Read and gate on IO, parse on Default. Most notes have no
-            // active TODO headline at all (79% of the bytes on the vault
-            // this ships against) and are dropped here, without an AST.
-            val candidates = ArrayList<Pair<String, String>>()
-            var skipped = 0
-            for (note in scanned) {
-                val text = try { note.file.readText() } catch (_: Exception) { continue }
-                try {
-                    if (OrgParser.mayHaveActiveTodo(text)) candidates += note.path to text else skipped++
-                } catch (_: Exception) { /* skip unreadable note */ }
-            }
-            val entries = withContext(Dispatchers.Default) { parseEntries(candidates) }
-            ScanResult(entries, scanned.size, skipped)
+            todoScan.scan(notes)
         }
         _list.value = AgendaListState(loading = false, entries = result.entries)
         // One line per scan, on the app's own clock: the agenda-corpus e2e
         // scenario reads it as the tap->populated measurement, and it is
         // the per-scan telemetry for "why is the Agenda slow".
         val ms = android.os.SystemClock.elapsedRealtime() - t0
-        Log.i(TAG, "agenda_scan_ms=$ms files=${result.files} skipped=${result.skipped} entries=${result.entries.size}")
+        Log.i(
+            TAG,
+            "agenda_scan_ms=$ms files=${result.files} cached=${result.cached} " +
+                "gated=${result.gated} parsed=${result.parsed} entries=${result.entries.size}",
+        )
         Telemetry.event(
             "agenda_scan",
             mapOf(
-                "ms" to ms, "files" to result.files,
-                "skipped" to result.skipped, "entries" to result.entries.size,
+                "ms" to ms, "files" to result.files, "cached" to result.cached,
+                "gated" to result.gated, "parsed" to result.parsed,
+                "entries" to result.entries.size,
             ),
         )
-    }
-
-    /** Full parse of the notes that passed the gate, then their TODO
-     *  entries in list order. No visibility work: todoEntries walks every
-     *  section regardless of fold state. */
-    private fun parseEntries(candidates: List<Pair<String, String>>): List<TodoEntry> {
-        val all = ArrayList<TodoEntry>()
-        for ((path, text) in candidates) {
-            try {
-                all += OrgParser.parse(text).todoEntries(path, text)
-            } catch (_: Exception) { /* skip unparseable note */ }
-        }
-        all.sortWith(compareBy({ it.keyword.lowercase() }, { it.sourcePath }, { it.line }))
-        return all
     }
 
     /** Load [entry]'s note into the reader pane (if not already open) and
