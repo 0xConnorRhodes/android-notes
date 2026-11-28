@@ -1,5 +1,33 @@
 #+title: notes changelog
 
+* Link picker fuzzy search treats separators as interchangeable (v114)
+<2026-11-27 Fri>
+
+The editor link picker's fuzzy matcher (NoteLink.fuzzyIndices,
+used for note names and paths in stage 1 and heading text in
+stage 2) now treats space, hyphen and underscore as one
+equivalence class. A separator in the query matches any
+separator in the text, in either direction, so typing
+"sample application" finds sample-application.org and
+typing "sample-application" finds the heading "Sample Application". Matched indices still point into the original
+text, so match highlighting is unchanged, and span-based
+ranking is unchanged. Non-separator characters keep the old
+behavior exactly: case-insensitive subsequence, no typo
+tolerance, and a separator in the query never matches a letter.
+
+Proof: NoteLinkTest gains fuzzySeparatorEquivalence (space
+query against hyphen and underscore names, hyphen and
+underscore queries against spaced headings, mixed separators
+in one query, separator-versus-letter non-matches) and the
+full :app:testDebugUnitTest suite passes. The link-picker e2e
+scenario gains separator passes in both postures: folded, a
+spaced query ("zzlink sep") finds the hyphenated fixture note
+zzlink-sep-note and inserts its whole-note link; unfolded, the
+same spaced query finds it, drills into its headings, and a
+hyphenated query ("spaced-heading") finds the spaced heading
+"Spaced Heading Here" and inserts the heading link. The status
+bar legibility assertion passes on every screenshot.
+
 * Tap-only home tabs; Agenda headings take the view-mode swipes (v113)
 <2026-11-27 Fri>
 
