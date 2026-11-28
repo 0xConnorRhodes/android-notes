@@ -6,6 +6,10 @@
 # Unfolded pass (fold AVD only): reopen editor, Link, tap target's "#"
 # button -> same sheet drills to headings with pinned "Link to whole
 # note" row, filter "bds", tap Beds -> heading link inserted on disk.
+# Separator passes: a spaced query ("zzlink sep") finds the hyphenated
+# fixture note zzlink-sep-note in stage 1 (folded: whole-note link;
+# unfolded: drill in), and a hyphenated query ("spaced-heading")
+# finds its spaced heading "Spaced Heading Here" in stage 2.
 # Screenshots in both postures with status-bar contrast asserts.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -13,6 +17,7 @@ PKG="${E2E_PKG:-com.connor.notes}"
 e2e_disable_app_sync "$PKG"
 SRC=zzlinksrc
 TGT=zzlinkgarden
+SEP=zzlink-sep-note
 
 seed() { # NAME CONTENT
     local tmp b64
@@ -155,6 +160,10 @@ raised beds
 * Paths
 gravel
 "
+seed "$SEP" "* Spaced Heading Here
+body
+** Other Part
+"
 
 # ---- folded: whole-note link -------------------------------------------
 set_posture fold
@@ -198,5 +207,44 @@ e2e_tap_text "Beds"
 sleep 2
 disk_has "[[file:zzlinkgarden.org::*Beds][Beds]]" "$SRC"
 shot 05-heading-link-inserted
+
+# ---- folded: spaced query finds hyphenated note -------------------------
+set_posture fold
+open_editor
+tap_link_button
+e2e_wait_text "Insert link" 20
+adb_e shell input text "zzlink%ssep"
+sleep 2
+e2e_wait_text "$SEP" 15
+shot 06-sep-filter-folded
+hide_ime
+e2e_tap_text "$SEP"
+sleep 2
+disk_has "[[file:zzlink-sep-note.org][zzlink-sep-note]]" "$SRC"
+shot 07-sep-whole-link-inserted
+
+# ---- unfolded: hyphenated query finds spaced heading --------------------
+set_posture unfold
+open_editor
+tap_link_button
+e2e_wait_text "Insert link" 20
+adb_e shell input text "zzlink%ssep"
+sleep 2
+e2e_wait_text "$SEP" 15
+shot 08-sep-filter-unfolded
+hide_ime
+e2e_tap_desc "Headings in $SEP"
+sleep 2
+e2e_wait_text "Link to whole note" 15
+e2e_wait_text "Spaced Heading Here" 10
+adb_e shell input text "spaced-heading"
+sleep 2
+e2e_wait_text "Spaced Heading Here" 15
+shot 09-sep-headings-unfolded
+hide_ime
+e2e_tap_text "Spaced Heading Here"
+sleep 2
+disk_has "[[file:zzlink-sep-note.org::*Spaced Heading Here][Spaced Heading Here]]" "$SRC"
+shot 10-sep-heading-link-inserted
 
 echo "notes link-picker: OK"

@@ -15,8 +15,10 @@ object NoteLink {
 
     /** Indices of [query]'s characters inside [text], in order, skipping
      *  allowed (subsequence, case-insensitive). Null when not a match.
-     *  An empty query matches with no indices. Spaces in the query must
-     *  match a space in the text. */
+     *  An empty query matches with no indices. Separator characters
+     *  (space, hyphen, underscore) are interchangeable: a separator in
+     *  the query matches any separator in the text, and a separator in
+     *  the text matches only a separator in the query. */
     fun fuzzyIndices(query: String, text: String): List<Int>? {
         val q = query.trim()
         if (q.isEmpty()) return emptyList()
@@ -25,7 +27,7 @@ object NoteLink {
         for (qc in q) {
             var found = -1
             while (ti < text.length) {
-                if (text[ti].equals(qc, ignoreCase = true)) { found = ti; ti++; break }
+                if (fuzzyCharMatches(qc, text[ti])) { found = ti; ti++; break }
                 ti++
             }
             if (found < 0) return null
@@ -33,6 +35,11 @@ object NoteLink {
         }
         return out
     }
+
+    private fun isSeparator(c: Char): Boolean = c == ' ' || c == '-' || c == '_'
+
+    private fun fuzzyCharMatches(qc: Char, tc: Char): Boolean =
+        if (isSeparator(qc)) isSeparator(tc) else tc.equals(qc, ignoreCase = true)
 
     fun fuzzyMatches(query: String, text: String): Boolean =
         fuzzyIndices(query, text) != null

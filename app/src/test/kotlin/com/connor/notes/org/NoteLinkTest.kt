@@ -13,6 +13,24 @@ class NoteLinkTest {
         assertNull(NoteLink.fuzzyIndices("xyz", "gardening"))
         assertEquals(emptyList<Int>(), NoteLink.fuzzyIndices("", "anything"))
     }
+    @Test fun fuzzySeparatorEquivalence() {
+        // Space in query matches hyphen or underscore in text.
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17), NoteLink.fuzzyIndices("sample application", "sample-application.org"))
+        assertTrue(NoteLink.fuzzyMatches("sample application", "sample_application.org"))
+        assertTrue(NoteLink.noteMatches("sample application", "resources/sample-application.org"))
+        // Hyphen or underscore in query matches a space in text (headings).
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17), NoteLink.fuzzyIndices("sample-application", "Sample Application"))
+        assertTrue(NoteLink.fuzzyMatches("sample_application", "Sample Application"))
+        // Mixed separators in one query.
+        assertTrue(NoteLink.fuzzyMatches("my note-name_test", "my-note name_test.org"))
+        assertTrue(NoteLink.fuzzyMatches("a-b c_d", "a_b-c d"))
+        // A separator in the query does not match a letter, and a letter
+        // in the query does not match a separator in the text.
+        assertNull(NoteLink.fuzzyIndices("a b", "axb"))
+        assertNull(NoteLink.fuzzyIndices("axb", "a b"))
+        assertNull(NoteLink.fuzzyIndices("a-b", "ab"))
+        assertFalse(NoteLink.fuzzyMatches("sample application", "sampleapplication.org"))
+    }
     @Test fun noteMatchesNameOrPath() {
         assertTrue(NoteLink.noteMatches("grd", "gardening.org"))
         assertTrue(NoteLink.noteMatches("dn", "dn/2026.org"))
