@@ -57,6 +57,9 @@ fun EditorScreen(
      *  flushed buffer (already persisted) for the splice-back into the
      *  document below. Null disables the pull-to-search gesture. */
     onOpenNote: ((path: String, text: String) -> Unit)? = null,
+    /** Note-search create result: create opens [path] in the editor
+     *  (document under it). [text] is the flushed buffer, as [onOpenNote]. */
+    onCreateNote: ((path: String, text: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val prefs by app.preferences.flow.collectAsState(initial = com.connor.notes.data.PreferencesData())
@@ -144,6 +147,12 @@ fun EditorScreen(
             },
             linkNotesDir = (src as? FileDataSource)?.let { app.notesDir },
             linkCurrentPath = (src as? FileDataSource)?.relativePath ?: "",
+            onCreateNote = onCreateNote?.let { create ->
+                { path ->
+                    persist(latestText, immediate = true)
+                    create(path, normalizeProjPrefix(latestText))
+                }
+            },
             onOpenNote = onOpenNote?.let { open ->
                 { path ->
                     // Leaving via note-switch: flush the autosave so the

@@ -218,6 +218,15 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                         popUpTo(entry.destination.id) { inclusive = true }
                     }
                 },
+                // Create from the pull-down search overlay: same open as
+                // the home create flow (document, then editor autofocus),
+                // replacing the current document entry like onOpenNote.
+                onCreateNote = { path ->
+                    nav.navigate(Routes.document("couch", path)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                    }
+                    nav.navigate(Routes.editor("couch", path, autoFocus = true))
+                },
                 onBack = { nav.popBackStack() },
             )
         }
@@ -255,6 +264,16 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                         popUpTo(entry.destination.id) { inclusive = true }
                     }
                 },
+                // Create from the editor's search overlay: flush/splice
+                // like onOpenNote, then document + editor autofocus for
+                // the new note, replacing the editor entry.
+                onCreateNote = { path, text ->
+                    nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
+                    nav.navigate(Routes.document("couch", path)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                    }
+                    nav.navigate(Routes.editor("couch", path, autoFocus = true))
+                },
             )
         }
         composable(
@@ -283,6 +302,12 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                     nav.navigate(Routes.document("couch", path)) {
                         popUpTo(entry.destination.id) { inclusive = true }
                     }
+                },
+                onCreateNote = { path ->
+                    nav.navigate(Routes.document("couch", path)) {
+                        popUpTo(entry.destination.id) { inclusive = true }
+                    }
+                    nav.navigate(Routes.editor("couch", path, autoFocus = true))
                 },
                 // Pop the entire narrow stack back to the document view.
                 onBack = {

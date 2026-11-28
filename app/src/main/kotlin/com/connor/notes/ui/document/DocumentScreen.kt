@@ -118,6 +118,7 @@ fun DocumentScreen(
     onNarrow: (target: String) -> Unit,
     onOpenDocument: (type: String, arg: String) -> Unit,
     onOpenNote: (path: String) -> Unit,
+    onCreateNote: (path: String) -> Unit,
     onBack: () -> Unit,
 ) {
     val state by vm.state.collectAsState()
@@ -465,6 +466,7 @@ fun DocumentScreen(
         NoteSearchOverlay(
             app = com.connor.notes.NotesApp.get(context),
             onOpenNote = { path -> noteSearchOpen = false; onOpenNote(path) },
+            onCreateNote = { path -> noteSearchOpen = false; onCreateNote(path) },
             onDismiss = { noteSearchOpen = false },
         )
     }

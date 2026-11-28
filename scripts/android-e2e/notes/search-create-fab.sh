@@ -10,6 +10,10 @@
 #   3. exact filename match (query + .org) -> no button, no create row
 #   4. zero results -> tapping the ROW creates + opens the note
 #   5. query with a path separator -> no button, no create row
+#   6. query with spaces (main page) -> file name hyphenates the spaces
+#   7. same, from the search overlay opened from an open note -> the
+#      overlay has the same button/row, creates the hyphenated file,
+#      and opens it in the editor
 #
 # Sync is disabled via the e2e_no_sync opt-out marker (e2e_disable_app_sync)
 # BEFORE the first launch, so notes seeded/created here stay on the emulator
@@ -24,6 +28,8 @@ PARTIAL1=casey-lee.org     # matches query "casey", filename != candidate
 PARTIAL2=casey-clarke.org  # same, seeded later so it sorts first (mtime)
 EXACT=casey.org            # filename == candidate for query "casey"
 NEW=zzquiz.org               # candidate for query "zzquiz" (no matches)
+HYPH=zz-new-note.org         # candidate for query "zz new note" (spaces -> hyphens)
+OVER=zz-overlay-note.org     # candidate for query "zz overlay note", created from an open note
 ROWNEW=zzrow.org             # candidate for query "zzrow" (row scenario)
 
 # Assert the "+" button sits inside the search field: small and round at
@@ -106,7 +112,7 @@ back_home_from_editor() { # TITLE_ON_EDITOR (the note's filename)
 }
 
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-adb_e shell "run-as $PKG rm -f files/notes/$NEW files/notes/$ROWNEW files/notes/$PARTIAL1 files/notes/$PARTIAL2 files/notes/$EXACT" >/dev/null 2>&1 || true
+adb_e shell "run-as $PKG rm -f files/notes/$NEW files/notes/$ROWNEW files/notes/$PARTIAL1 files/notes/$PARTIAL2 files/notes/$EXACT files/notes/$HYPH files/notes/$OVER" >/dev/null 2>&1 || true
 write_note "$PARTIAL1" "#+title: Casey lee
 * E2E-PARTIAL1-MARKER
 "
@@ -209,6 +215,51 @@ if e2e_text_on_screen "Create note"; then
     exit 1
 fi
 e2e_screenshot 07-exact-match-no-create
+e2e_tap_text "Close search"
+sleep 2
+
+# --- spaces -> hyphens, main-page search ----------------------------------
+open_search
+adb_e shell input text "zz%snew%snote"
+sleep 2
+e2e_assert_text "No notes match"
+e2e_assert_text 'Create note "zz new note"'
+e2e_assert_text "Create note"
+assert_button_geometry
+e2e_screenshot 08-main-hyphen-button-and-row
+e2e_tap_text "Create note"
+e2e_wait_text "$HYPH" 30
+e2e_screenshot 09-main-hyphen-editor-opened
+assert_note_empty_on_disk "$HYPH"
+if adb_e shell "run-as $PKG test -e 'files/notes/zz new note.org'" >/dev/null 2>&1; then
+    echo "e2e: FAIL — spaced filename created instead of hyphenated" >&2; exit 1
+fi
+back_home_from_editor "$HYPH"
+
+# --- create from search opened from an open note (overlay) -----------------
+e2e_tap_text "casey-lee"
+e2e_wait_text "Back" 30
+sleep 2
+adb_e shell input swipe 540 700 540 1900 1600 &
+sleep 0.8
+wait $! 2>/dev/null || true
+e2e_wait_text "Search notes" 15 || e2e_wait_text "Close search" 5
+e2e_screenshot 10-overlay-open-from-note
+adb_e shell input text "zz%soverlay%snote"
+sleep 2
+e2e_assert_text "No notes match"
+e2e_assert_text 'Create note "zz overlay note"'
+e2e_assert_text "Create note"
+assert_button_geometry
+e2e_screenshot 11-overlay-hyphen-button-and-row
+e2e_assert_status_bar_legible "$E2E_OUT/11-overlay-hyphen-button-and-row.png" overlay-search
+e2e_tap_text "Create note"
+e2e_wait_text "$OVER" 30
+e2e_screenshot 12-overlay-hyphen-editor-opened
+assert_note_empty_on_disk "$OVER"
+if adb_e shell "run-as $PKG test -e 'files/notes/zz overlay note.org'" >/dev/null 2>&1; then
+    echo "e2e: FAIL — spaced filename created from overlay" >&2; exit 1
+fi
 
 # --- second-posture leg (fold AVD only): core case in the other posture ------
 # Probe by effect: `adb emu unfold` on a phone AVD changes no display size.
@@ -237,11 +288,11 @@ if [ "$SZ_AFTER" != "$SZ_BEFORE" ]; then
     e2e_assert_text "No notes match"
     e2e_assert_text 'Create note "zzquiz"'
     assert_button_geometry
-    e2e_screenshot_matching_display 08-other-posture-button-and-row
-    e2e_assert_status_bar_legible "$E2E_OUT/08-other-posture-button-and-row.png" other-posture-search
+    e2e_screenshot_matching_display 13-other-posture-button-and-row
+    e2e_assert_status_bar_legible "$E2E_OUT/13-other-posture-button-and-row.png" other-posture-search
     e2e_tap_text "Create note"
     e2e_wait_text "$NEW" 30
-    e2e_screenshot_matching_display 09-other-posture-editor-opened
+    e2e_screenshot_matching_display 14-other-posture-editor-opened
     assert_note_empty_on_disk "$NEW"
     adb_e emu $RESTORE >/dev/null 2>&1 || true
     sleep 3

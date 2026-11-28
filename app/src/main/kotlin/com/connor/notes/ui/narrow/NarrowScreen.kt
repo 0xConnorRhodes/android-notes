@@ -77,6 +77,7 @@ fun NarrowScreen(
     prefs: PreferencesData,
     onNarrow: (String) -> Unit,
     onOpenNote: (path: String) -> Unit,
+    onCreateNote: (path: String) -> Unit,
     onBack: () -> Unit,
     /** Refile of the NARROWED heading itself: the narrowed view hands the
      *  rewritten file to the document view (savedStateHandle, like the
@@ -271,6 +272,7 @@ fun NarrowScreen(
         NoteSearchOverlay(
             app = com.connor.notes.NotesApp.get(context),
             onOpenNote = { path -> noteSearchOpen = false; onOpenNote(path) },
+            onCreateNote = { path -> noteSearchOpen = false; onCreateNote(path) },
             onDismiss = { noteSearchOpen = false },
         )
     }

@@ -149,6 +149,11 @@ fun OrgEditor(
      *  its autosave first). Null (section/capture editors) disables the
      *  gesture entirely. */
     onOpenNote: ((String) -> Unit)? = null,
+    /** Create-from-search in that overlay: same shared create flow as
+     *  the files screen; picking create calls this with the new note's
+     *  path (the caller navigates to document + editor). Null with
+     *  [onOpenNote] null disables it. */
+    onCreateNote: ((String) -> Unit)? = null,
     /** Link picker (Option A): directory of all notes and the current
      *  note's root-relative path, for computing relative file links.
      *  Null directory disables the picker; the Link button then keeps
@@ -781,6 +786,10 @@ fun OrgEditor(
             onOpenNote = { path ->
                 noteSearchOpen = false
                 onOpenNote?.invoke(path)
+            },
+            onCreateNote = { path ->
+                noteSearchOpen = false
+                onCreateNote?.invoke(path)
             },
             onDismiss = { noteSearchOpen = false },
         )

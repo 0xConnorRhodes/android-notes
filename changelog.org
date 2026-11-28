@@ -1,5 +1,38 @@
 #+title: notes changelog
 
+* Notes: create a note from the search box anywhere, spaces hyphenated in the file name
+<2026-11-28 Sat>
+
+Create-from-search only existed in the home list search. The search
+overlay opened from an open note (viewer, editor, narrow view) had no
+create action, because the two searches are separate composables and
+only the home one carried the button, the no-results row, and the
+create logic.
+
+- ui/SearchCreate.kt is now the single shared home for that logic
+  (moved out of ui/synced/): candidateFilename, showCreateFromSearch,
+  createNoteFromSearch (sync create, else the local-file fallback),
+  and the SearchCreateButton / SearchCreateRow composables. The home
+  search and NoteSearchOverlay both use them, so the affordance
+  cannot drift again.
+- NoteSearchOverlay gains the in-field "+" button and the no-results
+  create row. Its hosts (DocumentScreen, OrgEditor/EditorScreen,
+  NarrowScreen) wire a new onCreateNote through NotesNavHost that
+  opens the new note exactly like the home create flow: document,
+  then editor with autofocus, replacing the current entry.
+- candidateFilename now replaces spaces with hyphens: typing
+  "my new note" creates my-new-note.org. Casing, extension, root
+  placement, path-separator rejection, and exact-match suppression
+  (against the hyphenated candidate, ignoring case) are unchanged.
+
+Unit tests: SearchCreateTest moved to ui/ with the code, updated for
+hyphenation (my new note -> my-new-note.org, casing kept, hyphenated
+exact match suppresses, spaced filename does not).
+E2E: search-create-fab gains a main-page hyphen leg and an overlay
+leg (open a note, pull down to search, type "zz overlay note", tap
+create, zz-overlay-note.org exists on disk, no spaced file, editor
+open on it), plus status-bar legibility on the overlay screenshot.
+
 * Agenda: taps keep applying right after a state change; tasks are found by what they are, not by a line the last edit moved (v116)
 <2026-11-28 Sat>
 

@@ -75,6 +75,11 @@ import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.sync.listOrgFiles
 import com.connor.notes.ui.NoteRow
+import com.connor.notes.ui.SearchCreateButton
+import com.connor.notes.ui.SearchCreateRow
+import com.connor.notes.ui.candidateFilename
+import com.connor.notes.ui.createNoteFromSearch
+import com.connor.notes.ui.showCreateFromSearch
 import com.connor.notes.ui.MovePickerDialog
 import com.connor.notes.ui.PullSearchPill
 import com.connor.notes.ui.QuickActions
@@ -167,28 +172,15 @@ fun SyncedNotesScreen(
         onOpenNote(path)
     }
 
-    // Create-from-search: create a note named exactly after the query
-    // (query + ".org", notes root) through the same create path and
-    // initial content as the existing new-note flow, then open it in
-    // the editor. Shared by the in-field "+" button and the
-    // no-results create row.
+    // Create-from-search: shared with the note-search overlay via
+    // ui/SearchCreate.kt (candidateFilename + createNoteFromSearch +
+    // the button/row composables), so both entry points create and
+    // open the new note exactly the same way.
     val createFromSearch: () -> Unit = {
         val candidate = candidateFilename(query)
         if (candidate.isNotEmpty()) {
             scope.launch {
-                withContext(Dispatchers.IO) {
-                    val s = app.sync
-                    if (s != null) {
-                        s.createNote(candidate)
-                    } else {
-                        // Sync engine not ready (or e2e opt-out): same
-                        // local fallback the old create FAB used.
-                        val f = File(app.notesDir, candidate)
-                        f.parentFile?.mkdirs()
-                        if (!f.exists()) f.writeText("")
-                        com.connor.notes.notifications.AgendaAlarms.refreshSoon()
-                    }
-                }
+                createNoteFromSearch(app, candidate)
                 onCreateAndEdit(candidate)
             }
         }
@@ -250,20 +242,7 @@ fun SyncedNotesScreen(
                             leadingIcon = { Icon(Icons.Filled.Search, null) },
                             trailingIcon = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (showCreateFromSearch(query, notes.map { it.path })) {
-                                        IconButton(
-                                            onClick = { createFromSearch() },
-                                            modifier = Modifier.size(30.dp).clip(CircleShape)
-                                                .background(MaterialTheme.colorScheme.primary),
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.Add,
-                                                contentDescription = "Create note",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp),
-                                            )
-                                        }
-                                    }
+                                    SearchCreateButton(query, notes.map { it.path }, createFromSearch)
                                     if (query.isNotEmpty()) {
                                         IconButton(onClick = { query = "" }) {
                                             Icon(Icons.Filled.Close, contentDescription = "Clear")
@@ -490,17 +469,7 @@ private fun NotesList(
                     Text(msg, color = MaterialTheme.colorScheme.outline)
                     if (searching && showCreateFromSearch(q, notes.map { it.path })) {
                         Spacer(Modifier.height(16.dp))
-                        Row(
-                            modifier = Modifier.clickable { onCreateFromSearch() }.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.Add, null, tint = MaterialTheme.colorScheme.primary)
-                            Text(
-                                "Create note \"${q}\"",
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(start = 8.dp),
-                            )
-                        }
+                        SearchCreateRow(q, onCreateFromSearch)
                     }
                     if (notes.isEmpty()) {
                         Spacer(Modifier.height(8.dp))

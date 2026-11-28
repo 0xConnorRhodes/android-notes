@@ -7,6 +7,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -77,6 +80,7 @@ import java.util.Locale
 fun NoteSearchOverlay(
     app: NotesApp,
     onOpenNote: (String) -> Unit,
+    onCreateNote: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()  // IME-search action + entry animation only
@@ -115,6 +119,16 @@ fun NoteSearchOverlay(
         base.sortedByDescending { lastOpened[it.path] ?: it.modified }.toList()
     }
 
+    val createFromSearch: () -> Unit = {
+        val candidate = candidateFilename(query)
+        if (candidate.isNotEmpty()) {
+            scope.launch {
+                createNoteFromSearch(app, candidate)
+                onCreateNote(candidate)
+            }
+        }
+    }
+
     val open: (String) -> Unit = { path ->
         // Record the open on the app scope, NOT this composable's scope:
         // onOpenNote navigates immediately, which disposes the overlay and
@@ -149,9 +163,12 @@ fun NoteSearchOverlay(
                         placeholder = { Text("Search notes") },
                         leadingIcon = { Icon(Icons.Filled.Search, null) },
                         trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Clear")
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                SearchCreateButton(query, notes.map { it.path }, createFromSearch)
+                                if (query.isNotEmpty()) {
+                                    IconButton(onClick = { query = "" }) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear")
+                                    }
                                 }
                             }
                         },
@@ -164,8 +181,19 @@ fun NoteSearchOverlay(
                 },
             )
             when {
-                notes.isEmpty() -> OverlayHint("No synced notes yet.")
-                matches.isEmpty() -> OverlayHint("No notes match \"${q}\".")
+                matches.isEmpty() && notes.isEmpty() && !showCreateFromSearch(q, notes.map { it.path }) -> OverlayHint("No synced notes yet.")
+                matches.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text("No notes match \"${q}\".", color = MaterialTheme.colorScheme.outline)
+                        if (showCreateFromSearch(q, notes.map { it.path })) {
+                            Spacer(Modifier.height(16.dp))
+                            SearchCreateRow(q, createFromSearch)
+                        }
+                    }
+                }
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     items(matches, key = { it.path }) { entry ->
                         NoteRow(entry, df, open)

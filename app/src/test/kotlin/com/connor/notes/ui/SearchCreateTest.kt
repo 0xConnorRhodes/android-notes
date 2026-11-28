@@ -1,4 +1,4 @@
-package com.connor.notes.ui.synced
+package com.connor.notes.ui
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,14 +9,28 @@ import org.junit.Test
  *  row): the query -> filename rule and the exact-match suppression. */
 class SearchCreateTest {
 
-    // ---- candidateFilename: exactly the query text plus ".org"
+    // ---- candidateFilename: spaces become hyphens, rest verbatim, plus ".org"
 
     @Test
     fun verbatimQueryPlusExtension() {
-        assertEquals("Casey curry.org", candidateFilename("Casey curry"))
-        assertEquals("CASEY Curry.org", candidateFilename("CASEY Curry"))
         assertEquals("groceries.org", candidateFilename("groceries"))
         assertEquals("sprint-retro.org", candidateFilename("sprint-retro"))
+    }
+
+    @Test
+    fun spacesBecomeHyphens() {
+        assertEquals("my-new-note.org", candidateFilename("my new note"))
+        assertEquals("Casey-curry.org", candidateFilename("Casey curry"))
+        assertEquals("CASEY-Curry.org", candidateFilename("CASEY Curry"))
+        assertEquals("my-new-note.org", candidateFilename("  my new note  "))
+    }
+
+    @Test
+    fun hyphenatedExactMatchSuppresses() {
+        // An existing my-new-note.org suppresses creating "my new note";
+        // a spaced filename does not (it is not the candidate).
+        assertFalse(showCreateFromSearch("my new note", listOf("my-new-note.org")))
+        assertTrue(showCreateFromSearch("my new note", listOf("my new note.org")))
     }
 
     @Test
