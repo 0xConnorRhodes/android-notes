@@ -1,5 +1,37 @@
 #+title: notes changelog
 
+* Properties drawer renders as a metadata card in view mode (v112)
+<2026-11-27 Fri>
+
+In view mode, an org :PROPERTIES: drawer no longer renders as raw
+drawer text. At the drawer's position under its heading, the
+renderer now shows a subtle metadata card (design B, approved
+2026-11-27): a tinted, bordered container with one row per
+property, the key muted on the left and the value in normal text
+on the right. A value that is an org link renders the way body
+text renders links, so it stays tappable. The card is compact and
+sizes to its content. Only :PROPERTIES: drawers change; LOGBOOK
+and other drawers keep their previous rendering, and a note with
+no properties drawer renders exactly as before. Edit mode is
+unchanged: the raw drawer text is still what gets edited, and
+the file on disk never changes. Rendering only: OrgRenderer
+flattens the headline's property drawer (and any property drawer
+left in a body) into a PropertiesRow rendered by a new
+PropertiesCardComposable; the parser and serializer are
+untouched.
+
+Proof: :app:testDebugUnitTest passes. The new properties-card
+e2e scenario passes in folded and unfolded postures: the
+single-property quest note shows Quest / Sample Application
+with no :PROPERTIES:, :Quest: or :END: lines on screen, the
+four-property task note shows all four rows in one card with no
+scrolling (last row asserted fully visible) and its link value
+rendered as link text, the no-drawer note renders as before, the
+editor still shows the raw drawer, the on-disk file still holds
+the raw drawer, and the status bar legibility assertion passes
+on every screenshot. Existing scenarios back-nav,
+double-tap-edit and proj-tag-normalize also pass.
+
 * Link picker in the editor: insert note and heading links (v111)
 <2026-11-27 Fri>
 
