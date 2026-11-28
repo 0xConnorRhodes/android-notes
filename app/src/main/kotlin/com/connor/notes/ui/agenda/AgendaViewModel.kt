@@ -23,6 +23,8 @@ import com.connor.notes.org.headlineLineMap
 import com.connor.notes.org.todoEntries
 import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.listOrgFiles
+import com.connor.notes.telemetry.Telemetry
+import android.util.Log
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +80,7 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
      *  so safe to call on sync updates / resume. */
     fun reload() {
         viewModelScope.launch {
+            val t0 = android.os.SystemClock.elapsedRealtime()
             _list.value = _list.value.copy(loading = true)
             val sync = app.sync
             val notes: List<NoteEntry> = withContext(Dispatchers.IO) {
@@ -100,6 +103,15 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
             }
             all.sortWith(compareBy({ it.keyword.lowercase() }, { it.sourcePath }, { it.line }))
             _list.value = AgendaListState(loading = false, entries = all)
+            // One line per scan, on the app's own clock: the agenda-corpus
+            // e2e scenario reads it as the tap->populated measurement, and
+            // it is the per-scan telemetry for "why is the Agenda slow".
+            val ms = android.os.SystemClock.elapsedRealtime() - t0
+            Log.i(TAG, "agenda_scan_ms=$ms files=${scanned.size} entries=${all.size}")
+            Telemetry.event(
+                "agenda_scan",
+                mapOf("ms" to ms, "files" to scanned.size, "entries" to all.size),
+            )
         }
     }
 
@@ -237,6 +249,8 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
     }
 
     companion object {
+        private const val TAG = "AgendaViewModel"
+
         fun factory(app: NotesApp): ViewModelProvider.Factory =
             com.connor.notes.ui.viewModelFactory { AgendaViewModel(app) }
     }
