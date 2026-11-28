@@ -51,12 +51,17 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.connor.notes.NotesApp
 import com.connor.notes.data.Policy
 import com.connor.notes.data.PreferencesData
+import com.connor.notes.org.OrgDocument
+import com.connor.notes.org.OrgSection
 import com.connor.notes.org.TodoEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.ui.FilterData
 import com.connor.notes.ui.document.ImageViewerOverlay
 import com.connor.notes.ui.document.OrgDocumentView
+import com.connor.notes.ui.document.HeadingSwipeRow
 import com.connor.notes.ui.document.OrgRenderSettings
+import com.connor.notes.ui.document.RefilePicker
+import com.connor.notes.ui.document.ScheduleOverlay
 import com.connor.notes.ui.document.headlineItemIndex
 import com.connor.notes.ui.document.orgColors
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -85,6 +90,9 @@ fun AgendaSplitScreen(
     val docState by vm.doc.collectAsState()
     val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
     var query by remember { mutableStateOf("") }
+    // A list-row swipe-left menu action (Schedule / Refile) whose source
+    // document + section were loaded on demand by the view model.
+    var entryAction by remember { mutableStateOf<EntryAction?>(null) }
 
     // Auto-refresh whenever the tab becomes active (and on sync/resume), so the
     // list is always fresh without a manual pull.
@@ -127,6 +135,9 @@ fun AgendaSplitScreen(
                     emptyMessage = if (query.isNotBlank())
                         "No tasks match \"${query.trim()}\"." else "No TODO items.\nAdd a TODO headline to any note.",
                     onSelect = { vm.select(it) },
+                    onCycle = { vm.cycleEntry(it) },
+                    onSchedule = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = true) } },
+                    onRefile = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = false) } },
                 )
             }
         } else {
@@ -149,11 +160,44 @@ fun AgendaSplitScreen(
                     loading = false,
                     emptyMessage = "No TODO items.",
                     onSelect = { vm.select(it) },
+                    onCycle = { vm.cycleEntry(it) },
+                    onSchedule = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = true) } },
+                    onRefile = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = false) } },
+                )
+            }
+        }
+        entryAction?.let { action ->
+            if (action.schedule) {
+                ScheduleOverlay(
+                    section = action.section,
+                    onInsert = { scheduled, deadline ->
+                        entryAction = null
+                        vm.applySchedule(action.path, action.doc, action.section, scheduled, deadline)
+                    },
+                    onDismiss = { entryAction = null },
+                )
+            } else {
+                RefilePicker(
+                    doc = action.doc,
+                    moving = action.section,
+                    onPick = { destination ->
+                        entryAction = null
+                        vm.refileHeading(action.path, action.doc, action.section, destination)
+                    },
+                    onDismiss = { entryAction = null },
                 )
             }
         }
     }
 }
+
+/** A loaded list-row menu target: [doc]/[section] of the task at [path]. */
+private data class EntryAction(
+    val path: String,
+    val doc: OrgDocument,
+    val section: OrgSection,
+    val schedule: Boolean,
+)
 
 @Composable
 private fun AgendaHeader(count: Int, loading: Boolean, onRefresh: () -> Unit) {
@@ -215,6 +259,8 @@ private fun AgendaReaderPane(
         LazyListState()
     }
     var imageViewer by remember(docState.path) { mutableStateOf<String?>(null) }
+    var scheduleFor by remember(docState.path) { mutableStateOf<OrgSection?>(null) }
+    var refileMoving by remember(docState.path) { mutableStateOf<OrgSection?>(null) }
     val settings = remember(prefs) {
         OrgRenderSettings(
             textScale = prefs.textScale.toFloat(),
@@ -254,13 +300,45 @@ private fun AgendaReaderPane(
                     onLinkTap = {},
                     onCheckboxToggle = {},
                     onImageTap = { imageViewer = it },
-                    // Read-only pane: skip the swipe-right-to-cycle-TODO gesture so a
-                    // horizontal drag switches the home tab instead.
-                    enableSwipeTodo = false,
+                    // Same heading swipes as view mode (right cycles TODO,
+                    // left opens the heading menu). The home tabs no longer
+                    // take horizontal swipes, so nothing competes for them.
+                    onCycleTodo = { vm.cycleTodo(it) },
+                    onSchedule = { scheduleFor = it },
+                    onRefile = { refileMoving = it },
                     revision = docState.revision,
                     listState = listState,
                 )
             }
+        }
+    }
+    scheduleFor?.let { section ->
+        val path = docState.path
+        val doc = docState.doc
+        if (path != null && doc != null) {
+            ScheduleOverlay(
+                section = section,
+                onInsert = { scheduled, deadline ->
+                    scheduleFor = null
+                    vm.applySchedule(path, doc, section, scheduled, deadline)
+                },
+                onDismiss = { scheduleFor = null },
+            )
+        }
+    }
+    refileMoving?.let { moving ->
+        val path = docState.path
+        val doc = docState.doc
+        if (path != null && doc != null) {
+            RefilePicker(
+                doc = doc,
+                moving = moving,
+                onPick = { destination ->
+                    refileMoving = null
+                    vm.refileHeading(path, doc, moving, destination)
+                },
+                onDismiss = { refileMoving = null },
+            )
         }
     }
     // After the pane's own back handling so the overlay's BackHandler wins.
@@ -311,6 +389,9 @@ private fun AgendaListPane(
     loading: Boolean,
     emptyMessage: String,
     onSelect: (TodoEntry) -> Unit,
+    onCycle: (TodoEntry) -> Unit,
+    onSchedule: (TodoEntry) -> Unit,
+    onRefile: (TodoEntry) -> Unit,
 ) {
     when {
         entries.isEmpty() && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -326,6 +407,9 @@ private fun AgendaListPane(
                         todoColor = colors.todoColor,
                         dateColor = colors.dateColor,
                         onClick = { onSelect(entry) },
+                        onCycle = { onCycle(entry) },
+                        onSchedule = { onSchedule(entry) },
+                        onRefile = { onRefile(entry) },
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
@@ -342,8 +426,18 @@ private fun TodoRow(
     todoColor: Color,
     dateColor: Color,
     onClick: () -> Unit,
+    onCycle: () -> Unit,
+    onSchedule: () -> Unit,
+    onRefile: () -> Unit,
 ) {
     val bg = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+  HeadingSwipeRow(
+    isDone = false,
+    onCycleTodo = onCycle,
+    onSchedule = onSchedule,
+    onRefile = onRefile,
+    resetKey = "${entry.sourcePath}:${entry.line}:${entry.keyword}",
+  ) { swipeModifier ->
     ListItem(
         headlineContent = {
             Text(
@@ -386,8 +480,10 @@ private fun TodoRow(
         modifier = Modifier
             .fillMaxWidth()
             .background(bg)
-            .clickable { onClick() },
+            .clickable { onClick() }
+            .then(swipeModifier),
     )
+  }
 }
 
 @Composable

@@ -29,13 +29,14 @@ private enum class HomeTab(val label: String, val icon: ImageVector) {
 
 /** The app home: a Notes tab (the synced-notes list — the existing home
  *  screen) and an Agenda tab (the split TODO-agenda view). The two tabs live
- *  in a [HorizontalPager] so you can **swipe** between them as well as tap the
- *  bottom bar; the pager and the [NavigationBar] are bound both ways (tapping
- *  a tab animates the pager, swiping updates the selected tab).
+ *  in a [HorizontalPager] with `userScrollEnabled = false`: switching tabs
+ *  happens ONLY by tapping the bottom bar (which animates the pager). A
+ *  horizontal swipe over tab content never switches tabs, which frees that
+ *  gesture inside the tabs (Agenda task headers use it, like note headings).
  *
  *  `beyondViewportPageCount = 1` keeps both pages composed so each tab's state
  *  (folder/search/scroll on Notes, the open note + selection on Agenda) is
- *  preserved when you swipe away and back.
+ *  preserved when you switch away and back.
  *
  *  The bottom tab bar lives ONLY here — it disappears the moment a note is
  *  opened (opening a note pushes the full-screen document route, which is
@@ -54,6 +55,7 @@ fun HomeScreen(
     Column(Modifier.fillMaxSize()) {
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = false,
             beyondViewportPageCount = 1,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { page ->

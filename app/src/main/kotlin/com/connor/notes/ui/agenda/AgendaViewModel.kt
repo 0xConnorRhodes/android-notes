@@ -7,13 +7,23 @@ import com.connor.notes.NotesApp
 import com.connor.notes.org.OrgDocument
 import com.connor.notes.org.OrgParser
 import com.connor.notes.org.OrgSection
+import com.connor.notes.org.OrgSerializer
+import com.connor.notes.org.PlanningEdit
 import com.connor.notes.org.TodoEntry
+import com.connor.notes.org.recalculateHeadlineStats
+import com.connor.notes.org.refileSection
+import com.connor.notes.org.replaceNode
+import com.connor.notes.org.unfoldForRefile
+import com.connor.notes.org.withCycledTodo
+import com.connor.notes.sync.FileDataSource
 import com.connor.notes.org.applyDefaultVisibility
 import com.connor.notes.org.cycleVisibilityOf
 import com.connor.notes.org.expandAll
 import com.connor.notes.org.headlineLineMap
 import com.connor.notes.org.todoEntries
 import com.connor.notes.sync.NoteEntry
+import com.connor.notes.sync.listOrgFiles
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,9 +80,13 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
         viewModelScope.launch {
             _list.value = _list.value.copy(loading = true)
             val sync = app.sync
-            val notes: List<NoteEntry> = if (sync != null) {
-                withContext(Dispatchers.IO) { sync.listNotes() }
-            } else emptyList()
+            val notes: List<NoteEntry> = withContext(Dispatchers.IO) {
+                // The sync engine's list is just the local .org files; when
+                // there is no engine (e2e sync opt-out) list the notes dir
+                // directly, the same local-only pattern AgendaAlarms uses,
+                // so the agenda still reflects what is on disk.
+                if (sync != null) sync.listNotes() else listOrgFiles(app.notesDir)
+            }
             val scanned = notes.filter { e -> AGENDA_SKIP_PREFIXES.none { e.path.startsWith(it) } }
             val all = mutableListOf<TodoEntry>()
             for (note in scanned) {
@@ -102,8 +116,8 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
         )
         viewModelScope.launch {
             try {
-                val file = app.sync?.localFile(entry.sourcePath)
-                val text = if (file != null) withContext(Dispatchers.IO) { file.readText() } else ""
+                val file = app.sync?.localFile(entry.sourcePath) ?: File(app.notesDir, entry.sourcePath)
+                val text = withContext(Dispatchers.IO) { file.readText() }
                 val parsed = withContext(Dispatchers.Default) {
                     OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
                 }
@@ -125,6 +139,88 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
     fun consumeScrollTarget() {
         if (_doc.value.scrollToLine != null) {
             _doc.value = _doc.value.copy(scrollToLine = null)
+        }
+    }
+
+    // --- Heading edits (the Agenda side of the view-mode swipe gestures) ---
+    // Agenda task headers and reader-pane headings run the same edits as a
+    // note in view mode: cycle TODO, Schedule, Refile. Every edit serializes
+    // the whole document and writes it through FileDataSource, so the sync
+    // push, merge-on-write and agenda-alarm refresh all apply, then the task
+    // list is re-scanned.
+
+    /** Cycle a reader-pane heading's TODO keyword forward and persist. */
+    fun cycleTodo(section: OrgSection) {
+        val doc = _doc.value.doc ?: return
+        val path = _doc.value.path ?: return
+        commitDoc(path, cycled(doc, section))
+    }
+
+    /** Cycle the TODO keyword of the task [entry] (a list-row swipe) in its
+     *  source note and persist, without opening the reader pane. */
+    fun cycleEntry(entry: TodoEntry) {
+        withEntrySection(entry) { doc, section -> commitDoc(entry.sourcePath, cycled(doc, section)) }
+    }
+
+    /** Load [entry]'s source document and the section at its line, for the
+     *  list-row swipe-left menu actions (Schedule / Refile). */
+    fun loadEntrySection(entry: TodoEntry, onReady: (OrgDocument, OrgSection) -> Unit) {
+        withEntrySection(entry, onReady)
+    }
+
+    private fun withEntrySection(entry: TodoEntry, block: (OrgDocument, OrgSection) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val file = app.sync?.localFile(entry.sourcePath) ?: File(app.notesDir, entry.sourcePath)
+                val text = withContext(Dispatchers.IO) { file.readText() }
+                val parsed = withContext(Dispatchers.Default) {
+                    OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
+                }
+                val section = withContext(Dispatchers.Default) {
+                    headlineLineMap(text, parsed).entries.firstOrNull { it.value == entry.line }?.key
+                } ?: return@launch
+                block(parsed, section)
+            } catch (_: Exception) { /* note vanished mid-gesture: no-op */ }
+        }
+    }
+
+    private fun cycled(doc: OrgDocument, section: OrgSection): OrgDocument {
+        val h = section.headline ?: return doc
+        val newHeadline = h.withCycledTodo(doc.todoSettings)
+        val after = doc.replaceNode(section, OrgSection(newHeadline, section.body)) as OrgDocument
+        return recalculateHeadlineStats(after, newHeadline)
+    }
+
+    /** Apply the Schedule overlay's picks to [section] in the document at
+     *  [path] (the reader doc, or one loaded for a list-row entry). Returns
+     *  null on success or the raw refusal text, like DocumentViewModel. */
+    fun applySchedule(path: String, doc: OrgDocument, section: OrgSection,
+                      scheduled: PlanningEdit.Pick?, deadline: PlanningEdit.Pick?): String? {
+        val next = PlanningEdit.applyToSection(section, scheduled, deadline)
+            ?: return "Nothing to set: no date picked"
+        commitDoc(path, doc.replaceNode(section, next) as OrgDocument)
+        return null
+    }
+
+    /** Refile [moving] under [destination] (null = Top level) in the
+     *  document at [path]. Returns the moved section's new instance. */
+    fun refileHeading(path: String, doc: OrgDocument, moving: OrgSection, destination: OrgSection?): OrgSection? {
+        doc.unfoldForRefile(destination)
+        val result = doc.refileSection(moving, destination) ?: return null
+        commitDoc(path, result.doc)
+        return result.moved
+    }
+
+    /** Persist [newDoc] as the note at [path]; if the reader pane has that
+     *  note open, swap its document too, and re-scan the task list. */
+    private fun commitDoc(path: String, newDoc: OrgDocument) {
+        if (_doc.value.path == path) {
+            _doc.value = _doc.value.copy(doc = newDoc, revision = _doc.value.revision + 1)
+        }
+        val text = OrgSerializer.serialize(newDoc)
+        app.appScope.launch {
+            runCatching { FileDataSource.at(path, app.notesDir, app.sync).write(text) }
+            reload()
         }
     }
 

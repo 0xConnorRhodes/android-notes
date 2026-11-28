@@ -435,9 +435,7 @@ private class RowInteractions(
     val onRefile: (OrgSection) -> Unit = {},
     /** When false, NEITHER swipe gesture is installed on headlines — no
      *  swipe-right-to-cycle-TODO and no swipe-left action menu — so
-     *  horizontal drags fall through to a parent gesture consumer (e.g. the
-     *  home screen's tab [HorizontalPager]). Used by the read-only agenda
-     *  reader pane, where both actions are no-ops anyway. */
+     *  horizontal drags fall through to a parent gesture consumer. */
     val enableSwipeTodo: Boolean = true,
 )
 
@@ -461,7 +459,7 @@ fun OrgDocumentView(
     onRefile: (OrgSection) -> Unit = {},
     /** When false, headlines don't install the swipe gestures (right to
      *  cycle TODO, left for the action menu), so horizontal drags pass
-     *  through to a parent pager. */
+     *  through to a parent gesture consumer. */
     enableSwipeTodo: Boolean = true,
     /** Bumped on in-place visibility mutations so this view recomposes even
      *  though [doc] is the same instance (see folding-narrowing-noop learning). */
@@ -651,6 +649,104 @@ private fun baseTextStyle(settings: OrgRenderSettings) = androidx.compose.ui.tex
     color = MaterialTheme.colorScheme.onSurface,
 )
 
+// --- Heading swipe (shared) -------------------------------------------------
+
+/** The heading swipe slide: right reveals the Cycle TODO pane and fires
+ *  [onCycleTodo] past half its width, left reveals the heading-menu pane
+ *  and opens [HeadingActionMenu] anchored to the row. This is THE view-mode
+ *  implementation (directions, 130dp panes, half-width fire thresholds,
+ *  spring settle); note headings and Agenda task rows both use it, so the
+ *  gestures cannot drift apart. [content] receives the modifier that
+ *  slides the row and installs the drag detector; it must apply it.
+ *  When [enabled] is false, [content] is emitted plain, with no panes,
+ *  no drag detector, and no menu, so horizontal drags fall through. */
+@Composable
+fun HeadingSwipeRow(
+    isDone: Boolean,
+    onCycleTodo: () -> Unit,
+    onSchedule: () -> Unit,
+    onRefile: () -> Unit,
+    enabled: Boolean = true,
+    resetKey: Any? = null,
+    content: @Composable (Modifier) -> Unit,
+) {
+    if (!enabled) { content(Modifier); return }
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val colors = orgColors()
+    val todoWidthPx = with(density) { TODO_SLIDE_WIDTH.dp.toPx() }
+    val menuWidthPx = with(density) { MENU_SLIDE_WIDTH.dp.toPx() }
+    val todoFirePx = todoWidthPx * 0.5f
+    val menuFirePx = menuWidthPx * 0.5f
+    val slideX = remember(resetKey) { Animatable(0f) }
+    val actionColor = if (isDone) colors.doneColor else colors.todoColor
+    val menuColor = MaterialTheme.colorScheme.secondaryContainer
+    val onMenuColor = MaterialTheme.colorScheme.onSecondaryContainer
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    var headingMenuOpen by remember(resetKey) { mutableStateOf(false) }
+    var menuTouchX by remember(resetKey) { mutableFloatStateOf(0f) }
+
+    Box(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)),
+    ) {
+        Box(Modifier.matchParentSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.align(Alignment.CenterStart).width(TODO_SLIDE_WIDTH.dp)
+                    .fillMaxHeight().background(actionColor).padding(start = 20.dp),
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
+                Spacer(Modifier.width(8.dp))
+                Text("Cycle TODO", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.End,
+                modifier = Modifier.align(Alignment.CenterEnd).width(MENU_SLIDE_WIDTH.dp)
+                    .fillMaxHeight().background(menuColor).padding(end = 20.dp),
+            ) {
+                Text("Menu", color = onMenuColor, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.width(8.dp))
+                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, tint = onMenuColor)
+            }
+        }
+        val swipeModifier = Modifier
+            .graphicsLayer { translationX = slideX.value }
+            .background(surfaceColor)
+            .pointerInput(resetKey) {
+                var acc = 0f
+                var fired = false
+                detectHorizontalDragGestures(
+                    onDragStart = { acc = 0f; fired = false; scope.launch { slideX.stop() } },
+                    onDragEnd = {
+                        scope.launch {
+                            if (!fired && acc >= todoFirePx) { fired = true; onCycleTodo() }
+                            else if (!fired && acc <= -menuFirePx) { fired = true; headingMenuOpen = true }
+                            slideX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { slideX.animateTo(0f, spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)) }
+                    },
+                ) { change, dragAmount ->
+                    acc = (acc + dragAmount).coerceIn(-menuWidthPx, todoWidthPx)
+                    menuTouchX = change.position.x
+                    scope.launch { slideX.snapTo(acc) }
+                }
+            }
+        content(swipeModifier)
+        if (headingMenuOpen) {
+            HeadingActionMenu(
+                expanded = true,
+                onDismiss = { headingMenuOpen = false },
+                onSchedule = { headingMenuOpen = false; onSchedule() },
+                onRefile = { headingMenuOpen = false; onRefile() },
+                offsetX = with(density) { menuTouchX.toDp() },
+            )
+        }
+    }
+}
+
 // --- Headline ---------------------------------------------------------
 
 /** Render a headline exactly as the upstream Flutter package's `OrgHeadlineWidget` does:
@@ -697,81 +793,23 @@ private fun HeadlineComposable(
     var headlineLayout by remember(section) { mutableStateOf<TextLayoutResult?>(null) }
     var lastDownPos by remember(section) { mutableStateOf(Offset.Zero) }
 
-    // --- Swipe actions (the original's section slide, both directions) ------------
-    // Right: reveal the Cycle TODO pane; fire past half the pane width. Left:
-    // reveal the heading-menu pane; on release, open the per-heading menu
-    // anchored to THIS row (at the heading's vertical position, near the
-    // finger — never a bottom sheet). The slide is contained entirely inside
-    // HeadlineComposable so it never touches the LazyColumn item
-    // enter/exit path (fold-animateitem-stable-keys learning).
-    val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val todoWidthPx = with(density) { TODO_SLIDE_WIDTH.dp.toPx() }
-    val menuWidthPx = with(density) { MENU_SLIDE_WIDTH.dp.toPx() }
-    val todoFirePx = todoWidthPx * 0.5f
-    val menuFirePx = menuWidthPx * 0.5f
-    // Animatable so the settle animation and the finger-follow share one source
-    // of truth (translationX). Keyed on section: a recycled row resets to rest.
-    val slideX = remember(section) { Animatable(0f) }
     val isDone = headline.keyword?.let { doc.todoSettings.isDone(it) } ?: false
-    val actionColor = if (isDone) colors.doneColor else colors.todoColor
-    val menuColor = MaterialTheme.colorScheme.secondaryContainer
-    val onMenuColor = MaterialTheme.colorScheme.onSecondaryContainer
-    val surfaceColor = MaterialTheme.colorScheme.surface
 
-    // The per-heading action menu. Hosted INSIDE the row box so it anchors to
-    // the heading; the swipe's release x positions it near the finger.
-    var headingMenuOpen by remember(section) { mutableStateOf(false) }
-    var menuTouchX by remember(section) { mutableFloatStateOf(0f) }
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            // Clip so the sliding content never spills outside the row.
-            .clip(RoundedCornerShape(6.dp)),
-    ) {
-        // Action panes revealed behind the content as it slides. Two
-        // fixed-width strips (start = Cycle TODO, end = heading menu) so a
-        // leftward drag never reveals the TODO pane and vice versa.
-        Box(Modifier.matchParentSize()) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .width(TODO_SLIDE_WIDTH.dp)
-                    .fillMaxHeight()
-                    .background(actionColor)
-                    .padding(start = 20.dp),
-            ) {
-                Icon(Icons.Filled.Refresh, contentDescription = null, tint = Color.White)
-                Spacer(Modifier.width(8.dp))
-                Text("Cycle TODO", color = Color.White, fontWeight = FontWeight.Bold)
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .width(MENU_SLIDE_WIDTH.dp)
-                    .fillMaxHeight()
-                    .background(menuColor)
-                    .padding(end = 20.dp),
-            ) {
-                Text("Menu", color = onMenuColor, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.width(8.dp))
-                Icon(Icons.AutoMirrored.Filled.DriveFileMove, contentDescription = null, tint = onMenuColor)
-            }
-        }
-
-        // The headline itself, sliding with the finger. Opaque surface bg so it
-        // covers the panes at rest. Tap = fold; long-press = narrow; horizontal
-        // drag = the slide (the drag gesture cancels the click above).
+    // The slide itself is HeadingSwipeRow (shared with Agenda task rows):
+    // right cycles TODO, left opens the per-heading menu anchored here.
+    HeadingSwipeRow(
+        isDone = isDone,
+        enabled = ix.enableSwipeTodo,
+        onCycleTodo = { ix.onCycleTodo(section) },
+        onSchedule = { ix.onSchedule(section) },
+        onRefile = { ix.onRefile(section) },
+        resetKey = section,
+    ) { swipeModifier ->
         Row(
             verticalAlignment = Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { translationX = slideX.value }
-                .background(surfaceColor)
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = LocalIndication.current,
@@ -782,57 +820,12 @@ private fun HeadlineComposable(
                             val lr = headlineLayout
                             if (lr != null) {
                                 val off = lr.getOffsetForPosition(lastDownPos)
-                                // +2.dp: the Row's top padding above the text.
                                 h(annotated.text, off, lr.getLineTop(lr.getLineForOffset(off)) + with(density) { 2.dp.toPx() })
                             }
                         }
                     },
                 )
-                .then(if (ix.enableSwipeTodo) Modifier.pointerInput(section) {
-                    var acc = 0f
-                    var fired = false
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            acc = 0f; fired = false
-                            scope.launch { slideX.stop() }
-                        },
-                        onDragEnd = {
-                            scope.launch {
-                                if (!fired && acc >= todoFirePx) {
-                                    fired = true
-                                    ix.onCycleTodo(section)
-                                } else if (!fired && acc <= -menuFirePx) {
-                                    fired = true
-                                    headingMenuOpen = true
-                                }
-                                slideX.animateTo(
-                                    0f,
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                                        stiffness = Spring.StiffnessLow,
-                                    ),
-                                )
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch {
-                                slideX.animateTo(
-                                    0f,
-                                    spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMedium,
-                                    ),
-                                )
-                            }
-                        },
-                    ) { change, dragAmount ->
-                        // Rightward opens the TODO pane, leftward the menu
-                        // pane; clamp both so neither can over-reveal.
-                        acc = (acc + dragAmount).coerceIn(-menuWidthPx, todoWidthPx)
-                        menuTouchX = change.position.x
-                        scope.launch { slideX.snapTo(acc) }
-                    }
-                } else Modifier)
+                .then(swipeModifier)
                 .padding(top = 2.dp, bottom = 2.dp)
                 .then(if (onDoubleTapText == null) Modifier else Modifier.pointerInput(section) {
                     awaitPointerEventScope {
@@ -843,33 +836,11 @@ private fun HeadlineComposable(
                     }
                 }),
         ) {
-            // Headline is the title line only. Text after the source newline
-            // (planning cookies, descriptions, …) lives in body rows below.
-            // Plain Text (NOT inside a SelectionContainer): a SelectionContainer
-            // would turn a long-press into a text-selection gesture and swallow
-            // the narrow long-press above. Headline text isn't selectable as a
-            // result — an acceptable trade so narrow stays reliable.
             Text(
                 text = annotated,
                 style = base,
                 onTextLayout = { headlineLayout = it },
                 modifier = Modifier.widthIn(max = 1000.dp),
-            )
-        }
-
-        if (headingMenuOpen) {
-            HeadingActionMenu(
-                expanded = true,
-                onDismiss = { headingMenuOpen = false },
-                onSchedule = {
-                    headingMenuOpen = false
-                    ix.onSchedule(section)
-                },
-                onRefile = {
-                    headingMenuOpen = false
-                    ix.onRefile(section)
-                },
-                offsetX = with(density) { menuTouchX.toDp() },
             )
         }
     }

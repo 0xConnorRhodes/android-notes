@@ -1,5 +1,44 @@
 #+title: notes changelog
 
+* Tap-only home tabs; Agenda headings take the view-mode swipes (v113)
+<2026-11-27 Fri>
+
+The Notes and Agenda tabs no longer switch on a horizontal
+swipe: the home pager has userScrollEnabled off, so a swipe
+over tab content never changes tabs and switching happens by
+tapping the bottom bar only. Both pages stay composed, so each
+tab keeps its state exactly as before. The Agenda reader pane
+used to disable the heading swipe gestures precisely so that
+drag could switch tabs; with the pager gesture gone, Agenda
+task headers now take the same swipes as headings in view
+mode. The headline slide implementation was extracted from
+the note renderer into one shared HeadingSwipeRow (same 130dp
+panes, thresholds and spring settle): swipe right on an Agenda
+list row or a reader-pane heading cycles the task's TODO
+state, swipe left opens the heading sub-menu (Refile,
+Schedule), and both edits persist through FileDataSource like
+view-mode edits, then re-scan the task list. AgendaViewModel
+gained the cycle, schedule and refile operations to back this,
+and its scan now falls back to listing the local notes
+directory when there is no sync engine, so the Agenda tab
+works in the sync opt-out configuration the e2e harness uses
+(it previously always showed an empty list there).
+
+Proof: :app:testDebugUnitTest passes. The new agenda-tab-swipe
+e2e scenario passes in folded and unfolded postures: left and
+right swipes over Notes content leave the Notes tab showing
+(bounds-checked, since the pager keeps the other tab composed
+off-screen), tapping Agenda shows the task list, a right swipe
+on a task row writes DONE to the note on disk and the row
+leaves the list, a left swipe on a row opens the Refile and
+Schedule menu, and in the reader pane a right swipe on the
+heading writes DONE on disk while a left swipe opens the same
+menu; the status bar legibility assertion passes on every
+screenshot. Existing scenarios refile-heading,
+schedule-deadline, back-nav and headline-cycle also pass
+(refile-heading and schedule-deadline each failed once during
+a three-suite host overload and passed on a solo re-run).
+
 * Properties drawer renders as a metadata card in view mode (v112)
 <2026-11-27 Fri>
 
