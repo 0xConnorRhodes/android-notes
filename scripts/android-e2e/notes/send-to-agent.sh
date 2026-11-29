@@ -198,7 +198,11 @@ run_pass() { # LABEL
         tap_text "Send"
         sleep 1
         e2e_screenshot "$label-04c-postsend"
-        e2e_wait_gone "Message to Agent" 15 || fail "$label: Send did not close the text pane"
+        # Pane-closed probe: the typed text, NOT the pane label —
+        # the step-5 silent clip's failure notification ("Message to
+        # Agent could not be sent") contains the label as a
+        # substring and its heads-up window pollutes the dump.
+        e2e_wait_gone "E2E real text send" 15 || fail "$label: Send did not close the text pane"
         # If the IME is still up it hides the button from the dump
         # (the next tap_text cannot find the node); a blind BACK is
         # wrong though — with the IME already down it pops the note.
