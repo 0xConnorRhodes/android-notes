@@ -195,6 +195,17 @@ run_pass() { # LABEL
         done
         [ "$typed" = 1 ] || fail "$label: could not type the send text into the pane (AVD IME dropping characters)"
         e2e_screenshot "$label-04b-presend"
+        # Dismiss the IME before tapping Send: with the keyboard up,
+        # taps on the pane's buttons never reach the app on this AVD
+        # (three runs: button enabled, centre tapped repeatedly,
+        # onClick never fired, draft intact). Keyboard down, the
+        # same taps work (step 4's Cancel). Dismiss only when
+        # dumpsys says the IME is shown — a blind BACK would pop
+        # the note.
+        if adb_e shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+            inp keyevent 4
+            sleep 1
+        fi
         # Tap the pane's Send by package: with the IME up, Gboard's
         # own enter key also carries the text/content-desc "Send"
         # and wins e2e_node_center's first match — three runs failed
