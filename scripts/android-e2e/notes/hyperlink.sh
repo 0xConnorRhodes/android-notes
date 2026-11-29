@@ -107,15 +107,23 @@ tap_toolbar() {
         adb_e shell input -d "$INP_D" swipe 700 "$y" 200 "$y" 300 >/dev/null 2>&1 || true
         sleep 1
     done
+    e2e_dump > "$E2E_OUT/fail-dump.xml" 2>/dev/null || true
+    shot "fail-toolbar-$desc"
     echo "e2e: toolbar button not reachable: $desc" >&2; exit 1
 }
 # Scroll until DESC is on screen (no tap) - for the both-buttons screenshot.
+# Requires a STABLE center (two identical dumps): a bar still carrying
+# swipe momentum passes through fully-visible and settles elsewhere.
 reveal_toolbar() {
-    local desc="$1" i c
+    local desc="$1" i c p=""
     INP_D=$(notes_display); INP_D=${INP_D:-0}
     for i in $(seq 1 30); do
         c=$(onscreen_desc_center "$desc")
-        [ -n "$c" ] && { sleep 1; return 0; }
+        if [ -n "$c" ]; then
+            if [ "$c" = "$p" ]; then sleep 1; return 0; fi
+            p="$c"; sleep 0.5; continue
+        fi
+        p=""
         local y=""
         for d in Undo Bold Italic Code; do
             c=$(e2e_node_center "$d" 2>/dev/null || true); y=${c##* }
@@ -137,25 +145,82 @@ wait_home() {
     done
     echo "e2e: home screen never appeared" >&2; exit 1
 }
+wait_home_try() { # like wait_home but returns status instead of exiting
+    local i
+    for i in $(seq 1 45); do
+        e2e_text_on_screen "New note" && return 0
+        if e2e_text_on_screen "isn't responding"; then e2e_tap_text "Wait" || true; fi
+        # A relaunch can restore the last open note instead of home;
+        # one BACK gets from a document/editor back toward the list.
+        if [ "$i" = 12 ]; then adb_e shell input keyevent 4 || true; fi
+        sleep 2
+    done
+    e2e_dump > "$E2E_OUT/fail-home-dump.xml" 2>/dev/null || true
+    e2e_screenshot fail-home 2>/dev/null || true
+    return 1
+}
 open_editor() {
     adb_e shell am force-stop "$PKG"
     e2e_launch "$PKG"
-    wait_home
+    if ! wait_home_try; then
+        # One relaunch retry: a launch right after a posture change can
+        # land on a stale window and never reach the home list.
+        adb_e shell am force-stop "$PKG"
+        e2e_launch "$PKG"
+        wait_home_try || { echo "e2e: home screen never appeared" >&2; exit 1; }
+    fi
     sleep 1
     e2e_tap_text "Search"
-    e2e_wait_text "Search notes" 15
+    e2e_wait_text "Search notes" 15 || { echo "e2e: search never opened" >&2; exit 1; }
     sleep 0.5
     adb_e shell input text "$SRC"
-    e2e_wait_text "$SRC" 15
+    e2e_wait_text "$SRC" 15 || { echo "e2e: search result never appeared" >&2; exit 1; }
     e2e_tap_text "$SRC"
-    e2e_wait_text "Edit" 20
-    e2e_tap_text "Edit"
-    e2e_wait_text "Insert headline" 15
+    e2e_wait_text "Edit" 20 || { echo "e2e: document screen never appeared" >&2; exit 1; }
+    # Tap Edit and VERIFY the editor really opened: a toolbar button with
+    # on-screen bounds. e2e_wait_text alone is not proof (it also matches
+    # off-screen/hidden nodes and its failure does not stop the script),
+    # and a missed Edit tap leaves every later step running on the
+    # document (reading) screen, where typing silently does nothing.
+    local t i
+    for t in 1 2 3; do
+        e2e_tap_text "Edit"
+        for i in $(seq 1 10); do
+            [ -n "$(onscreen_desc_center 'Undo')" ] && break 2
+            sleep 1
+        done
+    done
+    [ -n "$(onscreen_desc_center 'Undo')" ] || { e2e_dump > "$E2E_OUT/fail-open-editor.xml" 2>/dev/null; echo "e2e: editor never opened" >&2; exit 1; }
     sleep 1
     INP_D=$(notes_display); INP_D=${INP_D:-0}
 }
 focus_end() {
     adb_e shell input -d "$INP_D" keyevent 123; sleep 0.3
+}
+# Tap inside the editor text field (the node whose text is the buffer).
+# After several force-stop relaunches the editor can open WITHOUT input
+# focus on the field: `input text` then does nothing and ENTER activates
+# the focused top-bar button (back), landing on the reading screen.
+# A real user taps the text first; do the same before typing.
+tap_editor_text() {
+    local c fx fy
+    c=$(e2e_dump | python3 -c '
+import re, sys
+xml = sys.stdin.read(); best = None
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    if not tm or "Hyperlink source" not in tm.group(1): continue
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm: continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    area = (x2 - x1) * (y2 - y1)
+    if best is None or area > best[0]: best = (area, x1 + 120, y1 + 40)
+print(best[1], best[2]) if best else print("")
+')
+    [ -n "$c" ] || { echo "e2e: editor field not found for focus tap" >&2; exit 1; }
+    read -r fx fy <<< "$c"
+    adb_e shell input -d "$INP_D" tap "$fx" "$fy"; sleep 1
 }
 fill_dialog() { # URL DESCRIPTION_OR_EMPTY
     e2e_wait_text "Insert hyperlink" 20
@@ -178,7 +243,9 @@ adb_e shell am force-stop "$PKG"
 e2e_launch "$PKG"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 wait_home
-seed "$SRC" "* Hyperlink source\nbody text here\n"
+seed "$SRC" "* Hyperlink source
+body text here
+"
 
 # ---- folded: URL + description, both buttons side by side ---------------
 set_posture fold
@@ -219,11 +286,33 @@ shot 06-toolbar-both-unfolded
 # ---- folded: selection prefill -------------------------------------------
 set_posture fold
 open_editor
+# Reveal the globe BEFORE selecting: scrolling the bar while a text
+# selection is active is unreliable (selection handles/floating toolbar
+# interfere with the dump), so position the bar first, select, then tap
+# the already-visible button directly.
+reveal_toolbar "Insert hyperlink"
+tap_editor_text
 focus_end
 adb_e shell input -d "$INP_D" keyevent 66; sleep 0.3
 adb_e shell input -d "$INP_D" text "SelWord"; sleep 0.5
 for i in 1 2 3 4 5 6 7; do adb_e shell input -d "$INP_D" keycombination SHIFT_LEFT DPAD_LEFT; sleep 0.15; done
-tap_toolbar "Insert hyperlink"
+sleep 1
+# The typed word must be in the editor buffer (the field's text node);
+# if it is not, the typing went to the wrong screen - stop with evidence.
+if ! e2e_text_on_screen "SelWord"; then
+    e2e_dump > "$E2E_OUT/fail-typing.xml" 2>/dev/null || true
+    echo "e2e: SelWord not in editor after typing" >&2; exit 1
+fi
+echo "e2e: INP_D=$INP_D; disk after typing SelWord:"
+adb_e shell "run-as $PKG cat files/notes/$SRC.org" 2>/dev/null || true
+shot 07a-selected
+c=$(onscreen_desc_center "Insert hyperlink")
+if [ -n "$c" ]; then
+    read -r tx ty <<< "$c"
+    adb_e shell input -d "$INP_D" tap "$tx" "$ty"; sleep 2
+else
+    tap_toolbar "Insert hyperlink"
+fi
 e2e_wait_text "Insert hyperlink" 20
 # Description prefilled with the selection: SelWord visible in the dialog.
 e2e_wait_text "SelWord" 10

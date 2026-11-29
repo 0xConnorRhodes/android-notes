@@ -1,5 +1,39 @@
 #+title: notes changelog
 
+* Notes editor: separate Insert hyperlink toolbar button (globe)
+<2026-11-28 Sat>
+
+The editor toolbar gains a dedicated button for web hyperlinks beside
+the existing note-link button, so the two link kinds no longer share
+one affordance. The note-link button keeps the chain-link icon and its
+note picker; the new button uses a globe icon (Material Public),
+clearly distinct from the chain at toolbar size.
+
+- ToolbarConfig: new ToolbarButton.Hyperlink ("Insert hyperlink"),
+  placed immediately after Link in the default order, so the bar now
+  ships 23 buttons. Saved custom orders append it at the end, per the
+  existing parseOrder behavior for new buttons.
+- Tapping the globe opens a small non-scrollable dialog with URL and
+  Description fields. Confirm inserts an org link at the cursor
+  through the normal editor transform pipeline (undo, caret after the
+  link, autosave): [[URL][description]], or [[URL]] when the
+  description is empty. Cancel changes nothing; Insert is disabled
+  while the URL is blank.
+- Prefills: a current text selection becomes the description and is
+  replaced by the link on confirm; a URL-looking clipboard value
+  (http://, https://, or www. with a dot, single token) prefills the
+  URL field, still editable.
+
+Unit tests: HyperlinkInsertTest covers insertion with and without a
+description, blank-URL no-op, selection replacement, clipboard
+prefill accept/reject cases, and the default button order.
+E2E: new notes/hyperlink scenario (fold class) covers folded
+URL+description insert with both buttons screenshotted side by side,
+Cancel leaving the file unchanged, unfolded empty-description
+insert, and the selection-prefill flow; status bar legibility is
+asserted on every screenshot. The toolbar-settings scenario's
+button lists and counts were updated 22 -> 23 for the new button.
+
 * Notes: create a note from the search box anywhere, spaces hyphenated in the file name
 <2026-11-28 Sat>
 
