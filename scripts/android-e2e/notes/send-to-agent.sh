@@ -202,7 +202,10 @@ run_pass() { # LABEL
         # the step-5 silent clip's failure notification ("Message to
         # Agent could not be sent") contains the label as a
         # substring and its heads-up window pollutes the dump.
-        e2e_wait_gone "E2E real text send" 15 || fail "$label: Send did not close the text pane"
+        if ! e2e_wait_gone "E2E real text send" 15; then
+            e2e_dump > "$E2E_OUT/$label-step6-fail.xml" 2>/dev/null || true
+            fail "$label: Send did not close the text pane"
+        fi
         # If the IME is still up it hides the button from the dump
         # (the next tap_text cannot find the node); a blind BACK is
         # wrong though — with the IME already down it pops the note.
