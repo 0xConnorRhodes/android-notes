@@ -195,8 +195,15 @@ run_pass() { # LABEL
         done
         [ "$typed" = 1 ] || fail "$label: could not type the send text into the pane (AVD IME dropping characters)"
         e2e_screenshot "$label-04b-presend"
-        tap_text "Send"
-        sleep 1
+        # A first tap on Send can be swallowed on this AVD (observed:
+        # pane still open, text intact, button enabled). Retap while
+        # the typed text is still on screen, up to three times.
+        local sret
+        for sret in 1 2 3; do
+            tap_text "Send"
+            sleep 2
+            e2e_text_on_screen "E2E real text send" || break
+        done
         e2e_screenshot "$label-04c-postsend"
         # Pane-closed probe: the typed text, NOT the pane label —
         # the step-5 silent clip's failure notification ("Message to
