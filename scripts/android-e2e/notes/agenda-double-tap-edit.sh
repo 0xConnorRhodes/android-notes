@@ -206,8 +206,12 @@ run_pass() { # LABEL
     local bounds x1 y1 x2 y2 tx ty caret
     bounds=$(e2e_node_bounds "$BODY") || fail "$label: body node not found"
     read -r x1 y1 x2 y2 <<< "$bounds"
-    # Left quarter of the "c" of charlie: rendered char index 17 of 36.
-    tx=$(python3 -c "print(int($x1 + ($x2-$x1) * 17.3 / 36))")
+    # Left quarter of the "c" of charlie: rendered char index 17. The
+    # paragraph node spans the full row width, so a width fraction does
+    # not map to a character (double-tap-edit.sh step 5 found the same);
+    # at this AVD's density and the app's body font one character is
+    # ~22.5px, so aim 17.3 characters in from the node's left edge.
+    tx=$(python3 -c "print(int($x1 + 17.3 * 22.5))")
     ty=$(( (y1 + y2) / 2 ))
     adb_e shell logcat -c >/dev/null 2>&1 || true
     double_tap "$tx" "$ty"
