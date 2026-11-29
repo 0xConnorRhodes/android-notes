@@ -1,5 +1,22 @@
 #+title: notes changelog
 
+* VISIBILITY property: a heading with :VISIBILITY: folded starts folded (v126)
+<2026-11-29 Sun>
+
+Org's per-heading visibility property is now honored on open. A
+heading whose PROPERTIES drawer carries :VISIBILITY: folded
+starts folded when its note is opened: its body and subheadings
+are hidden, exactly as if it had been folded by hand. Every other
+heading starts unfolded, as before, and any other VISIBILITY
+value is ignored. The property sets only the initial state: once
+the note is open, manual folding and unfolding are final, and a
+sync refresh landing on the open note (or any other in-place
+re-parse, such as returning from the editor) now carries the
+current fold state over instead of resetting it. Closing and
+reopening the note applies the property again. Applies to the
+rendered view and the narrow view. Fold state is never written
+back to the file, and the PROPERTIES drawer itself is untouched.
+
 * Clock strip on the Notes tab, taller strip, readable Clock out button
 <2026-11-29 Sun>
 
