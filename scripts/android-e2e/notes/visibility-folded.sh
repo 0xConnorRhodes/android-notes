@@ -127,6 +127,33 @@ set_posture() {
     done
     echo "e2e: FAIL - posture never became $want" >&2; return 1
 }
+tap_contains() { # SUBSTRING - tap first node whose text/desc contains it (a folded headline renders with a trailing ellipsis, so exact match fails)
+    local c i
+    for i in 1 2 3 4 5 6 7 8; do
+        if c=$(e2e_dump | TAP_TARGET="$1" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+target = os.environ["TAP_TARGET"]
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    dm = re.search(r"content-desc=\"([^\"]*)\"", tag)
+    if target in (tm and tm.group(1) or "") or target in (dm and dm.group(1) or ""):
+        bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+        if bm:
+            x1, y1, x2, y2 = map(int, bm.groups())
+            print((x1 + x2) // 2, (y1 + y2) // 2)
+            sys.exit(0)
+sys.exit(1)
+'); then
+            adb_e shell input tap $c
+            sleep 0.7
+            return 0
+        fi
+        sleep 1
+    done
+    echo "e2e: FAIL - no node containing: $1" >&2; exit 1
+}
 open_note() {
     local i
     for i in 1 2 3; do
@@ -163,7 +190,7 @@ run_flow() { # TAG
     echo "e2e: $tag initial fold OK"
 
     # 2. Manual unfold, then a sync refresh lands: stays unfolded.
-    e2e_tap_text "Folded heading"
+    tap_contains "Folded heading"
     e2e_wait_text "FOLDED-BODY-MARKER" 15
     put_note "$BODY_V2" "$(rev_of)"
     e2e_wait_text "PLAIN-BODY-REMOTE" 60
