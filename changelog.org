@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* VISIBILITY property: a heading with :VISIBILITY: folded starts folded (v126)
+* VISIBILITY property: a heading with :VISIBILITY: folded starts folded (v127)
 <2026-11-29 Sun>
 
 Org's per-heading visibility property is now honored on open. A
