@@ -91,8 +91,9 @@ private enum class SendMode { IDLE, RECORDING, TEXT }
  * mode: the button renders at opacity 0.6 so the text under it (the
  * cursor's line sits at the bottom of the editor) stays readable.
  * [bottomOffset] lifts the button by that much on top of its usual
- * 16dp bottom margin: the editor passes its measured toolbar
- * height, so in edit mode the button sits ABOVE the editor toolbar
+ * 16dp bottom margin: the editor passes the measured distance
+ * from the bottom of its box to the editor toolbar's top edge,
+ * so in edit mode the button sits ABOVE the editor toolbar
  * and never covers a toolbar button. Views without a toolbar (the
  * rendered and narrow views) pass 0 and keep the original
  * bottom-right position.

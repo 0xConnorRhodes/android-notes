@@ -1,5 +1,20 @@
 #+title: notes changelog
 
+* Send to Agent: editor button offset measured from the toolbar's top edge (v125)
+<2026-11-29 Sun>
+
+Refinement of the v124 fix. The height-based offset left almost
+no gap in the unfolded posture: the e2e hierarchy check measured
+the button's bottom only 5px above the toolbar buttons' top,
+because the toolbar does not sit flush with the bottom of the
+screen (insets and IME state move it). The editor now measures
+the toolbar's actual laid-out position and passes the distance
+from the bottom of the editor box to the toolbar's top edge, so
+the button's usual 16dp bottom margin is measured from the
+toolbar's top and the gap holds in both postures, keyboard up
+or down. The 0.6 editor fade is unchanged, and the rendered
+and narrow views keep the original bottom-right position.
+
 * Send to Agent: editor button sits above the toolbar (v124)
 <2026-11-29 Sun>
 

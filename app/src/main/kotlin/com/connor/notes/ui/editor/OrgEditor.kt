@@ -61,6 +61,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -192,12 +193,16 @@ fun OrgEditor(
     // measured on the text area's outer Box; the double-tap anchor math
     // needs it to place a line at an absolute screen Y.
     var viewportWindowTop by remember { mutableStateOf(-1) }
-    // Measured height (px) of the editor toolbar, reported by the
-    // toolbar itself via onGloballyPositioned. The Send to Agent
-    // overlay lifts its button by exactly this height (plus its
-    // usual bottom margin) so the button sits above the toolbar
-    // and never covers a toolbar button.
-    var editorToolbarHeightPx by remember { mutableStateOf(0) }
+    // Measured position (px, root coordinates) of the editor
+    // toolbar's top edge, reported by the toolbar itself via
+    // onGloballyPositioned, plus this editor box's own position
+    // and height. The Send to Agent overlay lifts its button so
+    // its usual bottom margin is measured from the toolbar's top
+    // edge, so the button sits above the toolbar and never covers
+    // a toolbar button, whatever the insets or IME state.
+    var editorToolbarTopPx by remember { mutableStateOf(-1) }
+    var editorBoxHeightPx by remember { mutableStateOf(0) }
+    var editorBoxTopPx by remember { mutableStateOf(-1) }
     // Extra bottom padding grown on demand for an anchored open: a short
     // note's scroll range is only ~22px (the text area is min-height
     // filler), far less than the scroll an anchor can need, so the range
@@ -668,7 +673,10 @@ fun OrgEditor(
         specialKeyOpen = false
     }
 
-    Box(modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize().onGloballyPositioned {
+        editorBoxHeightPx = it.size.height
+        editorBoxTopPx = it.positionInRoot().y.toInt()
+    }) {
     Scaffold(
         modifier = Modifier.onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyUp && e.isCtrlPressed) {
@@ -764,7 +772,7 @@ fun OrgEditor(
             }
             // The whole-bar switch: settings can hide the bar entirely.
             if (toolbar.visible) EditorToolbar(
-                modifier = Modifier.onGloballyPositioned { editorToolbarHeightPx = it.size.height },
+                modifier = Modifier.onGloballyPositioned { editorToolbarTopPx = it.positionInRoot().y.toInt() },
                 config = toolbar,
                 canUndo = canUndo,
                 canRedo = canRedo,
@@ -798,8 +806,15 @@ fun OrgEditor(
                 capture(fieldValue.text, fieldValue.selection.start, fieldValue.selection.end)
             },
             faded = true,
-            bottomOffset = if (toolbar.visible) {
-                with(LocalDensity.current) { editorToolbarHeightPx.toDp() }
+            bottomOffset = if (toolbar.visible && editorToolbarTopPx >= 0 && editorBoxTopPx >= 0 && editorBoxHeightPx > 0) {
+                // Distance from the bottom of this editor box to the
+                // toolbar's top edge, measured from the toolbar's
+                // actual laid-out position (not just its height), so
+                // the button's usual 16dp bottom margin is measured
+                // from the toolbar's top and the button can never
+                // cover it, whatever the insets or IME state.
+                val aboveToolbarPx = editorBoxHeightPx - (editorToolbarTopPx - editorBoxTopPx)
+                with(LocalDensity.current) { aboveToolbarPx.coerceAtLeast(0).toDp() }
             } else {
                 0.dp
             },
