@@ -49,6 +49,10 @@ data class AgendaDocState(
     val path: String? = null,
     val loading: Boolean = false,
     val doc: OrgDocument? = null,
+    /** Raw source text of [doc], exactly as read from disk. The reader
+     *  pane maps a double tap to a source caret offset against this
+     *  (OrgDocumentView's sourceText), the same mapping view mode uses. */
+    val sourceText: String = "",
     /** headline section → 1-based source line, for scroll-to-line. Recomputed
      *  from the serialized text on every edit, so it matches the file. */
     val lineFor: Map<OrgSection, Int> = emptyMap(),
@@ -163,6 +167,7 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
                 _doc.value = AgendaDocState(
                     path = entry.sourcePath,
                     doc = parsed,
+                    sourceText = text,
                     lineFor = lineFor,
                     scrollToLine = lineFor[parsed.findSection(entry.ref)] ?: entry.line,
                     selectedId = entry.id,
@@ -303,7 +308,7 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
                 when (outcome) {
                     is NoteEdits.Outcome.Edited -> if (_doc.value.path == path) {
                         _doc.value = _doc.value.copy(
-                            doc = outcome.doc, lineFor = headlineLineMap(outcome.text, outcome.doc),
+                            doc = outcome.doc, sourceText = outcome.text, lineFor = headlineLineMap(outcome.text, outcome.doc),
                             revision = _doc.value.revision + 1,
                         )
                     }

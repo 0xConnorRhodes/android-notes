@@ -85,6 +85,11 @@ fun AgendaSplitScreen(
     /** Opens a note full-screen (pushes the document route, hiding the tab
      *  bar) — the maximize button in the reader-pane header. */
     onOpenNote: (path: String) -> Unit,
+    /** Double tap on the reader pane's note body: open that note in edit
+     *  mode with the caret at this source offset on this source line,
+     *  keeping the tapped line at this screen Y (px; -1 unknown). Same
+     *  contract as view mode's double-tap-to-edit. */
+    onDoubleTapEditNote: (path: String, caret: Int, scrollLine: Int, anchorY: Int) -> Unit = { _, _, _, _ -> },
     /** Whether this tab is the currently-visible pager page. Drives the
      *  auto-refresh-on-open. */
     isActive: Boolean = true,
@@ -156,6 +161,7 @@ fun AgendaSplitScreen(
                     prefs = prefs,
                     vm = vm,
                     onOpenNote = onOpenNote,
+                    onDoubleTapEditNote = onDoubleTapEditNote,
                     onClose = { vm.clearSelection() },
                     readerClockActive = clockActive,
                     app = app,
@@ -273,6 +279,7 @@ private fun AgendaReaderPane(
     prefs: PreferencesData,
     vm: AgendaViewModel,
     onOpenNote: (path: String) -> Unit,
+    onDoubleTapEditNote: (path: String, caret: Int, scrollLine: Int, anchorY: Int) -> Unit = { _, _, _, _ -> },
     onClose: () -> Unit,
     readerClockActive: com.connor.notes.org.OrgClock.Active? = null,
     app: com.connor.notes.NotesApp? = null,
@@ -341,6 +348,19 @@ private fun AgendaReaderPane(
                     clockStateFor = { sec -> when { com.connor.notes.org.OrgClock.headlineHasOpenClock(sec.headline) -> com.connor.notes.ui.document.ClockMenuState.ClockOut; readerClockActive != null -> com.connor.notes.ui.document.ClockMenuState.Elsewhere; else -> com.connor.notes.ui.document.ClockMenuState.CanClockIn } },
                     revision = docState.revision,
                     listState = listState,
+                    // Double-tap-to-edit, reusing OrgDocumentView's own
+                    // tap->source-offset mapping against the pane's raw
+                    // source text, exactly as view mode does. A double tap
+                    // is consumed by that mapping, so it never also fires
+                    // the single-tap or heading-swipe behaviors.
+                    sourceText = docState.sourceText,
+                    onDoubleTapEdit = { caret, anchorY ->
+                        val path = docState.path
+                        if (path != null && docState.sourceText.isNotEmpty()) {
+                            val line = com.connor.notes.org.sourceLineAtChar(docState.sourceText, caret)
+                            onDoubleTapEditNote(path, caret, line, anchorY)
+                        }
+                    },
                 )
             }
         }

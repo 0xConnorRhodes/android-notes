@@ -158,6 +158,18 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 app = app,
                 autoCreate = pendingNav is NavRequest.NewNote,
                 onOpenNote = { path -> nav.navigate(Routes.document("couch", path)) },
+                // Agenda reader-pane double tap: document under the editor
+                // (so the editor's edited text splices back into it on
+                // close, as in view mode), then the editor at the caret.
+                onDoubleTapEditNote = { path, caret, line, anchorY ->
+                    nav.navigate(Routes.document("couch", path))
+                    nav.navigate(
+                        Routes.editor(
+                            "couch", path,
+                            autoFocus = true, caret = caret, scrollLine = line, anchorY = anchorY,
+                        )
+                    )
+                },
                 onCreateAndEdit = { path ->
                     // Fresh empty note from the in-app create dialog: open the
                     // editor with keyboard up so typing works immediately.

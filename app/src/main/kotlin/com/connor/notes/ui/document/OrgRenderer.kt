@@ -834,9 +834,9 @@ private fun HeadlineComposable(
     // the row's 2.dp vertical padding, so its positions are already in
     // text coordinates.
     val currentDoubleTapText = rememberUpdatedState(onDoubleTapText)
-    // Whether double-tap edit exists at all (it does not in the Agenda
-    // reader): with no double-tap handler the tap detector must fire
-    // single taps immediately, not hold them for the double-tap window.
+    // Whether double-tap edit exists at all: with no double-tap handler
+    // the tap detector must fire single taps immediately, not hold them
+    // for the double-tap window.
     val doubleTapEnabled = onDoubleTapText != null
     var headlineLayout by remember(section) { mutableStateOf<TextLayoutResult?>(null) }
     var lastDownPos by remember(section) { mutableStateOf(Offset.Zero) }

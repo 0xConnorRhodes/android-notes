@@ -46,6 +46,7 @@ fun HomeScreen(
     app: NotesApp,
     autoCreate: Boolean = false,
     onOpenNote: (path: String) -> Unit,
+    onDoubleTapEditNote: (path: String, caret: Int, scrollLine: Int, anchorY: Int) -> Unit = { _, _, _, _ -> },
     onCreateAndEdit: (path: String) -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -71,6 +72,7 @@ fun HomeScreen(
                 HomeTab.Agenda -> AgendaSplitScreen(
                     app = app,
                     onOpenNote = onOpenNote,
+                    onDoubleTapEditNote = onDoubleTapEditNote,
                     isActive = pagerState.currentPage == HomeTab.Agenda.ordinal,
                 )
             }
