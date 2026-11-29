@@ -44,6 +44,8 @@ import com.connor.notes.data.Policy
 import com.connor.notes.data.PreferencesData
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.rawTitle
+import com.connor.notes.org.allSections
+import com.connor.notes.org.toPlainText
 import com.connor.notes.org.targetString
 import com.connor.notes.ui.document.ImageViewerOverlay
 import com.connor.notes.ui.document.HeadingActionMenu
@@ -113,6 +115,9 @@ fun NarrowScreen(
     var scheduleFor by remember { mutableStateOf<OrgSection?>(null) }
     var refileScrollTo by remember { mutableStateOf<OrgSection?>(null) }
     var rootMenuOpen by remember { mutableStateOf(false) }
+    val clockApp = remember { com.connor.notes.NotesApp.get(context) }
+    val clockActive by clockApp.clockActive.collectAsState()
+    LaunchedEffect(state.section) { clockApp.refreshClock() }
 
     // While the full editor is open it owns back; otherwise back exits the
     // whole narrow stack to the document.
@@ -206,6 +211,9 @@ fun NarrowScreen(
                                         refileMoving = it
                                     }
                                 },
+                                onClock = { rootMenuOpen = false; vm.clockToggleRoot() },
+                                clockLabel = when { com.connor.notes.org.OrgClock.headlineHasOpenClock(state.section?.headline) -> "Clock out"; clockActive != null -> "Clocked in elsewhere"; else -> "Clock in" },
+                                clockEnabled = !(clockActive != null && !com.connor.notes.org.OrgClock.headlineHasOpenClock(state.section?.headline)),
                             )
                         }
                     }
@@ -257,9 +265,30 @@ fun NarrowScreen(
                         refileMoving = sub
                     },
                     onImageTap = { imageViewer = it },
+                    onClock = { vm.clockToggle(it) },
+                    clockStateFor = { sec -> when { com.connor.notes.org.OrgClock.headlineHasOpenClock(sec.headline) -> com.connor.notes.ui.document.ClockMenuState.ClockOut; clockActive != null -> com.connor.notes.ui.document.ClockMenuState.Elsewhere; else -> com.connor.notes.ui.document.ClockMenuState.CanClockIn } },
                     revision = state.revision,
                     listState = listState,
                 )
+                        val narrowClockSection = doc.allSections().firstOrNull { com.connor.notes.org.OrgClock.headlineHasOpenClock(it.headline) }
+                        val narrowClockEntry = narrowClockSection?.let { sec -> com.connor.notes.org.OrgClock.entriesOf(sec).firstOrNull { it.isOpen } }
+                        if (narrowClockSection != null && narrowClockEntry != null) {
+                            Box(Modifier.align(Alignment.TopCenter)) {
+                                com.connor.notes.ui.document.ClockTopBar(
+                                    active = com.connor.notes.org.OrgClock.Active(vm.sourceArg, narrowClockSection.headline?.toPlainText() ?: "", narrowClockEntry.start, narrowClockEntry.line, narrowClockSection.sourceLine + 1),
+                                    onClockOut = { vm.clockToggle(narrowClockSection) },
+                                )
+                            }
+                        } else {
+                            clockActive?.let { act ->
+                                Box(Modifier.align(Alignment.BottomCenter)) {
+                                    com.connor.notes.ui.document.ClockBottomStrip(act) {
+                                        clockApp.pendingClockFocus = act
+                                        onOpenNote(act.path)
+                                    }
+                                }
+                            }
+                        }
                         PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
                     }
                 }

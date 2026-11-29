@@ -508,11 +508,20 @@ object OrgParser {
 
         // --- Drawers ------------------------------------------------------
 
-        private fun tryParseDrawer(firstLine: String): OrgPropertyDrawer? {
+        private fun tryParseDrawer(firstLine: String): OrgNode? {
             val m = drawerBeginRe.matchEntire(firstLine) ?: return null
             val start = here()
+            if (m.groupValues[1].equals("LOGBOOK", ignoreCase = true) || m.groupValues[1].equals("CLOCK", ignoreCase = true)) {
+                next()
+                val lines = mutableListOf<String>()
+                while (hasNext()) {
+                    val l = next()
+                    if (Regex("^\\s*:END:\\s*$", RegexOption.IGNORE_CASE).matches(l)) break
+                    lines += l.trim()
+                }
+                return OrgLogbook(lines).at(start)
+            }
             if (!m.groupValues[1].equals("PROPERTIES", ignoreCase = true)) {
-                // CLOCK/LOGBOOK drawers: consume until :END: and drop (not rendered).
                 next()
                 while (hasNext()) {
                     val l = next()
@@ -574,6 +583,7 @@ object OrgParser {
         var deadline: OrgTimestamp? = null
         var closed: OrgTimestamp? = null
         var propertyDrawer: OrgPropertyDrawer? = null
+        var logbook: List<String>? = null
         val remaining = mutableListOf<OrgNode>()
 
         for (node in body) {
@@ -601,11 +611,15 @@ object OrgParser {
                 propertyDrawer = node
                 continue
             }
+            if (node is OrgLogbook && logbook == null) {
+                logbook = node.lines
+                continue
+            }
             remaining += node
         }
         val planning = if (scheduled != null || deadline != null || closed != null)
             OrgPlanning(scheduled, deadline, closed) else null
-        val newHeadline = headline.copy(planning = planning, propertyDrawer = propertyDrawer)
+        val newHeadline = headline.copy(planning = planning, propertyDrawer = propertyDrawer, logbook = logbook)
         return newHeadline to remaining
     }
 

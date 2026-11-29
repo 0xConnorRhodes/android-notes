@@ -50,6 +50,31 @@ class NotesApp : Application() {
     private val _syncReady = MutableStateFlow(false)
     val syncReady: StateFlow<Boolean> = _syncReady.asStateFlow()
 
+    /** The single running org clock, scanned from the org files themselves
+     *  (an open CLOCK line in a LOGBOOK). No separate clock state is kept. */
+    private val _clockActive = MutableStateFlow<com.connor.notes.org.OrgClock.Active?>(null)
+    val clockActive: StateFlow<com.connor.notes.org.OrgClock.Active?> = _clockActive.asStateFlow()
+
+    /** Set by the bottom clock strip: the clocked heading the next document
+     *  open should scroll to and highlight. Consumed by DocumentScreen. */
+    @Volatile var pendingClockFocus: com.connor.notes.org.OrgClock.Active? = null
+
+    fun refreshClock() {
+        scope.launch {
+            runCatching {
+                val notes = com.connor.notes.sync.listOrgFiles(notesDir)
+                var found: com.connor.notes.org.OrgClock.Active? = null
+                for (n in notes) {
+                    val text = runCatching { n.file.readText() }.getOrNull() ?: continue
+                    if (!text.contains("CLOCK:")) continue
+                    found = com.connor.notes.org.OrgClock.findActive(text, n.path)
+                    if (found != null) break
+                }
+                _clockActive.value = found
+            }
+        }
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** App-lifetime IO scope for fire-and-forget work that must outlive an
@@ -99,6 +124,7 @@ class NotesApp : Application() {
                 }
             }
         }
+        refreshClock()
         // Schedule periodic background sync + agenda backup sweep (idempotent).
         // BackgroundScheduler itself skips the sync worker under the opt-out.
         runCatching { com.connor.notes.sync.BackgroundScheduler.init(this) }

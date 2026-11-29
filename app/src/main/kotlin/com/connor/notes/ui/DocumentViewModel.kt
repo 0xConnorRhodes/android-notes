@@ -15,6 +15,7 @@ import com.connor.notes.org.OrgDocument
 import com.connor.notes.org.OrgListItem
 import com.connor.notes.org.OrgParser
 import com.connor.notes.org.OrgSection
+import com.connor.notes.org.allSections
 import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.Visibility
@@ -293,6 +294,36 @@ class DocumentViewModel(
         val after = doc.replaceNode(section, newSection) as OrgDocument
         val recalc = recalculateHeadlineStats(after, newHeadline)
         commitEdit(recalc)
+    }
+
+    /** Clock in/out on [section] (heading menu). One clock runs globally:
+     *  clock-in is refused here only in the sense that the menu item is
+     *  disabled when another heading is clocked; a stale tap no-ops. */
+    fun clockToggle(section: OrgSection) {
+        val doc = _state.value.doc ?: return
+        val h = section.headline ?: return
+        val now = java.time.LocalDateTime.now()
+        val newH = if (com.connor.notes.org.OrgClock.headlineHasOpenClock(h)) {
+            com.connor.notes.org.OrgClock.clockOutHeadline(h, now) ?: return
+        } else {
+            val active = app.clockActive.value
+            if (active != null && active.path == sourceArg) {
+                // A clock is running in this same note on another heading.
+                return
+            }
+            if (active != null) return
+            com.connor.notes.org.OrgClock.clockInHeadline(h, now) ?: return
+        }
+        val after = doc.replaceNode(section, OrgSection(newH, section.body)) as OrgDocument
+        commitEdit(after, immediate = true, announce = false)
+        app.refreshClock()
+    }
+
+    /** Clock out of whatever heading in this note is clocked (top bar). */
+    fun clockOutActive() {
+        val doc = _state.value.doc ?: return
+        val target = doc.allSections().firstOrNull { com.connor.notes.org.OrgClock.headlineHasOpenClock(it.headline) } ?: return
+        clockToggle(target)
     }
 
     /** Replace a timestamp (inline editing via date/time pickers), persist. */

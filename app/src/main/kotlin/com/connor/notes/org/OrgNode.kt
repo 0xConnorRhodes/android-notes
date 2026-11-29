@@ -78,6 +78,8 @@ data class OrgHeadline(
     val planning: OrgPlanning? = null,
     /** Property drawer, if present. */
     val propertyDrawer: OrgPropertyDrawer? = null,
+    /** LOGBOOK drawer CLOCK lines (raw, in file order), if present. */
+    val logbook: List<String>? = null,
 ) : OrgNode() {
     override val children: List<OrgNode>
         get() = title + listOfNotNull(planning, propertyDrawer)
@@ -115,6 +117,9 @@ data class OrgPlanning(
 
 /** A property drawer `:PROPERTIES: ... :END:`. */
 class OrgPropertyDrawer(val properties: List<Pair<String, String>>) : OrgNode()
+
+/** A `:LOGBOOK:` drawer: raw lines (CLOCK entries) between :LOGBOOK: and :END:. */
+class OrgLogbook(val lines: List<String>) : OrgNode()
 
 /** A paragraph of inline content. */
 class OrgParagraph(val content: List<OrgNode>) : OrgNode() {

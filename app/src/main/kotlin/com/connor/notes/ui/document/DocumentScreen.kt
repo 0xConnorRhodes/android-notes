@@ -81,6 +81,7 @@ import com.connor.notes.data.WritableDataSource
 import com.connor.notes.data.toNavArg
 import com.connor.notes.org.BibTeX
 import com.connor.notes.org.OrgSection
+import com.connor.notes.org.allSections
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.rawTitle
 import com.connor.notes.org.targetString
@@ -159,6 +160,10 @@ fun DocumentScreen(
     // Schedule/deadline overlay target: the heading whose swipe-left menu
     // picked "Schedule".
     var scheduleFor by remember { mutableStateOf<OrgSection?>(null) }
+    val clockApp = remember { com.connor.notes.NotesApp.get(context) }
+    val clockActive by clockApp.clockActive.collectAsState()
+    var clockFocusSection by remember { mutableStateOf<OrgSection?>(null) }
+    LaunchedEffect(state.doc) { if (state.doc != null) clockApp.refreshClock() }
     // Pull down at the top of the note → the note-switcher search overlay
     // (same gesture as the files screen's pull-to-search).
     var noteSearchOpen by remember { mutableStateOf(false) }
@@ -181,6 +186,20 @@ fun DocumentScreen(
         runCatching {
             state.doc?.let { flattenDocument(it, state.filter) } ?: emptyList()
         }.getOrElse { renderError = it.message ?: it.toString(); emptyList() }
+    }
+    val localClockSection = state.doc?.allSections()?.firstOrNull { com.connor.notes.org.OrgClock.headlineHasOpenClock(it.headline) }
+    val localClockEntry = localClockSection?.let { sec -> com.connor.notes.org.OrgClock.entriesOf(sec).firstOrNull { it.isOpen } }
+    // Bottom-strip tap (org-clock-goto): scroll to and highlight the clocked heading.
+    LaunchedEffect(state.doc, rows) {
+        val focus = clockApp.pendingClockFocus ?: return@LaunchedEffect
+        val doc = state.doc ?: return@LaunchedEffect
+        if (focus.path != vm.sourceArg && !focus.path.endsWith("/" + vm.sourceArg)) return@LaunchedEffect
+        if (rows.isEmpty()) return@LaunchedEffect
+        val sec = doc.allSections().firstOrNull { it.headline?.toPlainText() == focus.title } ?: return@LaunchedEffect
+        clockFocusSection = sec
+        val idx = headlineRowIndex(rows, sec)
+        if (idx >= 0) listState.scrollToItem(idx)
+        clockApp.pendingClockFocus = null
     }
     // Editor closed: put the source line that was at the top of the editor
     // at the top of this list. Waits until the re-parsed doc's rows exist
@@ -410,6 +429,12 @@ fun DocumentScreen(
                                     },
                                 )
                             }
+                            if (localClockSection != null && localClockEntry != null) {
+                                ClockTopBar(
+                                    active = com.connor.notes.org.OrgClock.Active(vm.sourceArg, localClockSection.headline?.toPlainText() ?: "", localClockEntry.start, localClockEntry.line, localClockSection.sourceLine + 1),
+                                    onClockOut = { vm.clockOutActive() },
+                                )
+                            }
                             if (state.searchMode || !state.filter.isEmpty) {
                                 FilterChipBar(
                                     analysis = analysis,
@@ -434,6 +459,9 @@ fun DocumentScreen(
                                 onCycleTodo = { vm.cycleTodo(it) },
                                 onSchedule = { scheduleFor = it },
                                 onRefile = { refileMoving = it },
+                                onClock = { vm.clockToggle(it) },
+                                clockStateFor = { sec -> when { com.connor.notes.org.OrgClock.headlineHasOpenClock(sec.headline) -> ClockMenuState.ClockOut; clockActive != null -> ClockMenuState.Elsewhere; else -> ClockMenuState.CanClockIn } },
+                                highlightedSection = clockFocusSection,
                                 revision = state.revision,
                                 modifier = Modifier.weight(1f),
                                 listState = listState,
@@ -452,6 +480,16 @@ fun DocumentScreen(
                                     }
                                 },
                             )
+                        }
+                        if (localClockSection == null) {
+                            clockActive?.let { act ->
+                                Box(Modifier.align(Alignment.BottomCenter)) {
+                                    ClockBottomStrip(act) {
+                                        clockApp.pendingClockFocus = act
+                                        onOpenNote(act.path)
+                                    }
+                                }
+                            }
                         }
                         PullSearchPill(pullSearch, Modifier.align(Alignment.TopCenter))
                     }

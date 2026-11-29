@@ -226,6 +226,39 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
         }
     }
 
+    /** Clock in/out on the heading [section] (as seen in [doc]) in [path]. */
+    fun clockToggle(path: String, doc: OrgDocument, section: OrgSection) {
+        val ref = refOf(doc, section) ?: return
+        val now = java.time.LocalDateTime.now()
+        editNote(path, notFound(path, ref)) { fresh ->
+            val s = fresh.findSection(ref) ?: return@editNote null
+            val h = s.headline ?: return@editNote null
+            val newH = if (com.connor.notes.org.OrgClock.headlineHasOpenClock(h)) {
+                com.connor.notes.org.OrgClock.clockOutHeadline(h, now)
+            } else {
+                if (app.clockActive.value != null) null else com.connor.notes.org.OrgClock.clockInHeadline(h, now)
+            } ?: return@editNote null
+            fresh.replaceNode(s, OrgSection(newH, s.body)) as OrgDocument
+        }
+        app.refreshClock()
+    }
+
+    /** Clock in/out on a list-row [entry] in its source note. */
+    fun clockEntry(entry: TodoEntry) {
+        val now = java.time.LocalDateTime.now()
+        editNote(entry.sourcePath, notFound(entry.sourcePath, entry.ref)) { fresh ->
+            val s = fresh.findSection(entry.ref) ?: return@editNote null
+            val h = s.headline ?: return@editNote null
+            val newH = if (com.connor.notes.org.OrgClock.headlineHasOpenClock(h)) {
+                com.connor.notes.org.OrgClock.clockOutHeadline(h, now)
+            } else {
+                if (app.clockActive.value != null) null else com.connor.notes.org.OrgClock.clockInHeadline(h, now)
+            } ?: return@editNote null
+            fresh.replaceNode(s, OrgSection(newH, s.body)) as OrgDocument
+        }
+        app.refreshClock()
+    }
+
     /** Apply the Schedule overlay's picks to the heading [section] (as seen
      *  in [doc]) in the note at [path]. */
     fun applySchedule(path: String, doc: OrgDocument, section: OrgSection,

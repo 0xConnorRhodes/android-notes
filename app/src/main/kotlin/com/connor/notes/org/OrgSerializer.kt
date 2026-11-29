@@ -29,6 +29,11 @@ object OrgSerializer {
         // otherwise every whole-document save silently dropped them (surfaced
         // by the refile work, which moves headline-attached metadata).
         section.headline?.propertyDrawer?.let { sb.append(serializeNode(it)) }
+        section.headline?.logbook?.let { lines ->
+            sb.append(":LOGBOOK:\n")
+            for (l in lines) sb.append(l).append('\n')
+            sb.append(":END:\n")
+        }
         for (node in section.body) sb.append(serializeNode(node))
         return sb.toString()
     }
@@ -76,6 +81,9 @@ object OrgSerializer {
         is OrgListItem -> serializeListItem(node, ordered = false)
         is OrgFootnote -> "[fn:" + node.label + "] " +
             node.body.joinToString("") { serializeNode(it) } + "\n\n"
+        is OrgLogbook -> {
+            if (node.lines.isEmpty()) "" else ":LOGBOOK:\n" + node.lines.joinToString("") { it + "\n" } + ":END:\n"
+        }
         is OrgPropertyDrawer -> {
             if (node.properties.isEmpty()) ""
             else ":PROPERTIES:\n" + node.properties.joinToString("") { (k, v) ->

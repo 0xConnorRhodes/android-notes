@@ -246,6 +246,24 @@ class NarrowViewModel(
         commitEdit(recalculateHeadlineStats(after, newHeadline))
     }
 
+    /** Clock in/out on [section] inside the narrow view. */
+    fun clockToggle(section: OrgSection) {
+        val doc = _state.value.doc ?: return
+        val h = section.headline ?: return
+        val now = java.time.LocalDateTime.now()
+        val newH = if (com.connor.notes.org.OrgClock.headlineHasOpenClock(h)) {
+            com.connor.notes.org.OrgClock.clockOutHeadline(h, now) ?: return
+        } else {
+            if (app.clockActive.value != null) return
+            com.connor.notes.org.OrgClock.clockInHeadline(h, now) ?: return
+        }
+        commitEdit(doc.replaceNode(section, OrgSection(newH, section.body)) as OrgDocument)
+        app.refreshClock()
+    }
+
+    /** Clock in/out on the narrowed root heading itself. */
+    fun clockToggleRoot() { _state.value.section?.let { clockToggle(it) } }
+
     /** Apply the Schedule/deadline overlay's picks to [section] (any heading
      *  shown inside the narrow view, including the narrowed root — unlike
      *  refile, a planning-line rewrite needs no nav handoff). Same write

@@ -1,5 +1,42 @@
 #+title: notes changelog
 
+* Org clock: clock in / clock out, Emacs org-clock format
+<2026-11-28 Sat>
+
+Org-mode clocking in the app, interoperable with Emacs on the same
+files. The org files are the source of truth: an open CLOCK line in a
+heading's LOGBOOK drawer is a running clock, wherever it was started.
+
+- Heading menu (document, Narrow, Agenda): "Clock in" when no clock
+  runs, "Clock out" on the clocked heading, "Clocked in elsewhere"
+  disabled when a different heading is clocked. One clock globally,
+  no auto-switching, no confirmation.
+- OrgClock (pure JVM): clock in creates the LOGBOOK drawer if absent
+  and writes `CLOCK: [YYYY-MM-DD Day HH:MM]`; clock out closes it to
+  `CLOCK: [start]--[end] =>  H:MM`. The parser now keeps LOGBOOK
+  drawers (it dropped them before) and the serializer writes them
+  back; view mode renders the CLOCK lines plus today's total for the
+  heading. NotesApp.refreshClock scans the synced notes for the
+  single open CLOCK line; no app-only clock state is kept.
+- Display: in the clocked note, a persistent top bar under the app
+  bar (live elapsed [H:MM], heading, start time, Clock out button).
+  In any other note, a slim 34dp bottom strip (elapsed, task, file
+  name, arrow); tapping it opens the clocked note scrolled to the
+  clocked heading, highlighted.
+
+Unit tests: OrgClockTest (8 tests) pins the open/closed line formats,
+duration formatting, the scan finding a hand-written Emacs-style open
+clock, parser LOGBOOK round-trip, clock in creating the drawer, clock
+out closing the line, and today's total. Full :app:testDebugUnitTest
+passes. E2E: new notes/clock-in-out scenario (fold pool) covers the
+menu in all three states, clock in writing the exact open line to
+disk, clock out via the top bar closing it with the duration, a
+hand-written open CLOCK line in a second note producing the bottom
+strip in the first and the strip tap landing in the clocked note with
+its top bar, the Agenda row menu showing Clock out, the unfolded top
+bar, and the Narrow top-bar menu showing Clock out; screenshots in
+both postures.
+
 * Notes editor: separate Insert hyperlink toolbar button (globe)
 <2026-11-28 Sat>
 

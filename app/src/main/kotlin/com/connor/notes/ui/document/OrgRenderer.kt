@@ -39,6 +39,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -192,6 +193,14 @@ private class PropertiesRow(val drawer: OrgPropertyDrawer, val depth: Int) : Ren
     override val key get() = drawer
     override fun searchText() = drawer.properties.joinToString(" ") { (k, v) -> "$k $v" }
 }
+private class LogbookRow(val section: OrgSection, val depth: Int) : RenderRow() {
+    override val key get() = section.headline?.logbook.hashCode()
+    override fun searchText() = section.headline?.logbook.orEmpty().joinToString(" ")
+}
+
+/** Per-heading clock menu state: no clock anywhere, this heading is the
+ *  clocked one, or a different heading is clocked. */
+enum class ClockMenuState { CanClockIn, ClockOut, Elsewhere }
 /** 0-based source line where this row's block begins, or -1 if unknown. */
 private fun RenderRow.sourceLine(): Int = when (this) {
     is HeadlineRow -> section.sourceLine
@@ -205,6 +214,7 @@ private fun RenderRow.sourceLine(): Int = when (this) {
     is KeywordRow -> kw.sourceLine
     is CommentRow -> comment.sourceLine
     is PropertiesRow -> drawer.sourceLine
+    is LogbookRow -> section.sourceLine
 }
 
 private fun rowStartLines(rows: List<RenderRow>): List<Int> = rows.map { it.sourceLine() }
@@ -316,6 +326,7 @@ fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): 
     if (section.headline != null) out += HeadlineRow(section, 0)
     section.headline?.propertyDrawer?.takeIf { it.properties.isNotEmpty() }
         ?.let { out += PropertiesRow(it, 1) }
+    section.headline?.logbook?.takeIf { it.isNotEmpty() }?.let { out += LogbookRow(section, 1) }
     section.body.filter { it !is OrgSection }.forEach { flattenNode(it, 1, filter, out) }
     section.childrenSections.forEach { flattenSection(it, 1, filter, out) }
     return out
@@ -340,6 +351,7 @@ private fun rowKey(row: RenderRow, index: Int): String = when (row) {
     is KeywordRow -> "k-${row.kw.hashCode()}-$index"
     is CommentRow -> "c-${row.comment.hashCode()}-$index"
     is PropertiesRow -> "props-${row.drawer.hashCode()}-$index"
+    is LogbookRow -> "logbook-${row.section.hashCode()}-$index"
     is FixedWidthRow -> "w-$index"
     is RuleRow -> "r-$index"
 }
@@ -357,6 +369,7 @@ private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, 
     if (showBody) {
         h?.propertyDrawer?.takeIf { it.properties.isNotEmpty() }
             ?.let { out += PropertiesRow(it, depth + 1) }
+        h?.logbook?.takeIf { it.isNotEmpty() }?.let { out += LogbookRow(section, depth + 1) }
         section.body.filter { it !is OrgSection }.forEach { flattenNode(it, depth + 1, filter, out) }
     }
     if (showChildren) {
@@ -369,6 +382,7 @@ private fun flattenSectionExpanded(section: OrgSection, depth: Int, out: Mutable
     if (section.headline != null) out += HeadlineRow(section, depth)
     section.headline?.propertyDrawer?.takeIf { it.properties.isNotEmpty() }
         ?.let { out += PropertiesRow(it, depth + 1) }
+    section.headline?.logbook?.takeIf { it.isNotEmpty() }?.let { out += LogbookRow(section, depth + 1) }
     section.body.filter { it !is OrgSection }.forEach { flattenNodeExpanded(it, depth + 1, out) }
     section.childrenSections.forEach { flattenSectionExpanded(it, depth + 1, out) }
 }
@@ -433,6 +447,9 @@ private class RowInteractions(
     val onSchedule: (OrgSection) -> Unit = {},
     /** Swipe-left menu → Refile: open the target picker for this heading. */
     val onRefile: (OrgSection) -> Unit = {},
+    val onClock: (OrgSection) -> Unit = {},
+    val clockStateFor: (OrgSection) -> ClockMenuState = { ClockMenuState.CanClockIn },
+    val highlightedSection: OrgSection? = null,
     /** When false, NEITHER swipe gesture is installed on headlines — no
      *  swipe-right-to-cycle-TODO and no swipe-left action menu — so
      *  horizontal drags fall through to a parent gesture consumer. */
@@ -457,6 +474,9 @@ fun OrgDocumentView(
     onSchedule: (OrgSection) -> Unit = {},
     /** Swipe left on a headline → per-heading action menu (Refile today). */
     onRefile: (OrgSection) -> Unit = {},
+    onClock: (OrgSection) -> Unit = {},
+    clockStateFor: (OrgSection) -> ClockMenuState = { ClockMenuState.CanClockIn },
+    highlightedSection: OrgSection? = null,
     /** When false, headlines don't install the swipe gestures (right to
      *  cycle TODO, left for the action menu), so horizontal drags pass
      *  through to a parent gesture consumer. */
@@ -485,7 +505,7 @@ fun OrgDocumentView(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
         onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo,
     ) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo)
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, onClock = onClock, clockStateFor = clockStateFor, highlightedSection = highlightedSection, enableSwipeTodo = enableSwipeTodo)
     }
     LazyColumn(
         state = listState,
@@ -566,6 +586,9 @@ fun OrgSubtreeView(
     onCycleTodo: (OrgSection) -> Unit = {},
     onSchedule: (OrgSection) -> Unit = {},
     onRefile: (OrgSection) -> Unit = {},
+    onClock: (OrgSection) -> Unit = {},
+    clockStateFor: (OrgSection) -> ClockMenuState = { ClockMenuState.CanClockIn },
+    highlightedSection: OrgSection? = null,
     enableSwipeTodo: Boolean = true,
     revision: Int = 0,
     modifier: Modifier = Modifier,
@@ -574,7 +597,7 @@ fun OrgSubtreeView(
     val rows = remember(section, revision) { flattenSubtreeLive(section) }
     val colors = orgColors()
     val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo) {
-        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo)
+        RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, onClock = onClock, clockStateFor = clockStateFor, highlightedSection = highlightedSection, enableSwipeTodo = enableSwipeTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
@@ -599,6 +622,7 @@ private fun RenderRowView(
     when (row) {
         is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors, onDoubleTapText)
         is PropertiesRow -> PropertiesCardComposable(row.drawer, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
+        is LogbookRow -> LogbookComposable(row.section, settings, row.depth)
         is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
         is ListRow -> ListComposable(row.list, settings, searchQuery, ix, row.depth, colors, onListDoubleTap)
         is BlockRow -> BlockComposable(row.block, settings, colors)
@@ -666,6 +690,9 @@ fun HeadingSwipeRow(
     onCycleTodo: () -> Unit,
     onSchedule: () -> Unit,
     onRefile: () -> Unit,
+    onClock: () -> Unit = {},
+    clockLabel: String = "Clock in",
+    clockEnabled: Boolean = true,
     enabled: Boolean = true,
     resetKey: Any? = null,
     content: @Composable (Modifier) -> Unit,
@@ -741,6 +768,9 @@ fun HeadingSwipeRow(
                 onDismiss = { headingMenuOpen = false },
                 onSchedule = { headingMenuOpen = false; onSchedule() },
                 onRefile = { headingMenuOpen = false; onRefile() },
+                onClock = { headingMenuOpen = false; onClock() },
+                clockLabel = clockLabel,
+                clockEnabled = clockEnabled,
                 offsetX = with(density) { menuTouchX.toDp() },
             )
         }
@@ -798,12 +828,16 @@ private fun HeadlineComposable(
 
     // The slide itself is HeadingSwipeRow (shared with Agenda task rows):
     // right cycles TODO, left opens the per-heading menu anchored here.
+    val clockState = ix.clockStateFor(section)
     HeadingSwipeRow(
         isDone = isDone,
         enabled = ix.enableSwipeTodo,
         onCycleTodo = { ix.onCycleTodo(section) },
         onSchedule = { ix.onSchedule(section) },
         onRefile = { ix.onRefile(section) },
+        onClock = { ix.onClock(section) },
+        clockLabel = when (clockState) { ClockMenuState.CanClockIn -> "Clock in"; ClockMenuState.ClockOut -> "Clock out"; ClockMenuState.Elsewhere -> "Clocked in elsewhere" },
+        clockEnabled = clockState != ClockMenuState.Elsewhere,
         resetKey = section,
     ) { swipeModifier ->
         Row(
@@ -826,6 +860,7 @@ private fun HeadlineComposable(
                     },
                 )
                 .then(swipeModifier)
+                .then(if (ix.highlightedSection === section) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
                 .padding(top = 2.dp, bottom = 2.dp)
                 .then(if (onDoubleTapText == null) Modifier else Modifier.pointerInput(section) {
                     awaitPointerEventScope {
@@ -864,6 +899,9 @@ fun HeadingActionMenu(
     onDismiss: () -> Unit,
     onSchedule: () -> Unit = {},
     onRefile: () -> Unit,
+    onClock: () -> Unit = {},
+    clockLabel: String = "Clock in",
+    clockEnabled: Boolean = true,
     offsetX: Dp = 0.dp,
 ) {
     DropdownMenu(
@@ -884,6 +922,14 @@ fun HeadingActionMenu(
                 Icon(Icons.Filled.Event, contentDescription = null)
             },
             onClick = onSchedule,
+        )
+        DropdownMenuItem(
+            text = { Text(clockLabel) },
+            leadingIcon = {
+                Icon(Icons.Filled.Schedule, contentDescription = null)
+            },
+            onClick = onClock,
+            enabled = clockEnabled,
         )
     }
 }
@@ -1031,6 +1077,19 @@ private fun PropertiesCardComposable(
                 }
             }
         }
+    }
+}
+
+/** LOGBOOK drawer: its CLOCK lines, plus today's total for this heading. */
+@Composable
+private fun LogbookComposable(section: OrgSection, settings: OrgRenderSettings, depth: Int) {
+    val lines = section.headline?.logbook.orEmpty()
+    if (lines.isEmpty()) return
+    val style = baseTextStyle(settings).copy(color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = ((BASE_FONT_SP - 2) * settings.textScale).sp)
+    Column(Modifier.fillMaxWidth().padding(start = (depth * 4).dp, top = 2.dp, bottom = 4.dp)) {
+        lines.forEach { Text(it, style = style) }
+        val today = com.connor.notes.org.OrgClock.sectionTodayTotalMinutes(section)
+        if (today > 0) Text("Today: " + com.connor.notes.org.OrgClock.formatDuration(today), style = style.copy(fontWeight = FontWeight.Bold))
     }
 }
 

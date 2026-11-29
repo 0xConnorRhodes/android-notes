@@ -53,6 +53,8 @@ import com.connor.notes.NotesApp
 import com.connor.notes.data.Policy
 import com.connor.notes.data.PreferencesData
 import com.connor.notes.org.OrgDocument
+import com.connor.notes.org.allSections
+import com.connor.notes.org.toPlainText
 import com.connor.notes.org.HeadlineId
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.TodoEntry
@@ -100,6 +102,8 @@ fun AgendaSplitScreen(
     // list is always fresh without a manual pull.
     LaunchedEffect(isActive) { if (isActive) vm.reload() }
     val syncReady by app.syncReady.collectAsState()
+    val clockActive by app.clockActive.collectAsState()
+    LaunchedEffect(isActive) { if (isActive) app.refreshClock() }
     val sync = if (syncReady) app.sync else null
     val snapshotFlow = remember(sync) { sync?.snapshot ?: MutableStateFlow(SyncSnapshot()) }
     val snapshot by snapshotFlow.collectAsState()
@@ -140,6 +144,8 @@ fun AgendaSplitScreen(
                     onCycle = { vm.cycleEntry(it) },
                     onSchedule = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = true) } },
                     onRefile = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = false) } },
+                    onClock = { e -> vm.clockEntry(e) },
+                    clockActive = clockActive,
                 )
             }
         } else {
@@ -151,6 +157,8 @@ fun AgendaSplitScreen(
                     vm = vm,
                     onOpenNote = onOpenNote,
                     onClose = { vm.clearSelection() },
+                    readerClockActive = clockActive,
+                    app = app,
                 )
             }
             HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.outlineVariant)
@@ -165,7 +173,15 @@ fun AgendaSplitScreen(
                     onCycle = { vm.cycleEntry(it) },
                     onSchedule = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = true) } },
                     onRefile = { e -> vm.loadEntrySection(e) { doc, sec -> entryAction = EntryAction(e.sourcePath, doc, sec, schedule = false) } },
+                    onClock = { e -> vm.clockEntry(e) },
+                    clockActive = clockActive,
                 )
+            }
+        }
+        clockActive?.let { act ->
+            com.connor.notes.ui.document.ClockBottomStrip(act) {
+                app.pendingClockFocus = act
+                onOpenNote(act.path)
             }
         }
         entryAction?.let { action ->
@@ -258,6 +274,8 @@ private fun AgendaReaderPane(
     vm: AgendaViewModel,
     onOpenNote: (path: String) -> Unit,
     onClose: () -> Unit,
+    readerClockActive: com.connor.notes.org.OrgClock.Active? = null,
+    app: com.connor.notes.NotesApp? = null,
 ) {
     // One scroll position per open note; resets when the note changes.
     val listState: LazyListState = rememberSaveable(docState.path, saver = LazyListState.Saver) {
@@ -287,6 +305,14 @@ private fun AgendaReaderPane(
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         ReaderHeader(docState = docState, onOpenNote = onOpenNote, onClose = onClose)
+        val readerLocalClock = docState.doc?.let { d -> d.allSections().firstOrNull { com.connor.notes.org.OrgClock.headlineHasOpenClock(it.headline) } }
+        val readerLocalEntry = readerLocalClock?.let { sec -> com.connor.notes.org.OrgClock.entriesOf(sec).firstOrNull { it.isOpen } }
+        if (readerLocalClock != null && readerLocalEntry != null && docState.path != null) {
+            com.connor.notes.ui.document.ClockTopBar(
+                active = com.connor.notes.org.OrgClock.Active(docState.path!!, readerLocalClock.headline?.toPlainText() ?: "", readerLocalEntry.start, readerLocalEntry.line, readerLocalClock.sourceLine + 1),
+                onClockOut = { vm.clockToggle(docState.path!!, docState.doc!!, readerLocalClock) },
+            )
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 docState.loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -311,6 +337,8 @@ private fun AgendaReaderPane(
                     onCycleTodo = { vm.cycleTodo(it) },
                     onSchedule = { scheduleFor = it },
                     onRefile = { refileMoving = it },
+                    onClock = { sec -> docState.path?.let { pth -> vm.clockToggle(pth, docState.doc!!, sec) } },
+                    clockStateFor = { sec -> when { com.connor.notes.org.OrgClock.headlineHasOpenClock(sec.headline) -> com.connor.notes.ui.document.ClockMenuState.ClockOut; readerClockActive != null -> com.connor.notes.ui.document.ClockMenuState.Elsewhere; else -> com.connor.notes.ui.document.ClockMenuState.CanClockIn } },
                     revision = docState.revision,
                     listState = listState,
                 )
@@ -398,6 +426,8 @@ private fun AgendaListPane(
     onCycle: (TodoEntry) -> Unit,
     onSchedule: (TodoEntry) -> Unit,
     onRefile: (TodoEntry) -> Unit,
+    onClock: (TodoEntry) -> Unit = {},
+    clockActive: com.connor.notes.org.OrgClock.Active? = null,
 ) {
     when {
         entries.isEmpty() && loading -> LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -419,6 +449,9 @@ private fun AgendaListPane(
                         onCycle = { onCycle(entry) },
                         onSchedule = { onSchedule(entry) },
                         onRefile = { onRefile(entry) },
+                        onClock = { onClock(entry) },
+                        clockLabel = when { clockActive == null -> "Clock in"; clockActive.path == entry.sourcePath && clockActive.title == entry.title -> "Clock out"; else -> "Clocked in elsewhere" },
+                        clockEnabled = clockActive == null || (clockActive.path == entry.sourcePath && clockActive.title == entry.title),
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
@@ -438,6 +471,9 @@ private fun TodoRow(
     onCycle: () -> Unit,
     onSchedule: () -> Unit,
     onRefile: () -> Unit,
+    onClock: () -> Unit = {},
+    clockLabel: String = "Clock in",
+    clockEnabled: Boolean = true,
 ) {
     // The selected row's highlight: ListItem paints its own container over
     // anything in its modifier, so it goes in its colors, not a background
@@ -450,6 +486,9 @@ private fun TodoRow(
     onCycleTodo = onCycle,
     onSchedule = onSchedule,
     onRefile = onRefile,
+    onClock = onClock,
+    clockLabel = clockLabel,
+    clockEnabled = clockEnabled,
     resetKey = Triple(entry.sourcePath, entry.id, entry.keyword),
   ) { swipeModifier ->
     ListItem(
