@@ -13,6 +13,10 @@
 #     up: the first note shows the slim bottom strip (elapsed, task, file);
 #     tapping the strip opens the clocked note with the heading on screen.
 #   - Agenda list row for the clocked task shows "Clock out" in its menu.
+#   - the bottom strip also shows on the Notes tab (list), tapping it there
+#     lands on the clocked heading; the strip is 51dp tall (1.5x the old
+#     34dp) on Agenda, in another note, and on the Notes tab; after clock
+#     out the strip is gone from every tab.
 # Runs the core pass folded, then repeats the bar/strip checks unfolded.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
@@ -116,6 +120,39 @@ long_press_on() { # TEXT
     adb_e shell input swipe "$x" "$y" "$x" "$y" 1200; sleep 1
 }
 
+strip_dp() { # -> strip height in dp (elapsed text node's clickable ancestor)
+    local hpx dens
+    hpx=$(e2e_dump | python3 -c '
+import re, sys
+import xml.etree.ElementTree as ET
+root = ET.fromstring(sys.stdin.read())
+parents = {c: p for p in root.iter() for c in p}
+hit = None
+for n in root.iter("node"):
+    if re.fullmatch(r"\[\d+:\d{2}\]", n.get("text") or ""):
+        hit = n; break
+if hit is None:
+    print(0); sys.exit(0)
+n = hit
+while n is not None and n.get("clickable") != "true":
+    n = parents.get(n)
+if n is None:
+    print(0); sys.exit(0)
+m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", n.get("bounds") or "")
+print(int(m.group(4)) - int(m.group(2)) if m else 0)
+')
+    dens=$(adb_e shell wm density | grep -oE '[0-9]+' | head -1)
+    awk -v h="$hpx" -v d="$dens" 'BEGIN { if (d == 0) print 0; else printf "%.1f", h * 160 / d }'
+}
+assert_strip_height() { # LABEL - 51dp expected, tolerance 44..58dp
+    local dp; dp=$(strip_dp)
+    echo "e2e: strip height ($1): ${dp}dp"
+    awk -v v="$dp" 'BEGIN { exit !(v >= 44 && v <= 58) }' || fail strip-height "strip is ${dp}dp, expected ~51dp (1.5x 34dp) on $1"
+}
+no_strip() { # LABEL - no elapsed [H:MM] node anywhere on screen
+    if e2e_dump | grep -qE 'text="\[[0-9]+:[0-9]{2}\]"'; then fail strip-gone "clock strip still visible on $1"; fi
+}
+
 open_note() { # NAME HEADINGTEXT
     if ! e2e_text_on_screen "New note"; then adb_e shell input keyevent 4; sleep 0.5; fi
     e2e_wait_text "New note" 20 || fail open "notes list not shown"
@@ -130,6 +167,7 @@ open_note() { # NAME HEADINGTEXT
 relaunch() { # WAITFAILMSG
     local a
     for a in 1 2 3; do
+        adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
         adb_e shell am force-stop "$PKG"; e2e_launch "$PKG/.MainActivity"
         if e2e_wait_text "New note" 25; then return 0; fi
         sleep 2
@@ -138,9 +176,8 @@ relaunch() { # WAITFAILMSG
 }
 
 # --- setup -------------------------------------------------------------------
-adb_e shell am force-stop "$PKG"; e2e_launch "$PKG/.MainActivity"
+relaunch
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
-e2e_wait_text "New note" 60 || fail setup "notes list never loaded"
 seed "$A" <<'ORG'
 #+title: Clock A
 * TODO Alpha clock task
@@ -197,6 +234,7 @@ open_note "$A" "Alpha clock task"
 e2e_wait_text "Gamma clock task" 20 || fail strip "bottom strip does not show the clocked task"
 e2e_wait_text "$B.org" 10 || fail strip "bottom strip does not show the file name"
 capture 05-bottom-strip-other-note
+assert_strip_height "another note"
 read -r sx sy <<< "$(row_center 'Gamma clock task')"; adb_e shell input tap "$sx" "$sy"
 e2e_wait_text "Clocked in at" 20 || fail strip-tap "tapping the strip did not land in the clocked note with its top bar"
 capture 06-strip-tap-landed
@@ -227,5 +265,46 @@ e2e_wait_text "Clock out" 10 || fail narrow "Narrow menu lacks Clock out for the
 capture 09-narrow-menu-clock-out
 adb_e shell input keyevent 4; sleep 1
 set_posture fold || true
+
+# --- 8. Notes tab: strip visible, taller strip, tap lands on the heading ------
+relaunch
+e2e_wait_text "Gamma clock task" 20 || fail notes-tab "bottom strip missing on the Notes tab"
+e2e_wait_text "$B.org" 10 || fail notes-tab "strip file name missing on the Notes tab"
+capture 10-notes-tab-strip
+assert_strip_height "Notes tab"
+read -r sx sy <<< "$(row_center 'Gamma clock task')"; adb_e shell input tap "$sx" "$sy"
+e2e_wait_text "Clocked in at" 20 || fail notes-tab "tapping the strip on the Notes tab did not land in the clocked note"
+capture 11-notes-tab-strip-tap-landed
+
+# --- 9. Agenda tab: strip height there too -------------------------------------
+relaunch
+e2e_wait_text "Agenda" 20 || fail agenda-strip "notes list not shown"
+for a in 1 2 3; do e2e_tap_text "Agenda" || fail agenda-strip "Agenda tab not tappable"; sleep 1; e2e_text_on_screen "Filter tasks" && break; done
+e2e_wait_text "Filter tasks" 15 || fail agenda-strip "Agenda did not open"
+e2e_wait_text "Gamma clock task" 20 || fail agenda-strip "strip/task missing on Agenda"
+capture 12-agenda-strip
+assert_strip_height "Agenda tab"
+
+# --- 10. clock out, then the strip is gone from every tab ----------------------
+read -r sx sy <<< "$(row_center 'Gamma clock task')"; adb_e shell input tap "$sx" "$sy"; sleep 2
+if ! e2e_text_on_screen "Clocked in at"; then
+    # The tap may have selected the Agenda row (split view) instead of the strip:
+    # open the clocked note directly and clock out there.
+    relaunch; open_note "$B" "Gamma clock task"
+fi
+e2e_wait_text "Clocked in at" 15 || fail gone "not in the clocked note for clock out"
+e2e_tap_text "Clock out" || fail gone "top bar Clock out not tappable"
+wait_disk "$B" '^CLOCK: \[[^]]+\]--\[[^]]+\] =>  [0-9]+:[0-9]{2}$' || fail gone "closed CLOCK line not on disk for $B"
+echo "e2e: final clock-out disk line: $(disk "$B" | grep '^CLOCK:')"
+relaunch
+no_strip "Notes tab"
+capture 13-notes-tab-no-strip
+for a in 1 2 3; do e2e_tap_text "Agenda" || fail gone "Agenda tab not tappable"; sleep 1; e2e_text_on_screen "Filter tasks" && break; done
+e2e_wait_text "Filter tasks" 15 || fail gone "Agenda did not open"
+no_strip "Agenda tab"
+relaunch
+open_note "$A" "Alpha clock task"
+no_strip "another note"
+capture 14-other-note-no-strip
 
 echo "e2e: PASS clock-in-out"

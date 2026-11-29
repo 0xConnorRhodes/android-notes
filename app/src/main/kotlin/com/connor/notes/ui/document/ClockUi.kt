@@ -1,6 +1,7 @@
 package com.connor.notes.ui.document
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,12 +9,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -63,19 +64,32 @@ fun ClockTopBar(active: OrgClock.Active, onClockOut: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSecondaryContainer,
             )
         }
-        TextButton(onClick = onClockOut) { Text("Clock out") }
+        // White label (same as the rest of the bar text) inside a pill
+        // outline, so the button reads as a button on the green bar. A
+        // plain TextButton here rendered its label in the theme primary
+        // (dark teal), unreadable on the bar (Connor, 2026-11-29).
+        Text(
+            "Clock out",
+            color = MaterialTheme.colorScheme.onSecondaryContainer,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier
+                .border(1.5.dp, MaterialTheme.colorScheme.onSecondaryContainer, RoundedCornerShape(percent = 50))
+                .clickable { onClockOut() }
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+        )
     }
 }
 
-/** Slim 34dp strip pinned at the bottom of any other note (and Agenda),
- *  when a clock is running elsewhere. Tap = org-clock-goto. */
+/** Bottom strip pinned at the bottom of any other note, Agenda, and the
+ *  Notes list, when a clock is running elsewhere. Tap = org-clock-goto.
+ *  Height is 51dp: 1.5x the original 34dp strip (Connor, 2026-11-29). */
 @Composable
 fun ClockBottomStrip(active: OrgClock.Active, onClick: () -> Unit) {
     val now = rememberClockNow()
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().height(34.dp)
+        modifier = Modifier.fillMaxWidth().height(51.dp)
             .background(MaterialTheme.colorScheme.secondaryContainer)
             .clickable { onClick() }
             .padding(horizontal = 12.dp),

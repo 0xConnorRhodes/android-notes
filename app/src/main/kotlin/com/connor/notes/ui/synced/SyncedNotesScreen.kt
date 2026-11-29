@@ -130,6 +130,10 @@ fun SyncedNotesScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Bottom clock strip, same as Agenda / other notes: shown whenever a
+    // clock is running (scanned from the org files), tap = org-clock-goto.
+    val clockActive by app.clockActive.collectAsState()
+    LaunchedEffect(Unit) { app.refreshClock() }
     var menuOpen by remember { mutableStateOf(false) }
     var showCreate by remember { mutableStateOf(false) }
     var createTriggered by remember { mutableStateOf(false) }
@@ -296,6 +300,14 @@ fun SyncedNotesScreen(
                     }
                 },
             )
+        },
+        bottomBar = {
+            clockActive?.let { act ->
+                com.connor.notes.ui.document.ClockBottomStrip(act) {
+                    app.pendingClockFocus = act
+                    openNote(act.path)
+                }
+            }
         },
         floatingActionButton = {
             // Keep the New-note FAB out of the way of the search field + IME.

@@ -1,5 +1,18 @@
 #+title: notes changelog
 
+* Clock strip on the Notes tab, taller strip, readable Clock out button
+<2026-11-29 Sun>
+
+Three clock display fixes. The bottom clock strip now also shows
+on the Notes tab (the folder/note list), pinned above the bottom
+navigation, with the same live elapsed time and tap-to-jump
+behavior as on Agenda and inside other notes. The strip is 50%
+taller everywhere it appears (34dp to 51dp), so it is easier to
+read and tap. On the in-note clock bar, the Clock out label is now
+white like the rest of the bar text, with a pill-shaped outline
+around it so it reads as a button; before, it rendered in dark
+teal on the green bar and was hard to read.
+
 * Send to Agent: editor button offset measured from the toolbar's top edge (v125)
 <2026-11-29 Sun>
 
