@@ -163,19 +163,36 @@ run_pass() { # LABEL
         hold_node "Send to Agent" 1100
         e2e_wait_text "Message to Agent" 15 || fail "$label: text pane did not reopen for the real send"
         tap_text "Message to Agent"
-        sleep 0.5
-        inp text 'E2E%sreal%stext%ssend%sfrom%sthe%sAVD.%sConfirm%sreceipt,%sno%sedits%sneeded.'
-        sleep 0.5
+        sleep 2
+        # Pooled-AVD IMEs drop characters under load (see lib.sh's
+        # feed-URL typer): verify the field contents from the dump
+        # and clear + retype on truncation, up to three attempts.
+        local attempt typed=0
+        for attempt in 1 2 3; do
+            inp text 'E2E%sreal%stext%ssend%sfrom%sthe%sAVD.%sConfirm%sreceipt,%sno%sedits%sneeded.'
+            sleep 1
+            if e2e_text_on_screen "Confirm receipt, no edits needed."; then typed=1; break; fi
+            inp keyevent 123
+            local d
+            for d in $(seq 1 60); do inp keyevent 67; done
+            sleep 0.5
+        done
+        [ "$typed" = 1 ] || fail "$label: could not type the send text into the pane (AVD IME dropping characters)"
         tap_text "Send"
         e2e_wait_gone "Message to Agent" 15 || fail "$label: Send did not close the text pane"
-        # The IME stays up after the pane closes and covers the
-        # button's corner of the window (the next tap_text then
-        # cannot find the button node in the dump). Dismiss it.
-        inp keyevent 4
-        sleep 3
+        # If the IME is still up it hides the button from the dump
+        # (the next tap_text cannot find the node); a blind BACK is
+        # wrong though — with the IME already down it pops the note.
+        # Dismiss the keyboard only when dumpsys says it is shown.
+        if adb_e shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+            inp keyevent 4
+            sleep 1
+        fi
+        sleep 2
     fi
 
     # 5. tap to record, tap to stop
+    e2e_wait_text "Send to Agent" 20 || fail "$label: snowflake button missing before recording step"
     tap_text "Send to Agent"
     e2e_wait_text "0:0" 15 || fail "$label: tap did not start recording (no elapsed timer)"
     sleep 2
