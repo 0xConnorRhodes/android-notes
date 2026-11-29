@@ -108,6 +108,11 @@ run_pass() { # LABEL
     e2e_launch "$PKG"
     adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
     adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+    # Gboard asks for its OWN record-audio permission the first time
+    # its voice-typing capable IME initializes in the text pane, and
+    # that system dialog hides the whole app from the dump. Pre-grant
+    # it so the dialog never appears.
+    adb_e shell pm grant com.google.android.inputmethod.latin android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
     local li
     for li in 1 2 3; do
         e2e_wait_text "New note" 40 && break
@@ -192,6 +197,8 @@ run_pass() { # LABEL
     fi
 
     # 5. tap to record, tap to stop
+    # Belt and braces: if a permission dialog is still up, decline it.
+    if e2e_text_on_screen "record audio?"; then tap_text "Don't allow"; sleep 1; fi
     e2e_wait_text "Send to Agent" 20 || fail "$label: snowflake button missing before recording step"
     tap_text "Send to Agent"
     e2e_wait_text "0:0" 15 || fail "$label: tap did not start recording (no elapsed timer)"
