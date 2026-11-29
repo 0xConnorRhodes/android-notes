@@ -97,7 +97,10 @@ assert_absent() {
     fi
 }
 shot() {
-    e2e_screenshot_matching_display "$1"
+    # Matching-display capture is for the fold AVD (two displays). On a flat
+    # AVD it keys off the physical wm size line and misses after a wm-size
+    # override, so use the plain capture there.
+    if [ "${FOLDABLE:-0}" = "1" ]; then e2e_screenshot_matching_display "$1"; else e2e_screenshot "$1"; fi
     e2e_assert_status_bar_legible "$E2E_OUT/$1.png" "$1" || {
         echo "e2e: FAIL - status bar illegible in $1" >&2; exit 1; }
 }
@@ -219,6 +222,7 @@ adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
 IS_FOLD=$(adb_e emu avd name 2>/dev/null | tr -d '\r' | head -1 | grep -c fold || true)
 if [ "$IS_FOLD" = "1" ]; then
+    FOLDABLE=1
     set_posture unfold || exit 1
     run_flow unfolded
     set_posture fold || exit 1
