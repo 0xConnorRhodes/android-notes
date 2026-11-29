@@ -154,6 +154,23 @@ run_pass() { # LABEL
     tap_text "Cancel"
     e2e_wait_gone "Message to Agent" 10 || fail "$label: Cancel did not close the text pane"
 
+    # 5b. (unfolded pass only) a REAL text send from the AVD: hold,
+    # type, tap the in-pane Send. Delivery lands as a new Muse side
+    # chat titled with the fixture note's title — verified outside
+    # the AVD (the chat's arrival is the assertion; the AVD itself
+    # has no view of it, by design: no embedded chat, no reply view).
+    if [ "$label" = unfolded ]; then
+        hold_node "Send to Agent" 1100
+        e2e_wait_text "Message to Agent" 15 || fail "$label: text pane did not reopen for the real send"
+        tap_text "Message to Agent"
+        sleep 0.5
+        inp text 'E2E%sreal%stext%ssend%sfrom%sthe%sAVD.%sConfirm%sreceipt,%sno%sedits%sneeded.'
+        sleep 0.5
+        tap_text "Send"
+        e2e_wait_gone "Message to Agent" 15 || fail "$label: Send did not close the text pane"
+        sleep 3
+    fi
+
     # 5. tap to record, tap to stop
     tap_text "Send to Agent"
     e2e_wait_text "0:0" 15 || fail "$label: tap did not start recording (no elapsed timer)"
