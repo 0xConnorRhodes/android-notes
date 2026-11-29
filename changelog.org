@@ -1,5 +1,31 @@
 #+title: notes changelog
 
+* Double-tap to edit inside the Agenda reader pane (v121)
+<2026-11-29 Sun>
+
+The Agenda split view's reader pane now takes the same
+double-tap-to-edit as view mode. AgendaViewModel keeps the pane's
+raw source text (refreshed on every pane edit), AgendaReaderPane
+passes it to OrgDocumentView with an onDoubleTapEdit handler, and
+the tap goes through the existing rendered->source offset mapping
+(sourceOffsetForTap / sourceOffsetForListItemTap in ViewTapOffset),
+so the two surfaces cannot drift. Navigation pushes the document
+under the editor, exactly as the quick-note flow does, so closing
+the editor splices the edited text back into the document view.
+A double tap never also fires the single-tap or heading-swipe
+behaviors (the shared detectTapGestures holds the single tap for
+the double-tap window, as in view mode); heading single taps in
+the pane now resolve after that window, like view-mode headings.
+
+E2E: new agenda-double-tap-edit scenario: single tap on the pane
+body opens nothing, single taps on the pane heading fold and
+unfold, a double tap on "charlie" in the pane body opens the
+editor at caret 41 (the word's exact source offset) and typing
+lands there. Passes folded and unfolded with status-bar
+legibility checked on every screenshot. agenda-tab-swipe (reader
+heading swipes) and double-tap-edit (view mode) still pass.
+Unit tests: 468, all passing.
+
 * Double-tap to edit on headlines restored (v120)
 <2026-11-29 Sun>
 
