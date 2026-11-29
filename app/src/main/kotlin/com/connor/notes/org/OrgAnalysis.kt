@@ -247,18 +247,42 @@ fun applyDefaultVisibility(doc: OrgDocument) {
     doc.sections.forEach(::apply)
 }
 
+/** The `:VISIBILITY:` property value in this headline's drawer, if any. */
+val OrgHeadline.visibilityProperty: String?
+    get() = propertyDrawer?.properties?.firstOrNull { it.first.equals("VISIBILITY", true) }?.second?.trim()
+
+/** True when the drawer carries `:VISIBILITY: folded`. */
+fun OrgHeadline.hasFoldedVisibilityProperty(): Boolean =
+    visibilityProperty.equals("folded", ignoreCase = true)
+
 /** Force every headline in the document fully expanded (subtree), regardless of
- *  `#+STARTUP` or archive state. Used so each note opens fully unfolded.
- *  (Org-mode faithful behaviour is preserved by [applyDefaultVisibility]; this
- *  layers an explicit "always expand" override on top of it.) */
+ *  `#+STARTUP` or archive state, except a headline whose PROPERTIES drawer
+ *  carries `:VISIBILITY: folded`: that heading starts folded. The property
+ *  sets only this initial state; it is never written back. */
 fun expandAll(doc: OrgDocument) {
-    doc.allSections().forEach { s -> s.headline?.let { it.visibility = Visibility.subtree } }
+    doc.allSections().forEach { s ->
+        s.headline?.let {
+            it.visibility = if (it.hasFoldedVisibilityProperty()) Visibility.folded else Visibility.subtree
+        }
+    }
 }
 
-/** [OrgParser.parse] plus the app's open-time visibility defaults, everything
- *  expanded: the document every reader of a note starts from. */
+/** [OrgParser.parse] plus the app's open-time visibility defaults: everything
+ *  expanded except `:VISIBILITY: folded` headings: the document every reader
+ *  of a note starts from. */
 fun parseExpanded(text: String): OrgDocument =
     OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
+
+/** Copy each headline's fold state from [old] to the freshly parsed [fresh],
+ *  by headline id. Used on in-place refreshes (a sync reload landing while a
+ *  note is open, an editor return) so a manual fold/unfold stays final for
+ *  as long as the note stays open and `:VISIBILITY:` does not re-assert.
+ *  Headlines only in [fresh] keep their initial state. */
+fun carryFoldState(old: OrgDocument, fresh: OrgDocument) {
+    val before = HashMap<HeadlineId, Visibility>()
+    for ((s, id) in old.headlineIds()) s.headline?.let { before[id] = it.visibility }
+    for ((s, id) in fresh.headlineIds()) before[id]?.let { s.headline?.visibility = it }
+}
 
 // ---------------------------------------------------------------------------
 // Visibility cycling. Global toolbar cycle still mirrors the upstream Flutter package's

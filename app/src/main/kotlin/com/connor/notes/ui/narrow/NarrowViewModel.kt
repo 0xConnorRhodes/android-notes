@@ -13,6 +13,7 @@ import com.connor.notes.org.OrgParser
 import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.applyDefaultVisibility
+import com.connor.notes.org.carryFoldState
 import com.connor.notes.org.cycleVisibilityOf
 import com.connor.notes.org.expandAll
 import com.connor.notes.org.headlineLineMap
@@ -119,8 +120,10 @@ class NarrowViewModel(
         val src = source ?: return
         try {
             val text = src.content()
+            val previous = _state.value.doc
             val doc = withContext(Dispatchers.Default) {
                 OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
+                    .also { fresh -> if (previous != null) carryFoldState(previous, fresh) }
             }
             val section = doc.sectionForTarget(target)
             if (!shouldRefreshNarrowSection(_state.value.section, section)) return

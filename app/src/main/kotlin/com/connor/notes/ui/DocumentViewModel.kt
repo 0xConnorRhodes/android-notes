@@ -20,6 +20,7 @@ import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.Visibility
 import com.connor.notes.org.applyDefaultVisibility
+import com.connor.notes.org.carryFoldState
 import com.connor.notes.org.expandAll
 import com.connor.notes.org.analyze
 import com.connor.notes.org.bibliographies
@@ -210,8 +211,10 @@ class DocumentViewModel(
         val src = source ?: return
         try {
             val text = src.content()
+            val previous = _state.value.doc
             val doc = withContext(Dispatchers.Default) {
                 OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
+                    .also { fresh -> if (previous != null) carryFoldState(previous, fresh) }
             }
             val resolved = runCatching {
                 withContext(Dispatchers.IO) { doc.resolveTransclusions(src) }
@@ -404,8 +407,10 @@ class DocumentViewModel(
     fun applyEditText(newText: String, scrollLine: Int = -1) {
         // Update the rendered doc on the VM scope (UI only)…
         viewModelScope.launch {
+            val previous = _state.value.doc
             val newDoc = withContext(Dispatchers.Default) {
                 OrgParser.parse(newText).also { applyDefaultVisibility(it); expandAll(it) }
+                    .also { fresh -> if (previous != null) carryFoldState(previous, fresh) }
             }
             // Same emission as the new doc, so the list scrolls against the
             // re-parsed tree (fresh source lines) rather than the one the
