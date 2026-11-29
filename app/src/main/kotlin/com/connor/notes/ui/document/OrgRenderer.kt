@@ -6,7 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.geometry.Offset
@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -815,11 +817,27 @@ private fun HeadlineComposable(
     // Native Android ripple (expands from the touch point) for both tap and
     // long-press — mirrors the original's Ink feedback on a tappable headline.
     val interactionSource = remember { MutableInteractionSource() }
-    // Double-tap-to-edit: combinedClickable's onDoubleClick carries no
-    // position, so the row's own text layout plus the last pointer-down
-    // position (observed, never consumed, in the Initial pass) supply the
-    // second tap's coordinates. The observer sits inside the row's 2.dp
-    // vertical padding, so its positions are already in text coordinates.
+    // Tap handling is a single detectTapGestures (the same detector the
+    // paragraph and list rows use), NOT combinedClickable: since v113 the
+    // headline's taps are arbitrated inside HeadingSwipeRow, whose
+    // horizontal-drag detector shares this row, and a real finger's second
+    // tap (slight horizontal drift, unlike the AVD injector's perfectly
+    // still taps) can be claimed by that arbitration before
+    // combinedClickable's double-click ever fires, degrading the double
+    // tap to two fold toggles. One detector owning tap, long-press and
+    // double-tap removes the competition; the drag detector still sees
+    // every event and a genuine swipe (past touch slop) still wins, so
+    // the heading swipes are unchanged.
+    // Double-tap-to-edit: the row's own text layout plus the last
+    // pointer-down position (observed, never consumed, in the Initial
+    // pass) supply the second tap's coordinates. The observer sits inside
+    // the row's 2.dp vertical padding, so its positions are already in
+    // text coordinates.
+    val currentDoubleTapText = rememberUpdatedState(onDoubleTapText)
+    // Whether double-tap edit exists at all (it does not in the Agenda
+    // reader): with no double-tap handler the tap detector must fire
+    // single taps immediately, not hold them for the double-tap window.
+    val doubleTapEnabled = onDoubleTapText != null
     var headlineLayout by remember(section) { mutableStateOf<TextLayoutResult?>(null) }
     var lastDownPos by remember(section) { mutableStateOf(Offset.Zero) }
 
@@ -844,21 +862,29 @@ private fun HeadlineComposable(
             verticalAlignment = Alignment.Top,
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = LocalIndication.current,
-                    onClick = { ix.onToggleSection(section) },
-                    onLongClick = { ix.onLongPressSection(section) },
-                    onDoubleClick = onDoubleTapText?.let { h ->
-                        {
+                .indication(interactionSource, LocalIndication.current)
+                .pointerInput(section, doubleTapEnabled) {
+                    detectTapGestures(
+                        onPress = { offset ->
+                            val press = PressInteraction.Press(offset)
+                            interactionSource.tryEmit(press)
+                            val released = tryAwaitRelease()
+                            interactionSource.tryEmit(
+                                if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press)
+                            )
+                        },
+                        onTap = { ix.onToggleSection(section) },
+                        onLongPress = { ix.onLongPressSection(section) },
+                        onDoubleTap = if (!doubleTapEnabled) null else { _ ->
+                            val h = currentDoubleTapText.value
                             val lr = headlineLayout
-                            if (lr != null) {
+                            if (h != null && lr != null) {
                                 val off = lr.getOffsetForPosition(lastDownPos)
                                 h(annotated.text, off, lr.getLineTop(lr.getLineForOffset(off)) + with(density) { 2.dp.toPx() })
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
                 .then(swipeModifier)
                 .then(if (ix.highlightedSection === section) Modifier.background(MaterialTheme.colorScheme.primaryContainer) else Modifier)
                 .padding(top = 2.dp, bottom = 2.dp)

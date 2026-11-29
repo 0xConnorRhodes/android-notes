@@ -1,5 +1,27 @@
 #+title: notes changelog
 
+* Double-tap to edit on headlines restored (v120)
+<2026-11-29 Sun>
+
+Regression from v113 (6296f712c, Agenda headings take view-mode
+swipes): headlines were the only view-mode row whose taps went
+through combinedClickable while HeadingSwipeRow's horizontal-drag
+detector shared the row's modifier chain, and a real finger's second
+tap could be claimed by that arbitration before the double-click
+fired, degrading the double tap to fold toggles. Paragraph and list
+rows, which use a single detectTapGestures, were unaffected.
+HeadlineComposable now uses one detectTapGestures for tap (fold),
+long-press (narrow) and double-tap (edit at the tapped offset), the
+same mechanism as the other rows; the ripple is kept via an explicit
+indication, and the swipe detector still wins any genuine swipe, so
+heading swipes and the Agenda rows are unchanged. Where no double-tap
+handler exists (Agenda reader) single taps still fire immediately.
+
+E2E: double-tap-edit extended with a properties-drawer note
+(properties-card value caret, paragraph after the drawer) and passes
+folded and unfolded; agenda-tab-swipe, refile-heading and
+agenda-tap-after-done still pass. Unit tests: 468, all passing.
+
 * Org clock: clock in / clock out, Emacs org-clock format
 <2026-11-28 Sat>
 
