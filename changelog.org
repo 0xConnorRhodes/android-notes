@@ -1,12 +1,22 @@
 #+title: notes changelog
 
+* Send to Agent: no recording timer (v123)
+<2026-11-29 Sun>
+
+Correction to the v122 entry below: the recording state showed an
+elapsed timer, which the design never called for. Removed. The
+recording state is now only the red button, the white snowflake
+and the white expanding ring, with no timer or elapsed display
+and no other recording animation. (The button's accessibility
+description still changes while recording; nothing is displayed.)
+
 * Send to Agent: snowflake button on every note view (v122)
 <2026-11-29 Sun>
 
 One floating snowflake button, bottom-right, in all three views of
 a note (rendered view, narrow view, editor). Voice first: a tap
-starts an in-app recording (red button, white expanding ring,
-elapsed timer), a second tap stops and sends. Holding the button
+starts an in-app recording (red button, white expanding ring),
+a second tap stops and sends. Holding the button
 (600 ms, with the movie player's expanding hold light) opens a
 text pane under a plain divider with its own Send button. In the
 editor the button fades to opacity 0.6 so the cursor's line under

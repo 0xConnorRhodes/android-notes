@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,7 +102,6 @@ fun SendToAgentOverlay(
     var mode by remember { mutableStateOf(SendMode.IDLE) }
     var captured by remember { mutableStateOf<NoteSendContext?>(null) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
-    var elapsedMs by remember { mutableLongStateOf(0L) }
     var draft by remember { mutableStateOf("") }
     var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
     var recordFile by remember { mutableStateOf<File?>(null) }
@@ -117,7 +115,6 @@ fun SendToAgentOverlay(
         val file = recordFile
         recordFile = null
         mode = SendMode.IDLE
-        elapsedMs = 0L
         val ctx = captured
         if (send && file != null && file.length() > 0 && ctx != null) {
             SendStore.enqueueAudio(context, ctx, file)
@@ -152,13 +149,6 @@ fun SendToAgentOverlay(
         recorder = rec
         recordFile = file
         mode = SendMode.RECORDING
-        scope.launch {
-            val t0 = System.currentTimeMillis()
-            while (recorder != null) {
-                elapsedMs = System.currentTimeMillis() - t0
-                delay(200)
-            }
-        }
     }
     val startRef = rememberUpdatedState { startRecording() }
 
@@ -276,7 +266,13 @@ fun SendToAgentOverlay(
                 tonalElevation = 6.dp,
                 modifier = Modifier.size(56.dp)
                     .graphicsLayer { alpha = if (faded && !recording) 0.6f else 1f }
-                    .semantics { contentDescription = "Send to Agent" }
+                    .semantics {
+                        contentDescription = if (recording) {
+                            "Recording, tap to stop and send to Agent"
+                        } else {
+                            "Send to Agent"
+                        }
+                    }
                     .testTag("send_to_agent_button")
                     .pointerInput(mode) {
                         detectTapGestures(
@@ -316,14 +312,6 @@ fun SendToAgentOverlay(
                         modifier = Modifier.size(34.dp),
                     )
                 }
-            }
-            if (recording) {
-                Text(
-                    text = "%d:%02d".format(elapsedMs / 60000, (elapsedMs / 1000) % 60),
-                    color = SendRecordingRed,
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.align(Alignment.TopCenter),
-                )
             }
         }
     }
