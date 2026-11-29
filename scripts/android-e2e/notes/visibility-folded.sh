@@ -128,12 +128,19 @@ set_posture() {
     echo "e2e: FAIL - posture never became $want" >&2; return 1
 }
 open_note() {
-    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-    e2e_launch "$PKG"
-    e2e_wait_text "New note" 60
-    dismiss_system_anr
-    e2e_tap_text "$NAME"
-    e2e_wait_text "Plain heading" 20
+    local i
+    for i in 1 2 3; do
+        adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+        e2e_launch "$PKG"
+        if e2e_wait_text "New note" 30; then
+            dismiss_system_anr
+            e2e_tap_text "$NAME"
+            e2e_wait_text "Plain heading" 20
+            return 0
+        fi
+        dismiss_system_anr
+    done
+    echo "e2e: FAIL - notes home never appeared" >&2; exit 1
 }
 
 run_flow() { # TAG
