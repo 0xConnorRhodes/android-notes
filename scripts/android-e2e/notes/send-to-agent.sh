@@ -168,6 +168,10 @@ run_pass() { # LABEL
         sleep 0.5
         tap_text "Send"
         e2e_wait_gone "Message to Agent" 15 || fail "$label: Send did not close the text pane"
+        # The IME stays up after the pane closes and covers the
+        # button's corner of the window (the next tap_text then
+        # cannot find the button node in the dump). Dismiss it.
+        inp keyevent 4
         sleep 3
     fi
 
