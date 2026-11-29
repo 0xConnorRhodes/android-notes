@@ -195,12 +195,37 @@ run_pass() { # LABEL
         done
         [ "$typed" = 1 ] || fail "$label: could not type the send text into the pane (AVD IME dropping characters)"
         e2e_screenshot "$label-04b-presend"
-        # A first tap on Send can be swallowed on this AVD (observed:
-        # pane still open, text intact, button enabled). Retap while
-        # the typed text is still on screen, up to three times.
-        local sret
+        # Tap the pane's Send by package: with the IME up, Gboard's
+        # own enter key also carries the text/content-desc "Send"
+        # and wins e2e_node_center's first match — three runs failed
+        # tapping the keyboard key while the real button sat enabled
+        # and untouched. Filter the dump to the app's own node.
+        send_center() {
+            e2e_dump | python3 -c '
+import re, sys
+xml = sys.stdin.read()
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    if "package=\"com.connor.notes\"" not in tag:
+        continue
+    tm = re.search(r"text=\"([^\"]*)\"", tag)
+    if not tm or tm.group(1) != "Send":
+        continue
+    bm = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not bm:
+        continue
+    x1, y1, x2, y2 = map(int, bm.groups())
+    if x2 > x1 and y2 > y1:
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+else:
+    sys.exit(1)
+'
+        }
+        local sc sret
         for sret in 1 2 3; do
-            tap_text "Send"
+            sc=$(send_center) || fail "$label: in-pane Send button not found in the app window"
+            inp tap $sc
             sleep 2
             e2e_text_on_screen "E2E real text send" || break
         done
