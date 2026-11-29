@@ -159,7 +159,18 @@ run_pass() { # LABEL
     tap_text "Cancel"
     e2e_wait_gone "Message to Agent" 10 || fail "$label: Cancel did not close the text pane"
 
-    # 5b. (unfolded pass only) a REAL text send from the AVD: hold,
+    # 5. tap to record, tap to stop
+    # Belt and braces: if a permission dialog is still up, decline it.
+    if e2e_text_on_screen "record audio?"; then tap_text "Don't allow"; sleep 1; fi
+    e2e_wait_text "Send to Agent" 20 || fail "$label: snowflake button missing before recording step"
+    tap_text "Send to Agent"
+    e2e_wait_text "0:0" 15 || fail "$label: tap did not start recording (no elapsed timer)"
+    sleep 2
+    e2e_screenshot "$label-05-recording"
+    tap_text "Send to Agent"
+    e2e_wait_gone "0:0" 10 || fail "$label: second tap did not stop recording"
+    e2e_screenshot "$label-06-after-send"
+    # 6. (unfolded pass only) a REAL text send from the AVD: hold,
     # type, tap the in-pane Send. Delivery lands as a new Muse side
     # chat titled with the fixture note's title — verified outside
     # the AVD (the chat's arrival is the assertion; the AVD itself
@@ -199,17 +210,6 @@ run_pass() { # LABEL
         sleep 2
     fi
 
-    # 5. tap to record, tap to stop
-    # Belt and braces: if a permission dialog is still up, decline it.
-    if e2e_text_on_screen "record audio?"; then tap_text "Don't allow"; sleep 1; fi
-    e2e_wait_text "Send to Agent" 20 || fail "$label: snowflake button missing before recording step"
-    tap_text "Send to Agent"
-    e2e_wait_text "0:0" 15 || fail "$label: tap did not start recording (no elapsed timer)"
-    sleep 2
-    e2e_screenshot "$label-05-recording"
-    tap_text "Send to Agent"
-    e2e_wait_gone "0:0" 10 || fail "$label: second tap did not stop recording"
-    e2e_screenshot "$label-06-after-send"
     echo "notes send-to-agent [$label]: OK"
 }
 
