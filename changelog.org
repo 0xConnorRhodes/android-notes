@@ -1,5 +1,25 @@
 #+title: notes changelog
 
+* Send to Agent: editor button sits above the toolbar (v124)
+<2026-11-29 Sun>
+
+In edit mode the floating snowflake button sat on top of the
+editor's bottom toolbar, covering its right-end buttons (Connor's
+screenshot, folded portrait, samplelog.org). Fix: the editor
+measures its toolbar's height and the button is offset up by
+that height plus its usual 16dp bottom margin, so in edit mode
+it floats above the toolbar and never covers a toolbar button.
+The editor's 0.6 opacity fade is unchanged. The rendered and
+narrow views have no editor toolbar and keep the original
+bottom-right position.
+
+E2E: send-to-agent step 3 now asserts, in both postures, from
+the view hierarchy that the button's bounds do not intersect
+the toolbar's bounds (toolbar tagged editor_toolbar), that the
+toolbar's rightmost fully visible button is clickable and
+uncovered, and that a real tap on it does not hit the snowflake
+(no recording starts).
+
 * Send to Agent: no recording timer (v123)
 <2026-11-29 Sun>
 

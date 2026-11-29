@@ -8,15 +8,20 @@
 #      (content-desc), bottom-right; screenshot.
 #   2. Narrow view (long-press the headline): button present;
 #      screenshot; back to the document.
-#   3. Editor (Edit button): button present (faded variant);
-#      screenshot; close.
+#   3. Editor (Edit button): button present (faded variant), and
+#      ABOVE the editor toolbar: from the hierarchy, the button's
+#      bounds do not intersect the toolbar's bounds, and the
+#      toolbar's rightmost fully visible button is on screen,
+#      clickable, and uncovered (a real tap on it must not hit the
+#      snowflake and start a recording); screenshot; close.
 #   4. Hold the button ~1s: the text pane opens with the "Message to
 #      Agent" field and an in-pane Send button; screenshot; Cancel
 #      closes it.
-#   5. Tap the button: recording starts (elapsed timer 0:0x on
-#      screen, red state in the screenshot); a second tap stops it
-#      (the silent AVD clip is enqueued; delivery is NOT asserted
-#      here — the endpoint is verified server-side).
+#   5. Tap the button: recording starts (recording content-desc,
+#      red state in the screenshot; no timer exists by design); a
+#      second tap stops it (the silent AVD clip is enqueued;
+#      delivery is NOT asserted here — the endpoint is verified
+#      server-side).
 #
 # RECORD_AUDIO is pre-granted (pm grant) so the permission dialog
 # does not interpose; the permission request path is the standard
@@ -101,6 +106,61 @@ seed_note() {
     adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/$NAME.org'"
 }
 
+editor_toolbar_check() { # LABEL -> writes $E2E_OUT/<label>-rightmost.txt (label x y)
+    local label="$1" dumpf="$E2E_OUT/$1-editor-dump.xml"
+    e2e_dump > "$dumpf" || fail "$label: could not dump hierarchy in editor"
+    E2E_RIGHTMOST="$E2E_OUT/$label-rightmost.txt" python3 - "$dumpf" <<'PYEOF'
+import os, sys, xml.etree.ElementTree as ET
+labels = ["Undo","Redo","Insert headline","Unordered list","Ordered list","Outdent","Indent","Bold","Italic","Underline","Strikethrough","Code","Link","Insert hyperlink","Attach image","Insert date","Special Key","Check list","Duplicate lines","Delete lines","Insert snippet","Start new line","Quote"]
+root = ET.parse(sys.argv[1]).getroot()
+parent = {c: p for p in root.iter("node") for c in p}
+def bounds(n):
+    b = n.get("bounds") or ""
+    nums = [int(x) for x in b.replace("][", " ").replace("[", " ").replace("]", " ").split()]
+    return tuple(nums) if len(nums) == 4 else None
+def nz(b): return b and b[2] > b[0] and b[3] > b[1]
+def inter(a, b): return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
+def clickable_chain(n):
+    while n is not None:
+        if n.get("clickable") == "true": return True
+        n = parent.get(n)
+    return False
+nodes = list(root.iter("node"))
+rb = bounds(root)
+snow = None
+for n in nodes:
+    if n.get("content-desc") == "Send to Agent" and nz(bounds(n)):
+        snow = bounds(n); break
+if not snow: sys.exit("snowflake button node not found")
+toolbar = None
+for n in nodes:
+    if n.get("resource-id") == "editor_toolbar" and nz(bounds(n)):
+        toolbar = bounds(n); break
+btns = []
+for n in nodes:
+    lab = n.get("content-desc") or n.get("text") or ""
+    b = bounds(n)
+    if lab in labels and nz(b): btns.append((lab, b, n))
+if not toolbar:
+    if not btns: sys.exit("no toolbar nodes found (no editor_toolbar, no buttons)")
+    toolbar = (min(b[0] for _, b, _ in btns), min(b[1] for _, b, _ in btns), max(b[2] for _, b, _ in btns), max(b[3] for _, b, _ in btns))
+if inter(snow, toolbar):
+    sys.exit(f"FAIL: snowflake bounds {snow} intersect editor toolbar bounds {toolbar}")
+if snow[3] > toolbar[1]:
+    sys.exit(f"FAIL: snowflake bottom {snow[3]} is below toolbar top {toolbar[1]} (button not above toolbar)")
+fully = [(lab, b, n) for lab, b, n in btns if b[0] >= rb[0] and b[2] <= rb[2] and b[1] >= rb[1] and b[3] <= rb[3]]
+if not fully: sys.exit("no fully visible toolbar button found")
+lab, b, n = max(fully, key=lambda t: t[1][2])
+if inter(snow, b):
+    sys.exit(f"FAIL: rightmost toolbar button {lab} {b} is covered by snowflake {snow}")
+if not clickable_chain(n):
+    sys.exit(f"FAIL: rightmost toolbar button {lab} {b} has no clickable node/ancestor")
+cx, cy = (b[0] + b[2]) // 2, (b[1] + b[3]) // 2
+with open(os.environ["E2E_RIGHTMOST"], "w") as f: f.write(f"{lab}\t{cx}\t{cy}\n")
+print(f"editor toolbar check: snowflake={snow} toolbar={toolbar} rightmost={lab!r} bounds={b} centre=({cx},{cy}) clickable, uncovered")
+PYEOF
+}
+
 run_pass() { # LABEL
     local label="$1"
     seed_note
@@ -147,6 +207,20 @@ run_pass() { # LABEL
     tap_text "Edit"
     e2e_wait_text "Insert headline" 20 || fail "$label: editor did not open"
     e2e_assert_text "Send to Agent" || fail "$label: no snowflake button in editor"
+    # Above-the-toolbar check (see header): bounds must not
+    # intersect, and the rightmost toolbar button stays tappable.
+    editor_toolbar_check "$label" || fail "$label: snowflake overlaps the editor toolbar"
+    local rlab rx ry
+    IFS=$'\t' read -r rlab rx ry < "$E2E_OUT/$label-rightmost.txt"
+    inp tap "$rx" "$ry"
+    sleep 1
+    if e2e_text_on_screen "Recording, tap to stop and send to Agent"; then
+        fail "$label: tap on rightmost toolbar button ($rlab) hit the snowflake and started recording"
+    fi
+    # Dismiss any dialog/picker that button opened, then undo any
+    # text transform it applied, so the pass continues clean.
+    if ! e2e_text_on_screen "Insert headline"; then inp keyevent 4; sleep 1; fi
+    if e2e_text_on_screen "Insert headline"; then tap_text "Undo"; sleep 0.5; fi
     e2e_screenshot "$label-03-editor"
     tap_text "Close"
     e2e_wait_text "first body line about agent messages" 15 || fail "$label: back from editor failed"

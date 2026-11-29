@@ -65,6 +65,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -191,6 +192,12 @@ fun OrgEditor(
     // measured on the text area's outer Box; the double-tap anchor math
     // needs it to place a line at an absolute screen Y.
     var viewportWindowTop by remember { mutableStateOf(-1) }
+    // Measured height (px) of the editor toolbar, reported by the
+    // toolbar itself via onGloballyPositioned. The Send to Agent
+    // overlay lifts its button by exactly this height (plus its
+    // usual bottom margin) so the button sits above the toolbar
+    // and never covers a toolbar button.
+    var editorToolbarHeightPx by remember { mutableStateOf(0) }
     // Extra bottom padding grown on demand for an anchored open: a short
     // note's scroll range is only ~22px (the text area is min-height
     // filler), far less than the scroll an anchor can need, so the range
@@ -757,6 +764,7 @@ fun OrgEditor(
             }
             // The whole-bar switch: settings can hide the bar entirely.
             if (toolbar.visible) EditorToolbar(
+                modifier = Modifier.onGloballyPositioned { editorToolbarHeightPx = it.size.height },
                 config = toolbar,
                 canUndo = canUndo,
                 canRedo = canRedo,
@@ -790,6 +798,11 @@ fun OrgEditor(
                 capture(fieldValue.text, fieldValue.selection.start, fieldValue.selection.end)
             },
             faded = true,
+            bottomOffset = if (toolbar.visible) {
+                with(LocalDensity.current) { editorToolbarHeightPx.toDp() }
+            } else {
+                0.dp
+            },
         )
     }
     }
@@ -957,13 +970,14 @@ private fun EditorToolbar(
     onHyperlink: (() -> Unit)? = null,
     onAttachImage: (() -> Unit)? = null,
     attachBusy: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
         tonalElevation = 3.dp,
         shadowElevation = 6.dp,
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp).testTag("editor_toolbar"),
     ) {
         Row(
             modifier = Modifier

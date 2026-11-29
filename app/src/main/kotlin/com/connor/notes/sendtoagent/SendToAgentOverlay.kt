@@ -55,6 +55,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.connor.notes.R
@@ -89,12 +90,19 @@ private enum class SendMode { IDLE, RECORDING, TEXT }
  * as it was when Connor started the message. [faded] is the editor's
  * mode: the button renders at opacity 0.6 so the text under it (the
  * cursor's line sits at the bottom of the editor) stays readable.
+ * [bottomOffset] lifts the button by that much on top of its usual
+ * 16dp bottom margin: the editor passes its measured toolbar
+ * height, so in edit mode the button sits ABOVE the editor toolbar
+ * and never covers a toolbar button. Views without a toolbar (the
+ * rendered and narrow views) pass 0 and keep the original
+ * bottom-right position.
  * No embedded chat and no reply view: sends queue and leave silently.
  */
 @Composable
 fun SendToAgentOverlay(
     captureContext: () -> NoteSendContext,
     faded: Boolean = false,
+    bottomOffset: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -223,7 +231,9 @@ fun SendToAgentOverlay(
             label = "sendRingProgress",
         )
         Box(
-            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).size(72.dp),
+            modifier = Modifier.align(Alignment.BottomEnd)
+                .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + bottomOffset)
+                .size(72.dp),
             contentAlignment = Alignment.Center,
         ) {
             Canvas(Modifier.fillMaxSize()) {
