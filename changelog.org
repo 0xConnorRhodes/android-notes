@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* Send to Agent: long press while recording cancels the recording
+* Send to Agent: long press while recording cancels the recording (v128)
 <2026-11-29 Sun>
 
 The snowflake button's long press is now state dependent. While
