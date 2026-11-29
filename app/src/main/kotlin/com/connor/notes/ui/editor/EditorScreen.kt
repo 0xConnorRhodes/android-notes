@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.connor.notes.NotesApp
 import com.connor.notes.data.WritableDataSource
 import com.connor.notes.org.normalizeProjPrefix
+import com.connor.notes.sendtoagent.NoteSendContext
 import com.connor.notes.sync.FileDataSource
 import com.connor.notes.ui.resolveSource
 import kotlinx.coroutines.Dispatchers
@@ -144,6 +145,9 @@ fun EditorScreen(
                 // must show the stored form, not the raw buffer. The
                 // buffer itself is never rewritten while editing.
                 onClose(normalizeProjPrefix(latestText), line)
+            },
+            sendContext = { text, selStart, selEnd ->
+                NoteSendContext.forEditor(sourceArg, data.first, text, selStart, selEnd)
             },
             linkNotesDir = (src as? FileDataSource)?.let { app.notesDir },
             linkCurrentPath = (src as? FileDataSource)?.relativePath ?: "",

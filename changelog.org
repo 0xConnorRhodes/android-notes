@@ -1,5 +1,32 @@
 #+title: notes changelog
 
+* Send to Agent: snowflake button on every note view (v122)
+<2026-11-29 Sun>
+
+One floating snowflake button, bottom-right, in all three views of
+a note (rendered view, narrow view, editor). Voice first: a tap
+starts an in-app recording (red button, white expanding ring,
+elapsed timer), a second tap stops and sends. Holding the button
+(600 ms, with the movie player's expanding hold light) opens a
+text pane under a plain divider with its own Send button. In the
+editor the button fades to opacity 0.6 so the cursor's line under
+it stays readable. There is no embedded chat and no reply view:
+the message goes to a new Muse side chat (one per message) via
+POST to the configured agent endpoint on api.example.com.
+
+Context is captured at gesture start: the whole note in the
+rendered view; the narrowed section as focus with the full note
+along in the narrow view; in the editor, the selection when one
+exists, otherwise the cursor line with five lines either side.
+Sends queue on disk (WorkManager, network constraint, exponential
+backoff, 6 attempts, exactly one failure notification), each with
+a send id minted once at enqueue; the server dedupes on it, so a
+retried send never creates a second chat.
+
+E2E: new scenario send-to-agent (button in all three views, hold
+light to text pane, recording state) on the fold AVD. Unit tests:
+context capture + queue policy.
+
 * Double-tap to edit inside the Agenda reader pane (v121)
 <2026-11-29 Sun>
 

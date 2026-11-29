@@ -76,6 +76,19 @@ android {
             "ATTACH_KEY",
             forgeSecret("apiServerKey", """["api"]["serverKey"]""")
         )
+        // Send to Agent (snowflake button): POST to the configured agent endpoint on the api
+        // app, dedicated low-privilege token (sops api/agentSendToken),
+        // same pattern as the example voice token in the proxy app.
+        buildConfigField(
+            "String",
+            "AGENT_SEND_URL",
+            "\"https://agent.example.com\""
+        )
+        buildConfigField(
+            "String",
+            "AGENT_SEND_TOKEN",
+            forgeSecret("agentSendToken", """["api"]["agentSendToken"]""")
+        )
         // Content hash of the app source, passed by scripts/android-release as
         // -Papp.sourceHash. Baked into the APK so the release script can verify
         // the built APK matches the source it was invoked against (see

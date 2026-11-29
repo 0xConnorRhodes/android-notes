@@ -89,6 +89,8 @@ import com.connor.notes.org.expandAbbreviatedUrl
 import com.connor.notes.org.looksLikeOrgLink
 import com.connor.notes.org.relativeFileTarget
 import com.connor.notes.org.toPlainText
+import com.connor.notes.sendtoagent.NoteSendContext
+import com.connor.notes.sendtoagent.SendToAgentOverlay
 import com.connor.notes.ui.DocumentViewModel
 import com.connor.notes.ui.FilterData
 import com.connor.notes.ui.MovePickerDialog
@@ -585,6 +587,15 @@ fun DocumentScreen(
             onDismiss = { pendingCitation = null },
         )
     }
+
+    // Send to Agent: floating snowflake, bottom-right, over the
+    // rendered view. Context is the whole note (state.sourceText is
+    // kept in step with every edit).
+    SendToAgentOverlay(
+        captureContext = {
+            NoteSendContext.forDocument(vm.sourceArg, state.title, state.sourceText)
+        },
+    )
     }
 }
 

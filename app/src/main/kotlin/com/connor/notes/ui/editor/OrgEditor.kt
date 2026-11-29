@@ -81,6 +81,8 @@ import com.connor.notes.attach.AttachmentUploader
 import com.connor.notes.data.ToolbarButton
 import com.connor.notes.data.ToolbarConfig
 import com.connor.notes.org.charOffsetOfSourceLine
+import com.connor.notes.sendtoagent.NoteSendContext
+import com.connor.notes.sendtoagent.SendToAgentOverlay
 import com.connor.notes.org.sourceLineAtChar
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.NoteSearchOverlay
@@ -165,6 +167,10 @@ fun OrgEditor(
      *  Hosts pass the live prefs value so a settings change recomposes an
      *  already-open editor's bar immediately. */
     toolbar: ToolbarConfig = ToolbarConfig(),
+    /** Send to Agent (document editor only): builds the note context
+     *  from the live buffer text + selection at gesture start. Null
+     *  (narrow/capture editors) hides the snowflake button. */
+    sendContext: ((text: String, selectionStart: Int, selectionEnd: Int) -> NoteSendContext)? = null,
     modifier: Modifier = Modifier,
 ) {
     val colors = orgColors()
@@ -775,6 +781,16 @@ fun OrgEditor(
                 onStartNewLine = { above -> transform { startNewLine(it, above) } },
             )
         }
+    }
+    // Send to Agent snowflake over the editor, faded to opacity 0.6
+    // so the cursor's line under it stays readable.
+    sendContext?.let { capture ->
+        SendToAgentOverlay(
+            captureContext = {
+                capture(fieldValue.text, fieldValue.selection.start, fieldValue.selection.end)
+            },
+            faded = true,
+        )
     }
     }
 

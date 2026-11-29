@@ -59,6 +59,9 @@ import com.connor.notes.ui.document.subtreeSourceLineAt
 import androidx.lifecycle.viewModelScope
 import com.connor.notes.ui.document.OrgRenderSettings
 import com.connor.notes.ui.document.OrgSubtreeView
+import com.connor.notes.org.OrgSerializer
+import com.connor.notes.sendtoagent.NoteSendContext
+import com.connor.notes.sendtoagent.SendToAgentOverlay
 import com.connor.notes.ui.NoteSearchOverlay
 import com.connor.notes.ui.editor.OrgEditor
 import kotlinx.coroutines.launch
@@ -341,6 +344,21 @@ fun NarrowScreen(
             onDismiss = { scheduleFor = null },
         )
     }
+
+    // Send to Agent: floating snowflake, bottom-right, over the
+    // narrow view. Focus is the narrowed section; the full note
+    // (serialized from the live doc) rides along.
+    SendToAgentOverlay(
+        captureContext = {
+            NoteSendContext.forNarrow(
+                notePath = vm.sourceArg,
+                noteTitle = "",
+                fullText = state.doc?.let { OrgSerializer.serialize(it) } ?: "",
+                sectionText = state.section?.let { OrgSerializer.serializeSection(it) } ?: "",
+                sectionHeading = state.title,
+            )
+        },
+    )
     }
 }
 

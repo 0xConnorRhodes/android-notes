@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+# notes send-to-agent — the floating snowflake (Send to Agent) button
+# in all three views of a note, its hold-for-text pane, and its
+# tap-to-record state.
+#
+# Asserts, per posture:
+#   1. Rendered view: the "Send to Agent" button is on screen
+#      (content-desc), bottom-right; screenshot.
+#   2. Narrow view (long-press the headline): button present;
+#      screenshot; back to the document.
+#   3. Editor (Edit button): button present (faded variant);
+#      screenshot; close.
+#   4. Hold the button ~1s: the text pane opens with the "Message to
+#      Agent" field and an in-pane Send button; screenshot; Cancel
+#      closes it.
+#   5. Tap the button: recording starts (elapsed timer 0:0x on
+#      screen, red state in the screenshot); a second tap stops it
+#      (the silent AVD clip is enqueued; delivery is NOT asserted
+#      here — the endpoint is verified server-side).
+#
+# RECORD_AUDIO is pre-granted (pm grant) so the permission dialog
+# does not interpose; the permission request path is the standard
+# ActivityResult flow.
+#
+# Runs in both fold postures on the fold AVD; single pass on flat.
+#
+#   scripts/bin/android-e2e notes send-to-agent
+. "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
+PKG="${E2E_PKG:-com.connor.notes}"
+e2e_disable_app_sync "$PKG"
+NAME=zzsendagent
+
+fail() { echo "e2e: $1" >&2; exit 1; }
+
+posture() { adb_e shell cmd device_state print-state 2>/dev/null | head -1 | tr -dc '0-9'; }
+set_posture() { # fold|unfold
+    local want="$1" cur target attempt waited
+    [ -n "$(posture)" ] || return 0
+    target=0; [ "$want" = unfold ] && target=2
+    for attempt in 1 2 3 4 5; do
+        cur="$(posture)"
+        if [ "$cur" != "$target" ]; then
+            if [ "$want" = fold ]; then adb_e emu fold >/dev/null 2>&1; else adb_e emu unfold >/dev/null 2>&1; fi
+        fi
+        waited=0
+        while [ "$(posture)" != "$target" ] && [ "$waited" -lt 30 ]; do sleep 1; waited=$((waited+1)); done
+        [ "$(posture)" = "$target" ] && { sleep 3; return 0; }
+        sleep 3
+    done
+    echo "e2e: posture never became $want" >&2
+    return 1
+}
+
+notes_display() {
+    adb_e shell dumpsys activity activities 2>/dev/null | tr -d '\r' \
+        | python3 -c '
+import re, sys
+for block in sys.stdin.read().split("Task{"):
+    if "com.connor.notes" in block:
+        m = re.search(r"displayId=(\d+)", block)
+        if m:
+            print(m.group(1)); break
+'
+}
+INP_D=0
+inp() { adb_e shell input -d "$INP_D" "$@"; }
+tap_text() {
+    local center i
+    for i in 1 2 3 4 5 6 7 8; do
+        if center=$(e2e_node_center "$1" 2>/dev/null); then
+            inp tap $center
+            sleep 0.7
+            return 0
+        fi
+        sleep 1
+    done
+    echo "e2e: node not found after retries: $1" >&2
+    return 1
+}
+hold_node() { # TARGET MS — long-press via a stationary swipe
+    local center x y
+    center=$(e2e_node_center "$1") || fail "hold target not found: $1"
+    read -r x y <<< "$center"
+    inp swipe "$x" "$y" "$x" "$y" "$2"
+}
+
+seed_note() {
+    local tmp b64 i
+    tmp=$(mktemp)
+    {
+        printf '#+title: Send Agent Fixture\n\n'
+        printf '* zzsend section\n\n'
+        printf 'first body line about agent messages\n\n'
+        for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf 'filler line %s for scroll room\n\n' "$i"; done
+        printf 'last body line\n'
+    } > "$tmp"
+    b64=$(base64 -w0 "$tmp")
+    rm -f "$tmp"
+    adb_e shell "run-as $PKG mkdir -p files/notes"
+    adb_e shell "run-as $PKG sh -c 'echo $b64 | base64 -d > files/notes/$NAME.org'"
+}
+
+run_pass() { # LABEL
+    local label="$1"
+    seed_note
+    adb_e shell am force-stop "$PKG"
+    e2e_launch "$PKG"
+    adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+    local li
+    for li in 1 2 3; do
+        e2e_wait_text "New note" 40 && break
+        [ "$li" = 3 ] && fail "$label: app never came to the foreground"
+        e2e_launch "$PKG"
+    done
+    INP_D="$(notes_display)"; INP_D="${INP_D:-0}"
+    sleep 1
+
+    tap_text "Search"
+    e2e_wait_text "Search notes" 15
+    sleep 0.5
+    inp text "$NAME"
+    e2e_wait_text "$NAME" 15
+    tap_text "$NAME"
+    e2e_wait_text "first body line about agent messages" 20
+
+    # 1. rendered view
+    e2e_assert_text "Send to Agent" || fail "$label: no snowflake button in rendered view"
+    e2e_screenshot "$label-01-view"
+
+    # 2. narrow view (long-press the headline)
+    hold_node "* zzsend section" 900
+    sleep 1.5
+    e2e_assert_text "Send to Agent" || fail "$label: no snowflake button in narrow view"
+    e2e_screenshot "$label-02-narrow"
+    inp keyevent 4
+    sleep 1.5
+    e2e_wait_text "first body line about agent messages" 15 || fail "$label: back from narrow failed"
+
+    # 3. editor
+    tap_text "Edit"
+    e2e_wait_text "Insert headline" 20 || fail "$label: editor did not open"
+    e2e_assert_text "Send to Agent" || fail "$label: no snowflake button in editor"
+    e2e_screenshot "$label-03-editor"
+    tap_text "Close"
+    e2e_wait_text "first body line about agent messages" 15 || fail "$label: back from editor failed"
+
+    # 4. hold for text
+    hold_node "Send to Agent" 1100
+    e2e_wait_text "Message to Agent" 15 || fail "$label: hold did not open the text pane"
+    e2e_assert_text "Send" || fail "$label: text pane has no Send button"
+    e2e_screenshot "$label-04-textpane"
+    tap_text "Cancel"
+    e2e_wait_gone "Message to Agent" 10 || fail "$label: Cancel did not close the text pane"
+
+    # 5. tap to record, tap to stop
+    tap_text "Send to Agent"
+    e2e_wait_text "0:0" 15 || fail "$label: tap did not start recording (no elapsed timer)"
+    sleep 2
+    e2e_screenshot "$label-05-recording"
+    tap_text "Send to Agent"
+    e2e_wait_gone "0:0" 10 || fail "$label: second tap did not stop recording"
+    e2e_screenshot "$label-06-after-send"
+    echo "notes send-to-agent [$label]: OK"
+}
+
+AVD_NAME=$(adb_e emu avd name 2>/dev/null | head -1 | tr -d '\r')
+case "$AVD_NAME" in
+    *fold*|*Fold*)
+        set_posture fold
+        run_pass folded
+        set_posture unfold
+        run_pass unfolded
+        ;;
+    *)
+        run_pass flat
+        ;;
+esac
+
+echo "notes send-to-agent: OK"
