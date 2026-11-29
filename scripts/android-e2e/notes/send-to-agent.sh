@@ -183,7 +183,10 @@ run_pass() { # LABEL
             sleep 0.5
         done
         [ "$typed" = 1 ] || fail "$label: could not type the send text into the pane (AVD IME dropping characters)"
+        e2e_screenshot "$label-04b-presend"
         tap_text "Send"
+        sleep 1
+        e2e_screenshot "$label-04c-postsend"
         e2e_wait_gone "Message to Agent" 15 || fail "$label: Send did not close the text pane"
         # If the IME is still up it hides the button from the dump
         # (the next tap_text cannot find the node); a blind BACK is
