@@ -110,13 +110,13 @@ editor_toolbar_check() { # LABEL -> writes $E2E_OUT/<label>-rightmost.txt (label
     local label="$1" dumpf="$E2E_OUT/$1-editor-dump.xml"
     e2e_dump > "$dumpf" || fail "$label: could not dump hierarchy in editor"
     E2E_RIGHTMOST="$E2E_OUT/$label-rightmost.txt" python3 - "$dumpf" <<'PYEOF'
-import os, sys, xml.etree.ElementTree as ET
+import os, re, sys, xml.etree.ElementTree as ET
 labels = ["Undo","Redo","Insert headline","Unordered list","Ordered list","Outdent","Indent","Bold","Italic","Underline","Strikethrough","Code","Link","Insert hyperlink","Attach image","Insert date","Special Key","Check list","Duplicate lines","Delete lines","Insert snippet","Start new line","Quote"]
 root = ET.parse(sys.argv[1]).getroot()
 parent = {c: p for p in root.iter("node") for c in p}
 def bounds(n):
     b = n.get("bounds") or ""
-    nums = [int(x) for x in b.replace("][", " ").replace("[", " ").replace("]", " ").split()]
+    nums = [int(x) for x in re.findall(r"-?\d+", b)]
     return tuple(nums) if len(nums) == 4 else None
 def nz(b): return b and b[2] > b[0] and b[3] > b[1]
 def inter(a, b): return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
@@ -126,7 +126,7 @@ def clickable_chain(n):
         n = parent.get(n)
     return False
 nodes = list(root.iter("node"))
-rb = bounds(root)
+rb = next((bounds(n) for n in nodes if nz(bounds(n))), (0, 0, 10 ** 9, 10 ** 9))
 snow = None
 for n in nodes:
     if n.get("content-desc") == "Send to Agent" and nz(bounds(n)):
@@ -140,7 +140,14 @@ btns = []
 for n in nodes:
     lab = n.get("content-desc") or n.get("text") or ""
     b = bounds(n)
-    if lab in labels and nz(b): btns.append((lab, b, n))
+    if lab in labels and nz(b):
+        # The label node is the icon glyph; the tappable button is
+        # its clickable ancestor, whose bounds are the real button
+        # bounds (icon glyphs are narrower and offset).
+        m = n
+        while m is not None and m.get("clickable") != "true":
+            m = parent.get(m)
+        btns.append((lab, bounds(m) if m is not None and nz(bounds(m)) else b, n))
 if not toolbar:
     if not btns: sys.exit("no toolbar nodes found (no editor_toolbar, no buttons)")
     toolbar = (min(b[0] for _, b, _ in btns), min(b[1] for _, b, _ in btns), max(b[2] for _, b, _ in btns), max(b[3] for _, b, _ in btns))
