@@ -161,12 +161,12 @@ wait_home_try() { # like wait_home but returns status instead of exiting
 }
 open_editor() {
     adb_e shell am force-stop "$PKG"
-    e2e_launch "$PKG"
+    e2e_launch "$PKG/.MainActivity"
     if ! wait_home_try; then
         # One relaunch retry: a launch right after a posture change can
         # land on a stale window and never reach the home list.
         adb_e shell am force-stop "$PKG"
-        e2e_launch "$PKG"
+        e2e_launch "$PKG/.MainActivity"
         wait_home_try || { echo "e2e: home screen never appeared" >&2; exit 1; }
     fi
     sleep 1
@@ -240,7 +240,7 @@ fill_dialog() { # URL DESCRIPTION_OR_EMPTY
 }
 
 adb_e shell am force-stop "$PKG"
-e2e_launch "$PKG"
+e2e_launch "$PKG/.MainActivity"
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 wait_home
 seed "$SRC" "* Hyperlink source
