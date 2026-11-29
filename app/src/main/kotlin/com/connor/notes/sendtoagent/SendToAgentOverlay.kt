@@ -67,9 +67,6 @@ import java.io.File
  *  (same cap as the the assistant proxy app recorder). */
 const val MAX_RECORD_MS = 600_000
 
-/** Hold time that opens the text pane instead of recording. */
-const val HOLD_TO_TEXT_MS = 600L
-
 /** Recording button background (the Muse voice apps' red). */
 val SendRecordingRed = Color(0xFF8E1F1F)
 
@@ -80,6 +77,8 @@ private enum class SendMode { IDLE, RECORDING, TEXT }
  *
  * Gestures: tap starts a voice recording (tap again stops and sends;
  * the button turns red with a white expanding ring while recording).
+ * A long press while recording cancels instead: the clip is
+ * discarded (see [recordingReleaseAction]) and nothing is queued.
  * Holding the button grows a white hold-light at the fingertip (the
  * movie player's hold glow: radial gradient swelling 30dp to 54dp,
  * alpha 0.12 to 0.67, centre dot alpha 0.25 to 0.85 at 2.5dp); a hold
@@ -289,7 +288,13 @@ fun SendToAgentOverlay(
                         detectTapGestures(
                             onPress = {
                                 if (mode == SendMode.RECORDING) {
-                                    if (tryAwaitRelease()) stopRecording(send = true)
+                                    val recT0 = System.currentTimeMillis()
+                                    if (!tryAwaitRelease()) return@detectTapGestures
+                                    // One gesture, one outcome: a long press
+                                    // cancels (discard, no queue entry), a tap
+                                    // stops and sends. Decided once, here.
+                                    val action = recordingReleaseAction(System.currentTimeMillis() - recT0)
+                                    stopRecording(send = action.send)
                                     return@detectTapGestures
                                 }
                                 val t0 = System.currentTimeMillis()
@@ -304,7 +309,7 @@ fun SendToAgentOverlay(
                                 val held = System.currentTimeMillis() - t0
                                 holdProgress = 0f
                                 if (!released) return@detectTapGestures
-                                if (held >= HOLD_TO_TEXT_MS) {
+                                if (idleReleaseAction(held) == IdleReleaseAction.OPEN_TEXT) {
                                     captured = captureContext()
                                     draft = ""
                                     mode = SendMode.TEXT

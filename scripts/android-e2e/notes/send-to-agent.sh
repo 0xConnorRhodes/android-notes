@@ -22,6 +22,10 @@
 #      second tap stops it (the silent AVD clip is enqueued;
 #      delivery is NOT asserted here — the endpoint is verified
 #      server-side).
+#   6. Cancel: start another recording, long-press the button:
+#      recording ends, the button is back to idle, no temp audio
+#      file remains in cache, and the on-disk send queue does not
+#      grow (no queue entry, so nothing can reach the endpoint).
 #
 # RECORD_AUDIO is pre-granted (pm grant) so the permission dialog
 # does not interpose; the permission request path is the standard
@@ -255,6 +259,26 @@ run_pass() { # LABEL
     tap_text "Recording, tap to stop and send to Agent"
     e2e_wait_gone "Recording, tap to stop and send to Agent" 10 || fail "$label: second tap did not stop recording"
     e2e_screenshot "$label-06-after-send"
+
+    # 5b. long-press while recording cancels and discards
+    send_queue_count() { adb_e shell "run-as $PKG ls files/agent_send" 2>/dev/null | tr -d '\r' | grep -c . || true; }
+    temp_rec_count() { adb_e shell "run-as $PKG ls cache" 2>/dev/null | tr -d '\r' | grep -c 'agent_send_rec_' || true; }
+    local queue_before queue_after
+    queue_before=$(send_queue_count)
+    tap_text "Send to Agent"
+    e2e_wait_text "Recording, tap to stop and send to Agent" 15 || fail "$label: tap did not start recording for the cancel step"
+    sleep 2
+    e2e_screenshot "$label-07-cancel-recording"
+    hold_node "Recording, tap to stop and send to Agent" 1100
+    e2e_wait_gone "Recording, tap to stop and send to Agent" 10 || fail "$label: long-press did not cancel recording"
+    e2e_wait_text "Send to Agent" 10 || fail "$label: button not back to idle after cancel"
+    e2e_screenshot "$label-08-after-cancel"
+    sleep 1
+    [ "$(temp_rec_count)" = 0 ] || fail "$label: cancelled recording left a temp audio file in cache"
+    queue_after=$(send_queue_count)
+    # The step-5 entry may drain (upload deletes it), so the queue may
+    # shrink; it must never grow from a cancel.
+    [ "$queue_after" -le "$queue_before" ] || fail "$label: cancel created a send-queue entry (before=$queue_before after=$queue_after)"
     # 6. (unfolded pass only) a REAL text send from the AVD: hold,
     # type, tap the in-pane Send. Delivery lands as a new Muse side
     # chat titled with the fixture note's title — verified outside

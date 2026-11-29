@@ -1,5 +1,19 @@
 #+title: notes changelog
 
+* Send to Agent: long press while recording cancels the recording
+<2026-11-29 Sun>
+
+The snowflake button's long press is now state dependent. While
+idle it still opens the text pane, as before. While a recording
+is in progress, holding the button for 600ms cancels the
+recording instead: recording stops, the temp audio file is
+deleted, no send-queue entry is created, nothing is uploaded,
+and no failure notification is shown. The button returns to
+idle, ready for a fresh tap to record or a hold for the text
+pane. A tap while recording still stops and sends, the 10
+minute cap still auto-stops and sends, and a cancelling long
+press never also fires the tap action on release.
+
 * VISIBILITY property: a heading with :VISIBILITY: folded starts folded (v127)
 <2026-11-29 Sun>
 
