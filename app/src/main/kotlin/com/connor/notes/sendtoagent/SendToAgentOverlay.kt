@@ -49,8 +49,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -79,6 +81,10 @@ private enum class SendMode { IDLE, RECORDING, TEXT }
  * the button turns red with a white expanding ring while recording).
  * A long press while recording cancels instead: the clip is
  * discarded (see [recordingReleaseAction]) and nothing is queued.
+ * Haptics: one tick when recording starts and one when a tap
+ * sends; crossing the 600ms hold threshold while recording
+ * fires a double tick at that moment (see [CancelArmTracker]),
+ * so the finger knows releasing now will cancel.
  * Holding the button grows a white hold-light at the fingertip (the
  * movie player's hold glow: radial gradient swelling 30dp to 54dp,
  * alpha 0.12 to 0.67, centre dot alpha 0.25 to 0.85 at 2.5dp); a hold
@@ -107,6 +113,13 @@ fun SendToAgentOverlay(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+
+    fun tick() = haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+
+    fun doubleTick() {
+        scope.launch { tick(); delay(70); tick() }
+    }
     var mode by remember { mutableStateOf(SendMode.IDLE) }
     var captured by remember { mutableStateOf<NoteSendContext?>(null) }
     var holdProgress by remember { mutableFloatStateOf(0f) }
@@ -157,6 +170,8 @@ fun SendToAgentOverlay(
         recorder = rec
         recordFile = file
         mode = SendMode.RECORDING
+        // One tick at the moment recording actually starts.
+        if (idleReleaseHaptic(IdleReleaseAction.START_RECORDING) == SendHapticSignal.START) tick()
     }
     val startRef = rememberUpdatedState { startRecording() }
 
@@ -289,12 +304,25 @@ fun SendToAgentOverlay(
                             onPress = {
                                 if (mode == SendMode.RECORDING) {
                                     val recT0 = System.currentTimeMillis()
-                                    if (!tryAwaitRelease()) return@detectTapGestures
+                                    // Poll the arm tracker while held: the
+                                    // double tick fires at the 600ms
+                                    // threshold, before release, once.
+                                    val armTracker = CancelArmTracker()
+                                    val armJob = scope.launch {
+                                        while (true) {
+                                            if (armTracker.poll(System.currentTimeMillis() - recT0) == SendHapticSignal.CANCEL_ARMED) doubleTick()
+                                            delay(16)
+                                        }
+                                    }
+                                    val released = tryAwaitRelease()
+                                    armJob.cancel()
+                                    if (!released) return@detectTapGestures
                                     // One gesture, one outcome: a long press
                                     // cancels (discard, no queue entry), a tap
                                     // stops and sends. Decided once, here.
                                     val action = recordingReleaseAction(System.currentTimeMillis() - recT0)
                                     stopRecording(send = action.send)
+                                    if (recordingReleaseHaptic(action) == SendHapticSignal.SEND) tick()
                                     return@detectTapGestures
                                 }
                                 val t0 = System.currentTimeMillis()

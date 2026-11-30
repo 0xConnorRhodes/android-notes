@@ -1,5 +1,23 @@
 #+title: notes changelog
 
+* Send to Agent: haptic feedback for the button gestures (v129)
+<2026-11-30 Mon>
+
+The snowflake button now talks back. Starting a recording
+fires one haptic tick, and tapping again to stop and send
+fires one tick. Holding while recording fires a double tick
+at the moment the hold crosses the 600ms cancel threshold,
+while the button is still held, so the finger knows that
+releasing now will cancel before it lets go. The double
+fires exactly once per hold. The cancel itself still
+executes on release, exactly as in v128, and the idle hold
+that opens the text pane is unchanged. Haptics use the
+app's existing LocalHapticFeedback LongPress tick; the
+double is two ticks in quick succession. The signal timing
+is modeled in SendGesture.kt (SendHapticSignal and
+CancelArmTracker) and covered by unit tests. The haptic
+output itself cannot be asserted in e2e.
+
 * Send to Agent: long press while recording cancels the recording (v128)
 <2026-11-29 Sun>
 
