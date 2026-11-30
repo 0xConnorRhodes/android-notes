@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -35,6 +36,12 @@ class NotesApp : Application() {
      *  .org files here; they persist across restarts, so the list survives even
      *  when the device is offline or the engine is mid-bootstrap. */
     lateinit var notesDir: File
+        private set
+
+    /** The home list's note tree: the last settled snapshot first, then the
+     *  directory. Loading starts here, before any Activity composes, so the
+     *  cached tree is normally in memory by the first frame (see NotesTree). */
+    lateinit var notesTree: com.connor.notes.sync.NotesTree
         private set
 
     /** The CouchDB sync engine. Created eagerly; starts its longpoll loop on
@@ -90,6 +97,13 @@ class NotesApp : Application() {
         // Local notes dir is cheap to create and must exist before the home
         // screen tries to list it — do it on the main thread, up front.
         notesDir = File(filesDir, "notes").apply { mkdirs() }
+        notesTree = com.connor.notes.sync.NotesTree(
+            dir = notesDir,
+            snapshotFile = File(filesDir, "notes-tree.snapshot"),
+            scope = scope,
+            lastOpened = preferences.flow.map { it.lastOpened },
+        )
+        notesTree.loadAsync()
 
         // Telemetry + crash capture first, so even an early crash is logged.
         Telemetry.init(this)
@@ -105,6 +119,11 @@ class NotesApp : Application() {
             // SyncWorker) no-op on it.
             Log.i(TAG, "sync disabled by e2e opt-out marker")
         } else {
+            // E2E hold marker (e2e builds only): the engine starts but pulls
+            // nothing until the scenario releases it. See SyncHold.
+            if (BuildConfig.E2E && com.connor.notes.sync.SyncHold.markerPresent(filesDir)) {
+                com.connor.notes.sync.SyncHold.engage()
+            }
             scope.launch {
                 try {
                     val s = CouchSync.create(notesDir, CouchSyncConfig.default)

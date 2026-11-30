@@ -56,8 +56,21 @@ data class SyncSnapshot(
     val lastError: String? = null,
 )
 
-data class NoteEntry(val path: String, val file: File, val modified: Long, val size: Long) {
+data class NoteEntry(
+    val path: String,
+    val file: File,
+    val modified: Long,
+    val size: Long,
+    /** When the note was last opened from the home list (epoch millis), 0 if
+     *  never. Set by [NotesTree] from the recency prefs; a plain [listOrgFiles]
+     *  listing leaves it 0. */
+    val opened: Long = 0L,
+) {
     val displayName: String get() = path.substringAfterLast('/').removeSuffix(".org")
+
+    /** The home list's default order: most recently opened, and by file mtime
+     *  for notes never opened from the list. */
+    val sortKey: Long get() = if (opened > 0L) opened else modified
 }
 
 class CouchSync internal constructor(
@@ -135,6 +148,7 @@ class CouchSync internal constructor(
         emit(status = SyncStatus.syncing)
         scope.launch {
             try {
+                SyncHold.awaitOpen()
                 bootstrapIfNeeded()
                 catchUp()
                 reconcileIfNeeded()
@@ -312,6 +326,9 @@ class CouchSync internal constructor(
     }
 
     private suspend fun applyChanges(result: ChangesResult) {
+        // Held here, after the fetch and before the write, so an e2e hold
+        // taken while a longpoll is in the air still keeps the batch off disk.
+        SyncHold.awaitOpen()
         for (entry in result.results) {
             val doc = entry.doc
             if (doc == null) {
@@ -331,6 +348,21 @@ class CouchSync internal constructor(
     private suspend fun applyRemote(doc: NoteDoc, deferIfDirty: Boolean) {
         val path = doc.path
         if (path.isEmpty()) return
+        // A change older than what this device already holds for the same
+        // doc: its own push built on it (a 409 merge). It arrives when a pull
+        // was fetched before that push and applied after, or was deferred for
+        // the dirty path. Writing it would roll the file back to the
+        // pre-merge server copy and drop the edit from disk and from the
+        // open view until the push echoes back. Revisions on one branch
+        // count up, so a lower generation is always behind us.
+        val held = state[path]
+        if (held != null && held.id == doc.id &&
+            generation(doc.rev) >= 0 && generation(held.rev) >= 0 &&
+            generation(doc.rev) < generation(held.rev)
+        ) {
+            Log.i(TAG, "skipping stale change for $path (${doc.rev} is behind ${held.rev})")
+            return
+        }
         // Soft-delete tombstone (the desktop sync daemon writes `deleted:true` instead of a
         // true CouchDB _delete). Honor it as a remote delete instead of writing
         // the empty content to disk — otherwise the note resurfaces as an empty
@@ -367,10 +399,16 @@ class CouchSync internal constructor(
                 preserveEditInTombstone(st.id, st.rev, path, content)
                 writeConflictSnapshot(path, content, "remote-deleted")
             }
+            // Forget the sync state before the file goes and before any open
+            // view is told: FileDataSource.content() restores an emptied file
+            // from the state's ancestor, and a reader landing between the
+            // delete and the forget would write the deleted note back to disk.
+            state.forget(path)
             local.delete()
             _remoteFileChanges.tryEmit(path)
+        } else {
+            state.forget(path)
         }
-        state.forget(path)
         refreshNoteCount()
     }
 
@@ -646,6 +684,12 @@ class CouchSync internal constructor(
                 writeConflictSnapshot(path, remote.content, "theirs")
                 Log.i(TAG, "merge conflict in $path — markers written, remote snapshot saved")
             }
+            if (merged.content != content) {
+                // The file now holds more than the local edit: the server's
+                // side came in through the 409. An open view still shows only
+                // its own edit, so send the same signal the pull path uses.
+                _remoteFileChanges.tryEmit(path)
+            }
             val mergedHash = sha256Hex(merged.content)
             val committed = client.put(st.id, remote.rev, path, merged.content, mergedHash)
             state.updateById(st.id, path, committed.rev, mergedHash, merged.content)
@@ -711,6 +755,9 @@ class CouchSync internal constructor(
             deferredRemote[path] = deferred
         }
     }
+
+    /** The generation part of a CouchDB revision ("7-abc" → 7), or -1. */
+    private fun generation(rev: String): Long = rev.substringBefore('-').toLongOrNull() ?: -1L
 
     private suspend fun writeConflictSnapshot(path: String, content: String, suffix: String) {
         val ts = Instant.now().toString().replace(":", "-").replace(".", "-")

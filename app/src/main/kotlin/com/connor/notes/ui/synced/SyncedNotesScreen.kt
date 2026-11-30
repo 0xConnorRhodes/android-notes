@@ -47,6 +47,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -56,7 +57,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,13 +70,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.connor.notes.NotesApp
-import com.connor.notes.data.PreferencesData
 import com.connor.notes.sync.NoteEntry
 import com.connor.notes.sync.SyncSnapshot
 import com.connor.notes.sync.listOrgFiles
 import com.connor.notes.ui.NoteRow
 import com.connor.notes.ui.SearchCreateButton
 import com.connor.notes.ui.SearchCreateRow
+import com.connor.notes.ui.childFolders
+import com.connor.notes.ui.directNotes
 import com.connor.notes.ui.candidateFilename
 import com.connor.notes.ui.createNoteFromSearch
 import com.connor.notes.ui.showCreateFromSearch
@@ -89,6 +90,8 @@ import com.connor.notes.ui.performRenameMove
 import com.connor.notes.ui.pullToSearch
 import com.connor.notes.ui.renameMoveConfirmation
 import com.connor.notes.ui.rememberPullToSearchState
+import com.connor.notes.ui.parentFolder
+import com.connor.notes.ui.subtreeNotes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -101,12 +104,13 @@ import java.util.Locale
  *  open a note, create a new one, or search/filter the list by filename. This
  *  is the launch screen — the whole app is oriented around synced notes.
  *
- *  The list is read straight off disk ([NotesApp.notesDir]) so it appears
- *  instantly on launch and survives offline restarts — it does NOT wait for
- *  the (async) sync engine to finish bootstrapping. Sync status / manual
- *  refresh are intentionally absent here (sync runs automatically in the
- *  background); the toolbar instead exposes a filename search, which is also
- *  triggered by pulling down at the top of the list.
+ *  The list is [NotesApp.notesTree]: the last settled tree, read from a
+ *  snapshot before the first frame, then the notes directory itself once it
+ *  has been walked. Neither waits for the (async) sync engine, and a pull
+ *  landing later re-lists in place (same folder, same scroll). Sync status /
+ *  manual refresh are intentionally absent here (sync runs automatically in
+ *  the background); the toolbar instead exposes a filename search, which is
+ *  also triggered by pulling down at the top of the list.
  *
  *  The list is organised into folders derived from the note paths (e.g. a
  *  note at `s/mynote.org` lives in folder `s`). Folders are shown first,
@@ -147,9 +151,9 @@ fun SyncedNotesScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var currentFolder by rememberSaveable { mutableStateOf("") }
     val searchFocus = remember { FocusRequester() }
-    // Owned here (not inside NotesList) so the create-from-search FAB can
-    // check the candidate filename against every existing note path.
-    val notes = remember { mutableStateListOf<NoteEntry>() }
+    // The tree lives in app.notesTree; read here so the create-from-search
+    // button can check the candidate filename against every note path.
+    val notes by app.notesTree.entries.collectAsState()
 
     // Launcher quick-action "New note" → pop the create dialog once.
     LaunchedEffect(autoCreate) {
@@ -323,7 +327,6 @@ fun SyncedNotesScreen(
     ) { padding ->
         NotesList(
             app = app,
-            notes = notes,
             query = if (searchOpen) query else "",
             currentFolder = currentFolder,
             onFolderChange = { currentFolder = it },
@@ -384,7 +387,6 @@ fun SyncedNotesScreen(
 @Composable
 private fun NotesList(
     app: NotesApp,
-    notes: SnapshotStateList<NoteEntry>,
     query: String,
     currentFolder: String,
     onFolderChange: (String) -> Unit,
@@ -396,16 +398,21 @@ private fun NotesList(
     dataVersion: Int,
     modifier: Modifier = Modifier,
 ) {
-    val scope = rememberCoroutineScope()
     var lastTopPath by remember { mutableStateOf<String?>(null) }
     val df = remember { SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()) }
 
-    // Last-opened timestamps (path -> epoch millis) drive the default sort.
-    val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
-    val lastOpened = prefs.lastOpened
+    // The tree: the last settled snapshot at once, then the directory. The
+    // store only re-emits when a listing differs from what is on screen.
+    val notes by app.notesTree.entries.collectAsState()
+    // False until a real listing has landed in this process. Until then an
+    // empty tree means "not listed yet", never "no notes".
+    val fresh by app.notesTree.fresh.collectAsState()
 
-    // Observe sync attachment so the list recomposes once the engine is ready
-    // (app.sync is a plain var — reading it alone wouldn't trigger it).
+    // Re-list whenever the sync engine reports a cycle (a pull wrote or
+    // removed files, a local save queued a push), on resume, and after a
+    // local rename/move ([dataVersion] bumps even when no sync engine is
+    // attached, e.g. under the e2e opt-out). app.sync is a plain var, so
+    // syncReady is what makes the engine's snapshot observable once attached.
     val syncReady by app.syncReady.collectAsState()
     val sync = if (syncReady) app.sync else null
     val snapshotFlow = remember(sync) {
@@ -413,25 +420,19 @@ private fun NotesList(
     }
     val snapshot by snapshotFlow.collectAsState()
 
-    suspend fun reload() {
-        val listed = withContext(Dispatchers.IO) { listOrgFiles(app.notesDir) }
-        notes.clear(); notes.addAll(listed)
-        val top = listed.firstOrNull()?.path
+    LaunchedEffect(snapshot) { app.notesTree.refresh() }
+    LaunchedEffect(dataVersion) { if (dataVersion > 0) app.notesTree.refresh() }
+    LifecycleResumeEffect(Unit) {
+        app.notesTree.refresh()
+        onPauseOrDispose {}
+    }
+    // Launcher quick actions follow the top note.
+    LaunchedEffect(notes) {
+        val top = notes.firstOrNull()?.path
         if (top != lastTopPath) {
             lastTopPath = top
             runCatching { QuickActions.publish(app) }
         }
-    }
-
-    // Initial disk read + refresh whenever a sync cycle completes, on resume,
-    // and after a local rename/move ([dataVersion] bumps even when no sync
-    // engine is attached, e.g. under the e2e opt-out).
-    LaunchedEffect(Unit) { reload() }
-    LaunchedEffect(snapshot) { reload() }
-    LaunchedEffect(dataVersion) { if (dataVersion > 0) reload() }
-    LifecycleResumeEffect(Unit) {
-        scope.launch { reload() }
-        onPauseOrDispose {}
     }
 
     val q = query.trim()
@@ -443,7 +444,7 @@ private fun NotesList(
     val searchMatches: List<NoteEntry> = if (searching) {
         subtreeNotes(notes, currentFolder)
             .filter { it.path.contains(q, ignoreCase = true) }
-            .sortedByDescending { lastOpened[it.path] ?: it.modified }
+            .sortedByDescending { it.sortKey }
     } else emptyList()
 
     // Browsing: folders first (alphabetical), then the notes that live directly
@@ -451,8 +452,23 @@ private fun NotesList(
     val folders: List<String> = if (!searching) childFolders(notes, currentFolder) else emptyList()
     val hereNotes: List<NoteEntry> = if (!searching) {
         directNotes(notes, currentFolder)
-            .sortedByDescending { lastOpened[it.path] ?: it.modified }
+            .sortedByDescending { it.sortKey }
     } else emptyList()
+
+    // Nothing to show. Shown only once a listing has landed this process:
+    // before that the tree is merely not read yet, so the area stays blank
+    // (one walk on a first launch) instead of flashing the empty state.
+    val empty = (searching && searchMatches.isEmpty()) ||
+        (!searching && folders.isEmpty() && hereNotes.isEmpty())
+
+    if (com.connor.notes.BuildConfig.E2E) {
+        // Cold-start evidence for the cold-start-cache scenario: one line per
+        // composition of the list body, so "the empty state was never
+        // composed over a populated cache" is assertable from logcat.
+        SideEffect {
+            android.util.Log.d("NotesHomePaint", "list fresh=$fresh empty=$empty rows=${notes.size}")
+        }
+    }
 
     // Pulling down at the top of the list opens the search field — same
     // gesture + search-pill affordance as the note views (ui/PullToSearch).
@@ -465,9 +481,7 @@ private fun NotesList(
                 translationY = pullSearch.fraction * 64.dp.toPx()
             },
         ) {
-            if ((searching && searchMatches.isEmpty()) ||
-                (!searching && folders.isEmpty() && hereNotes.isEmpty())
-            ) {
+            if (empty && fresh) {
                 Column(
                     modifier = Modifier.fillMaxSize().padding(24.dp),
                     verticalArrangement = Arrangement.Center,
@@ -549,40 +563,4 @@ private fun CreateNoteDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) 
         confirmButton = { TextButton(onClick = { if (name.isNotBlank()) onCreate(name) }) { Text("Create") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-// ---- folder/path helpers (pure) ------------------------------------------------
-
-/** Folder paths ([currentFolder] up one level), with a trailing '/'. "" = root. */
-private fun parentFolder(folder: String): String {
-    val trimmed = folder.removeSuffix("/")
-    if (trimmed.isEmpty()) return ""
-    val up = trimmed.substringBeforeLast('/', "")
-    return if (up.isEmpty()) "" else "$up/"
-}
-
-/** Direct subfolder names (no trailing slash) immediately under [currentFolder]. */
-private fun childFolders(entries: List<NoteEntry>, currentFolder: String): List<String> {
-    val prefix = currentFolder
-    val seen = LinkedHashSet<String>()
-    for (e in entries) {
-        if (!e.path.startsWith(prefix)) continue
-        val rest = e.path.removePrefix(prefix)
-        val slash = rest.indexOf('/')
-        if (slash >= 0) seen += prefix + rest.substring(0, slash)
-    }
-    return seen.sortedBy { it.substringAfterLast('/').lowercase(Locale.getDefault()) }
-}
-
-/** Notes that live directly inside [currentFolder] (no deeper '/' after it). */
-private fun directNotes(entries: List<NoteEntry>, currentFolder: String): List<NoteEntry> {
-    return entries.filter { e ->
-        e.path.startsWith(currentFolder) && !e.path.removePrefix(currentFolder).contains('/')
-    }
-}
-
-/** Every note anywhere under [currentFolder]'s subtree (root → all notes). */
-private fun subtreeNotes(entries: List<NoteEntry>, currentFolder: String): List<NoteEntry> {
-    if (currentFolder.isEmpty()) return entries
-    return entries.filter { it.path.startsWith(currentFolder) }
 }

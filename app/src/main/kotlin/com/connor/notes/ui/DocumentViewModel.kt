@@ -37,6 +37,7 @@ import com.connor.notes.org.BibTeX
 import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.FileDataSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -45,6 +46,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -74,6 +77,22 @@ data class DocumentUiState(
     /** The raw source text [doc] was parsed from, kept in step with every
      *  edit so view mode can map a double tap to a source caret offset. */
     val sourceText: String = "",
+)
+
+/** The state after a sync replaced the open note's text. Everything that is
+ *  navigation rather than content carries over unchanged: the title, search
+ *  and filter, the pending scroll line. The view model, its StateFlow and the
+ *  list's scroll position are untouched by construction (same objects), so
+ *  the note stays open where the user left it. Undo history belongs to the
+ *  text that was replaced and is dropped; a "not on this device" error is
+ *  cleared, because the note is evidently back. */
+internal fun DocumentUiState.reloadedWith(doc: OrgDocument, text: String): DocumentUiState = copy(
+    doc = doc,
+    sourceText = text,
+    canUndo = false,
+    canRedo = false,
+    error = null,
+    revision = revision + 1,
 )
 
 /** Resolves a [sourceType]/[sourceArg] pair into a concrete [DataSource].
@@ -110,6 +129,7 @@ fun FileDataSource.bindEngine(
     }
 }
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class DocumentViewModel(
     private val app: NotesApp,
     val sourceType: String,
@@ -135,29 +155,36 @@ class DocumentViewModel(
     @Volatile private var saveWaitingToCoalesce = false
 
     init {
-        load()
-        val src = source
-        if (src is FileDataSource) {
-            src.bindEngine(app, viewModelScope) { engine ->
-                engine.remoteFileChanges.collectLatest { path ->
-                    if (path == src.relativePath) {
-                        // View mode: apply the remote file immediately. If a
-                        // debounced local save is in flight, wait for it so
-                        // merge-on-write can combine both sides first.
-                        saveJob?.join()
-                        reloadFromDisk()
-                    }
-                }
-            }
+        viewModelScope.launch {
+            load()
+            val src = source as? FileDataSource ?: return@launch
+            val engine = src.sync ?: run { app.syncReady.first { it }; app.sync } ?: return@launch
+            src.sync = engine
+            // Subscribe FIRST, then look at the file once more. On a cold start
+            // the note was read from the on-disk cache before this collector
+            // existed, and the flow keeps no replay: a pull landing between
+            // that read and this subscription would never be delivered, and
+            // the view would keep the stale bytes until some later change to
+            // the same path. The first emission re-reads only if the file
+            // differs from what is on screen.
+            //
+            // The path filter sits before collectLatest on purpose: inside
+            // it, a change to any OTHER note cancelled the re-read this one
+            // was waiting for, so a pull that touched several notes left an
+            // open note stale unless its own change happened to land last.
+            engine.remoteFileChanges
+                .onSubscription { emit(src.relativePath) }
+                .filter { it == src.relativePath }
+                .collectLatest { refreshFromRemote() }
         }
     }
 
-    private fun load() {
+    private suspend fun load() {
         val src = source ?: run {
             _state.value = DocumentUiState(loading = false, error = "No data source")
             return
         }
-        viewModelScope.launch {
+        run {
             try {
                 val text = src.content()
                 val doc = withContext(Dispatchers.Default) {
@@ -184,7 +211,7 @@ class DocumentViewModel(
                         title = doc.title ?: src.name,
                         error = "Could not render this note: ${e.message ?: e.javaClass.simpleName}.",
                     )
-                    return@launch
+                    return
                 }
                 _state.value = DocumentUiState(
                     loading = false,
@@ -205,11 +232,57 @@ class DocumentViewModel(
         }
     }
 
+    /** The file changed under the open note: a sync pull, a remote delete, or
+     *  a push that merged in the server's version. Waits out any local save so
+     *  the re-read sees the merged file, then re-reads. A local edit that
+     *  starts while the re-read is parsing wins: re-read again rather than
+     *  swap in a tree that lacks it. */
+    private suspend fun refreshFromRemote() {
+        repeat(3) {
+            awaitSaves()
+            val generation = saveGeneration
+            reloadFromDisk()
+            if (generation == saveGeneration) return
+        }
+    }
+
+    /** Join the newest save, including one still inside its coalesce delay
+     *  (the job covers both the delay and the write). Joining a superseded
+     *  save returns early, so follow its replacement. */
+    private suspend fun awaitSaves() {
+        while (true) {
+            val job = saveJob ?: return
+            job.join()
+            if (saveJob === job) return
+        }
+    }
+
     /** Re-parse the on-disk file and replace the rendered document. View mode
-     *  calls this automatically on a remote change (no reload banner). */
+     *  calls this automatically on a remote change (no reload banner). The
+     *  same ViewModel, state and list stay on screen: only [DocumentUiState.doc]
+     *  and its source text are swapped. */
     private suspend fun reloadFromDisk() {
         val src = source ?: return
+        // A local edit that starts after this read (a checkbox tapped while
+        // the new text is parsing) must not be swapped out for a tree that
+        // lacks it; the caller re-reads when it sees the generation move.
+        val generation = saveGeneration
         try {
+            if (src is FileDataSource && !src.file.exists()) {
+                // A remote delete, or a rename on another device, removed the
+                // note under the open view (or it has not synced yet).
+                // Rendering the missing file reads as a blanked note.
+                if (generation != saveGeneration) return
+                undoStack.clear()
+                redoStack.clear()
+                _state.value = _state.value.copy(
+                    error = NOTE_NOT_ON_DEVICE,
+                    canUndo = false,
+                    canRedo = false,
+                    revision = _state.value.revision + 1,
+                )
+                return
+            }
             val text = src.content()
             val previous = _state.value.doc
             val doc = withContext(Dispatchers.Default) {
@@ -219,19 +292,14 @@ class DocumentViewModel(
             val resolved = runCatching {
                 withContext(Dispatchers.IO) { doc.resolveTransclusions(src) }
             }.getOrDefault(doc)
+            if (generation != saveGeneration) return
             // The AST now matches disk. Advance the merge base so a later
             // serialize (checkbox / TODO swipe) is a plain write, not a 3-way
             // merge against the last *write* from an hour ago.
             if (src is FileDataSource) src.adoptDisk(text)
             undoStack.clear()
             redoStack.clear()
-            _state.value = _state.value.copy(
-                doc = resolved,
-                sourceText = text,
-                canUndo = false,
-                canRedo = false,
-                revision = _state.value.revision + 1,
-            )
+            _state.value = _state.value.reloadedWith(resolved, text)
             com.connor.notes.telemetry.Telemetry.event(
                 "note_remote_reload",
                 mapOf("path" to sourceArg, "bytes" to text.length),
@@ -446,6 +514,9 @@ class DocumentViewModel(
             sourceText = sourceTextOverride ?: serialized ?: _state.value.sourceText,
             canUndo = undoStack.isNotEmpty(),
             canRedo = false,
+            // An edit produced a document, so whatever kept it off screen
+            // (a remote delete that was since written over) no longer applies.
+            error = null,
             pendingScrollLine = if (scrollLine >= 0) scrollLine else _state.value.pendingScrollLine,
         )
         if (serialized != null) {
@@ -575,6 +646,10 @@ class DocumentViewModel(
     }
 
     companion object {
+        /** Shown in place of the note when a sync removed its file. */
+        const val NOTE_NOT_ON_DEVICE =
+            "This note is not on this device. It was deleted, renamed or moved on another device, or it has not synced yet."
+
         fun factory(app: NotesApp, sourceType: String, sourceArg: String): ViewModelProvider.Factory =
             viewModelFactory { DocumentViewModel(app, sourceType, sourceArg) }
     }

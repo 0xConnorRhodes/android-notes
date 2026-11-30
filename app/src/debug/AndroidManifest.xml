@@ -45,5 +45,18 @@
                 <action android:name="com.connor.notes.debugtools.AGENDA_TEST" />
             </intent-filter>
         </receiver>
+
+        <!-- Sync gate for the cold-start-cache scenario (SyncTestReceiver:
+             SYNC_HOLD / SYNC_RELEASE; same -Papp.e2e gate and export rule
+             as AgendaTestReceiver above). -->
+        <receiver
+            android:name=".debugtools.SyncTestReceiver"
+            android:enabled="${e2eAgendaTestEnabled}"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.connor.notes.debugtools.SYNC_HOLD" />
+                <action android:name="com.connor.notes.debugtools.SYNC_RELEASE" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

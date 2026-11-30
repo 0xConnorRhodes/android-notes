@@ -42,9 +42,10 @@ android {
         // scratch `notes-e2e` database so scenarios can exercise real sync
         // without touching production notes; -Papp.couchDb overrides. The
         // release/default build stays on "notes". The same flag gates the
-        // debug-only insert-driver service + scroll trace (BuildConfig.E2E and
-        // the src/debug manifest's enabled-placeholder): the phone-shipped
-        // build type IS the debug type, so "debug" alone doesn't keep e2e
+        // debug-only test hooks + scroll trace (BuildConfig.E2E and the src/debug
+        // manifest's enabled placeholders: the insert-driver service, the
+        // agenda pass and the sync gate receivers): the phone-shipped build
+        // type IS the debug type, so "debug" alone doesn't keep e2e
         // machinery out of the APK.
         val e2eBuild = providers.gradleProperty("app.e2e").isPresent
         val couchDb = providers.gradleProperty("app.couchDb")
