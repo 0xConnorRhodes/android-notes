@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Column
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,6 +74,14 @@ import java.util.Locale
  *  are reading. Tapping a result records the open (so recency sorts update)
  *  and hands the path to [onOpenNote]; back / the arrow dismisses and returns
  *  to exactly where you were.
+ *
+ *  One back dismisses this overlay AND the keyboard together: the system
+ *  consumes a back press while the IME is up just to hide the keyboard, so
+ *  the [BackHandler] below never sees that press. The overlay therefore
+ *  also dismisses when the IME it raised disappears (see below). This
+ *  overlay only ever opens over a note (viewer, editor, narrow); the home
+ *  list's inline search is a separate composable in SyncedNotesScreen and
+ *  keeps the two-back behavior (first back hides the keyboard only).
  *
  *  The note list is read straight off disk ([listOrgFiles]) so the overlay is
  *  instant and works offline; the files screen's search stays where it is —
@@ -102,6 +113,18 @@ fun NoteSearchOverlay(
     // Composed after the host screen's own back handling, so this wins while
     // the overlay is up: gesture back closes the search, not the note.
     BackHandler { onDismiss() }
+
+    // One-back dismiss, IME half: while the keyboard is up, a back press is
+    // swallowed by the IME to hide it and never reaches the BackHandler.
+    // So once the keyboard this overlay raised has been seen, its going
+    // away IS the back press: dismiss the overlay with it. (A back press
+    // with the keyboard already down reaches the BackHandler above.)
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var imeSeen by remember { mutableStateOf(false) }
+    LaunchedEffect(imeVisible) {
+        if (imeVisible) imeSeen = true
+        else if (imeSeen) onDismiss()
+    }
 
     // Recency timestamps (path -> epoch millis) drive the default sort, same
     // as the files screen.

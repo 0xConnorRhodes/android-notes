@@ -189,18 +189,14 @@ if [ "$FIRST" != "$B" ]; then
     echo "e2e: expected $B as top result after opening it, got: $FIRST" >&2; exit 1
 fi
 
-# --- back dismisses the IME but keeps the overlay; the arrow closes it ----
+# --- one back dismisses the IME and the overlay together (search was
+# --- opened from a note; the home list's search keeps two backs) --------
 adb_e shell input keyevent KEYCODE_BACK
-sleep 1.5
-if ! e2e_text_on_screen "Search notes"; then
-    echo "e2e: note: back closed IME and overlay together (wanted IME only)" >&2
-fi
-e2e_tap_text "Close search"
-sleep 1
-if e2e_text_on_screen "Search notes"; then
-    echo "e2e: close arrow did not dismiss the overlay" >&2
-    e2e_dump > "$E2E_OUT/fail-after-close.xml" || true
-    e2e_screenshot fail-after-close
+e2e_wait_gone "Search notes" 15
+if e2e_text_on_screen "Close search"; then
+    echo "e2e: one back left the overlay up" >&2
+    e2e_dump > "$E2E_OUT/fail-after-back.xml" || true
+    e2e_screenshot fail-after-back
     exit 1
 fi
 e2e_assert_text "Back"

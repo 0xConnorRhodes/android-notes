@@ -1,5 +1,24 @@
 #+title: notes changelog
 
+* Search opened from a note: one back closes keyboard and overlay (v130)
+<2026-11-30 Mon>
+
+Opening the note search overlay from a note took two back
+gestures to get back to the note. The first back only hid the
+keyboard, because the system swallows a back press while the
+keyboard is up, and the second back closed the overlay. Now
+one back does both: the overlay watches the keyboard it
+raised, and when that keyboard goes away the overlay
+dismisses with it, landing back on the note with its scroll
+and editing state intact. A back press with the keyboard
+already down still closes the overlay through its back
+handler, as before. Search opened from the home note list is
+a separate composable and is unchanged: first back hides the
+keyboard only, second back closes the search. Covered by the
+new search-back-dismiss e2e scenario (both cases, folded and
+unfolded), and pull-down-search now asserts the one-back
+behavior on its final leg.
+
 * Send to Agent: haptic feedback for the button gestures (v129)
 <2026-11-30 Mon>
 
