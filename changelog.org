@@ -1,5 +1,26 @@
 #+title: notes changelog
 
+* Send to Agent voice button integrated into the editor toolbar (v132)
+<2026-12-01 Mon>
+
+In edit mode the Send to Agent button is no longer a
+floating circle above the toolbar. It is now the right end
+of the editor toolbar itself: a pill three times as wide as
+a normal toolbar button, filled with the dark teal
+primaryContainer color, with the white snowflake centered.
+It never scrolls; the scrolling toolbar buttons occupy only
+the space to its left, and no button can slide underneath
+it. It is not part of the toolbar customization settings,
+so it cannot be reordered or hidden there. The old edit-mode
+fade is gone, so it renders at full opacity. All gestures
+are unchanged: tap to record, tap again to stop and send,
+long press while recording to cancel, hold in idle to open
+the text pane. While recording the pill turns red. If the
+whole toolbar is hidden in settings, the floating button
+returns in edit mode so Send to Agent stays reachable.
+Rendered and narrow views keep the floating circular button
+unchanged.
+
 * Tag picker: add tags to a heading from the editor toolbar (v131)
 <2026-11-30 Mon>
 
