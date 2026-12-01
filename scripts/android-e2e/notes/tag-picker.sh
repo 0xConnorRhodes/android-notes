@@ -230,10 +230,10 @@ shot 03-picker-checked
 e2e_tap_desc "Tag picker search"; sleep 1
 adb_e shell input text "newtag"
 sleep 2
-e2e_wait_text 'Add new tag "newtag"' 15
+e2e_wait_text 'Add new tag newtag' 15
 shot 04-picker-create-row
 hide_ime
-e2e_tap_text 'Add new tag "newtag"'; sleep 1
+e2e_tap_desc 'Add new tag newtag'; sleep 1
 hide_ime
 e2e_tap_text "Insert"
 disk_has '*** data types :python:data_types:strings:newtag:'
