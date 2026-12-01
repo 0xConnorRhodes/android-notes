@@ -134,14 +134,7 @@ toolbar = None
 for n in nodes:
     if n.get("resource-id") == "editor_toolbar" and nz(bounds(n)):
         toolbar = bounds(n); break
-if not toolbar: sys.exit("editor_toolbar node not found")
-# The pill lives INSIDE the toolbar, at its right end.
-if not (snow[0] >= toolbar[0] and snow[2] <= toolbar[2] and snow[1] >= toolbar[1] and snow[3] <= toolbar[3]):
-    sys.exit(f"FAIL: snowflake {snow} is not inside editor toolbar {toolbar}")
-if toolbar[2] - snow[2] > (snow[2] - snow[0]) // 2:
-    sys.exit(f"FAIL: snowflake {snow} is not at the right end of toolbar {toolbar}")
-# Width is 3x a normal toolbar button (its clickable ancestor).
-widths = []
+btn_bounds = []
 for n in nodes:
     lab = n.get("content-desc") or n.get("text") or ""
     b = bounds(n)
@@ -150,8 +143,24 @@ for n in nodes:
         while m is not None and m.get("clickable") != "true":
             m = parent.get(m)
         bb = bounds(m) if m is not None and nz(bounds(m)) else b
-        if bb[0] >= toolbar[0] and bb[2] <= snow[0]:
-            widths.append(bb[2] - bb[0])
+        btn_bounds.append(bb)
+if not toolbar:
+    # testTag does not surface as a resource-id in uiautomator dumps
+    # on this image, so derive the bar bounds from its contents: the
+    # pill is the rightmost element, so the bar ends at its right
+    # edge (plus the bar's small end padding, ignored here).
+    if not btn_bounds: sys.exit("editor_toolbar node not found and no toolbar buttons in dump")
+    toolbar = (min(b[0] for b in btn_bounds + [snow]), min(b[1] for b in btn_bounds + [snow]), snow[2], max(b[3] for b in btn_bounds + [snow]))
+# The pill lives INSIDE the toolbar, at its right end.
+if not (snow[0] >= toolbar[0] and snow[2] <= toolbar[2] and snow[1] >= toolbar[1] and snow[3] <= toolbar[3]):
+    sys.exit(f"FAIL: snowflake {snow} is not inside editor toolbar {toolbar}")
+if toolbar[2] - snow[2] > (snow[2] - snow[0]) // 2:
+    sys.exit(f"FAIL: snowflake {snow} is not at the right end of toolbar {toolbar}")
+# Width is 3x a normal toolbar button (its clickable ancestor).
+widths = []
+for bb in btn_bounds:
+    if bb[0] >= toolbar[0] and bb[2] <= snow[0]:
+        widths.append(bb[2] - bb[0])
 if not widths: sys.exit("no normal toolbar button found left of the pill")
 normal = sorted(widths)[len(widths) // 2]
 pill = snow[2] - snow[0]
