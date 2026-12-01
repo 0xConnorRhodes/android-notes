@@ -89,6 +89,8 @@ import com.connor.notes.org.HeadingTags
 import com.connor.notes.org.charOffsetOfSourceLine
 import com.connor.notes.sendtoagent.NoteSendContext
 import com.connor.notes.sendtoagent.SendToAgentOverlay
+import com.connor.notes.sendtoagent.SendToAgentToolbarButton
+import com.connor.notes.sendtoagent.rememberSendToAgentController
 import com.connor.notes.org.sourceLineAtChar
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.NoteSearchOverlay
@@ -455,6 +457,19 @@ fun OrgEditor(
     // Status line: caller banner takes precedence, then upload state.
     val statusLine = banner ?: uploadError ?: if (uploading) "Uploading image…" else null
 
+    // Send to Agent controller, shared by the integrated toolbar pill
+    // (toolbar visible), the floating fallback button (toolbar hidden),
+    // and the text pane at this editor's root. Unused when sendContext
+    // is null (narrow/capture editors have no Send to Agent).
+    val sendController = rememberSendToAgentController {
+        val cap = sendContext
+        if (cap != null) {
+            cap(fieldValue.text, fieldValue.selection.start, fieldValue.selection.end)
+        } else {
+            NoteSendContext("", "", "", scope = "editor")
+        }
+    }
+
     // --- Toolbar dialogs (Special Key / Check list / Snippets) ---------------
     // Dialog open/close state lives up here (the toolbar composable and the
     // dialogs below both read it); the ACTION handlers that need the field's
@@ -776,9 +791,15 @@ fun OrgEditor(
                 }
             }
             // The whole-bar switch: settings can hide the bar entirely.
+            // When it is visible and this editor has Send to Agent, the
+            // voice button is the toolbar's pinned triple-width pill.
             if (toolbar.visible) EditorToolbar(
-                modifier = Modifier.onGloballyPositioned { editorToolbarTopPx = it.positionInRoot().y.toInt() },
                 config = toolbar,
+                voiceButton = if (sendContext != null) {
+                    { SendToAgentToolbarButton(sendController) }
+                } else {
+                    null
+                },
                 canUndo = canUndo,
                 canRedo = canRedo,
                 onUndo = ::undo,
@@ -804,26 +825,15 @@ fun OrgEditor(
             )
         }
     }
-    // Send to Agent snowflake over the editor, faded to opacity 0.6
-    // so the cursor's line under it stays readable.
-    sendContext?.let { capture ->
+    // Send to Agent root host: the text pane, plus the floating
+    // circular button only when the toolbar is hidden (with a visible
+    // toolbar the button is the pinned pill inside the toolbar, at
+    // full opacity, and no floating button is rendered).
+    sendContext?.let {
         SendToAgentOverlay(
-            captureContext = {
-                capture(fieldValue.text, fieldValue.selection.start, fieldValue.selection.end)
-            },
+            controller = sendController,
             faded = true,
-            bottomOffset = if (toolbar.visible && editorToolbarTopPx >= 0 && editorBoxTopPx >= 0 && editorBoxHeightPx > 0) {
-                // Distance from the bottom of this editor box to the
-                // toolbar's top edge, measured from the toolbar's
-                // actual laid-out position (not just its height), so
-                // the button's usual 16dp bottom margin is measured
-                // from the toolbar's top and the button can never
-                // cover it, whatever the insets or IME state.
-                val aboveToolbarPx = editorBoxHeightPx - (editorToolbarTopPx - editorBoxTopPx)
-                with(LocalDensity.current) { aboveToolbarPx.coerceAtLeast(0).toDp() }
-            } else {
-                0.dp
-            },
+            showFloatingButton = !toolbar.visible,
         )
     }
     }
@@ -1008,6 +1018,7 @@ private fun EditorToolbar(
     onAttachImage: (() -> Unit)? = null,
     attachBusy: Boolean = false,
     modifier: Modifier = Modifier,
+    voiceButton: (@Composable () -> Unit)? = null,
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1016,8 +1027,10 @@ private fun EditorToolbar(
         shape = RoundedCornerShape(16.dp),
         modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp).testTag("editor_toolbar"),
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
             modifier = Modifier
+                .weight(1f)
                 .horizontalScroll(rememberScrollState())
                 .padding(horizontal = 4.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1070,6 +1083,13 @@ private fun EditorToolbar(
                     ToolbarButton.Tags -> ToolbarBtnText("#", button.label) { onTagPicker?.invoke() }
                 }
             }
+        }
+        // Pinned at the right end, outside the scrolling row: the
+        // scrolling buttons occupy only the space to its left and no
+        // button ever passes underneath or behind it.
+        if (voiceButton != null) {
+            Box(Modifier.padding(end = 4.dp)) { voiceButton() }
+        }
         }
     }
 }
