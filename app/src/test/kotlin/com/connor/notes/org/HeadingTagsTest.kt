@@ -17,6 +17,11 @@ class HeadingTagsTest {
         assertEquals(listOf("mobile-capture"), HeadingTags.collectTags("* x :mobile-capture:\n"))
     }
 
+    @Test fun collectLeg1SeedExact() {
+        val content = "* donor :data_types:strings:\n*** data types :python:\nbody text here"
+        assertEquals(listOf("data_types", "strings", "python"), HeadingTags.collectTags(content))
+    }
+
     @Test fun targetFromBodyAndHeadingLine() {
         val bodyCursor = worked.indexOf("body text") + 3
         assertEquals(listOf("python"), HeadingTags.targetHeading(worked, bodyCursor)?.tags)
