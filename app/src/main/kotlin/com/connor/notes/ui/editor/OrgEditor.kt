@@ -199,16 +199,6 @@ fun OrgEditor(
     // measured on the text area's outer Box; the double-tap anchor math
     // needs it to place a line at an absolute screen Y.
     var viewportWindowTop by remember { mutableStateOf(-1) }
-    // Measured position (px, root coordinates) of the editor
-    // toolbar's top edge, reported by the toolbar itself via
-    // onGloballyPositioned, plus this editor box's own position
-    // and height. The Send to Agent overlay lifts its button so
-    // its usual bottom margin is measured from the toolbar's top
-    // edge, so the button sits above the toolbar and never covers
-    // a toolbar button, whatever the insets or IME state.
-    var editorToolbarTopPx by remember { mutableStateOf(-1) }
-    var editorBoxHeightPx by remember { mutableStateOf(0) }
-    var editorBoxTopPx by remember { mutableStateOf(-1) }
     // Extra bottom padding grown on demand for an anchored open: a short
     // note's scroll range is only ~22px (the text area is min-height
     // filler), far less than the scroll an anchor can need, so the range
@@ -693,10 +683,7 @@ fun OrgEditor(
         specialKeyOpen = false
     }
 
-    Box(modifier.fillMaxSize().onGloballyPositioned {
-        editorBoxHeightPx = it.size.height
-        editorBoxTopPx = it.positionInRoot().y.toInt()
-    }) {
+    Box(modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyUp && e.isCtrlPressed) {
