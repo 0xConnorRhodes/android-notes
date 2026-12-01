@@ -32,6 +32,8 @@ app/src/main/kotlin/com/connor/notes/
     CouchSync.kt       # bootstrap + longpoll pull + debounced push + 409 merge
     FileDataSource.kt  # DataSource backed by a synced file
     SyncConfig.kt      # credentials from BuildConfig
+    NotesTree.kt       # the home's note tree: last settled snapshot first, then the directory
+    SyncHold.kt        # e2e-only sync gate (cold-start-cache scenario)
   ui/
     theme/             # Material3 theme (the original's #006058 palette)
     synced/            # app home / launch screen: CouchDB-synced notes list, live status, create
@@ -41,7 +43,7 @@ app/src/main/kotlin/com/connor/notes/
     agenda/            # the Agenda tab: TodoScan (vault scan + per-note cache),
                        # AgendaViewModel (list + reader pane; every edit is a
                        # NoteEdits read-modify-write), AgendaSplitScreen
-  NotesApp.kt          # app container (Preferences + CouchSync + notesDir + crash handler)
+  NotesApp.kt          # app container (Preferences + NotesTree + CouchSync + notesDir + crash handler)
   telemetry/Telemetry.kt  # best-effort event + crash reporting → the_diagnostics_record CouchDB DB
   MainActivity.kt
 app/src/test/kotlin/   # JVM unit tests (parser, merge, note listing, engine robustness): ./gradlew :app:test

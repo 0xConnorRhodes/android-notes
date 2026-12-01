@@ -14,6 +14,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+/** The home tree at one instant: the rows, and whether a directory listing
+ *  produced them in this process (false while they are still the snapshot). */
+data class NotesTreeState(
+    val entries: List<NoteEntry> = emptyList(),
+    val fresh: Boolean = false,
+)
+
 /**
  * The home list's note tree, painted cache first.
  *
@@ -27,11 +34,13 @@ import java.io.File
  * in the order the user last saw. The directory walk runs behind it and
  * replaces the snapshot when it lands.
  *
- * - [entries] changes only when a walk's result differs from what is on
+ * - The rows change only when a walk's result differs from what is on
  *   screen, so repeated walks cause no flicker and no scroll reset.
- * - [fresh] is false until a real listing has landed in this process. The
+ * - `fresh` is false until a real listing has landed in this process. The
  *   empty state must wait for it: a first-ever launch has no snapshot and
  *   stays blank for one walk instead of flashing "No synced notes yet.".
+ *   Rows and `fresh` travel in one [NotesTreeState], so a reader never sees
+ *   "listed" next to rows that were not.
  * - Every settled walk is written back as the next cold start's snapshot.
  *
  * Rows from the snapshot are the same [NoteEntry]s a walk produces, so
@@ -51,11 +60,8 @@ class NotesTree(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val list: suspend (File) -> List<NoteEntry> = { listOrgFiles(it) },
 ) {
-    private val _entries = MutableStateFlow<List<NoteEntry>>(emptyList())
-    val entries: StateFlow<List<NoteEntry>> = _entries.asStateFlow()
-
-    private val _fresh = MutableStateFlow(false)
-    val fresh: StateFlow<Boolean> = _fresh.asStateFlow()
+    private val _state = MutableStateFlow(NotesTreeState())
+    val state: StateFlow<NotesTreeState> = _state.asStateFlow()
 
     /** Walk requests, one worker. Conflated, so a burst (resume + sync
      *  status + prefs) while a walk is running costs one more walk, and a
@@ -75,7 +81,15 @@ class NotesTree(
         if (started) return
         started = true
         scope.launch {
-            readSnapshot()?.let { cached -> if (cached.isNotEmpty()) _entries.value = cached }
+            val t0 = now()
+            val cached = readSnapshot()
+            cached?.let { if (it.isNotEmpty()) _state.value = NotesTreeState(entries = it) }
+            if (com.connor.notes.BuildConfig.E2E) {
+                // Cold-start evidence for the cold-start-cache scenario: how
+                // fast the first paint's data was in memory, and how long the
+                // directory took behind it.
+                Log.i(TAG, "cold start: snapshot rows=${cached?.size ?: 0} in ${now() - t0}ms")
+            }
             requests.trySend(Unit)
             for (unit in requests) walkOnce()
         }
@@ -95,22 +109,26 @@ class NotesTree(
     }
 
     private suspend fun walkOnce() {
-        val before = _entries.value
+        val before = _state.value.entries
         val openedNow = opened
+        val t0 = now()
         val listed = try {
             withContext(io) { list(dir) }
         } catch (e: Exception) {
             Log.w(TAG, "walk failed; keeping the current tree", e)
             return
         }
+        if (!_state.value.fresh && com.connor.notes.BuildConfig.E2E) {
+            Log.i(TAG, "cold start: directory rows=${listed.size} in ${now() - t0}ms")
+        }
         val previous = before.associateBy { it.path }
         val fresh = listed.map { e ->
             val o = if (openedNow != null) openedNow[e.path] ?: 0L else previous[e.path]?.opened ?: 0L
             if (o == e.opened) e else e.copy(opened = o)
         }.sortedWith(ORDER)
-        _fresh.value = true
+        // Rows and "listed" in one value: published together or not at all.
+        _state.value = NotesTreeState(entries = fresh, fresh = true)
         if (fresh == before) return
-        _entries.value = fresh
         persist(fresh)
     }
 
@@ -134,6 +152,9 @@ class NotesTree(
         }
         persisted = entries
     }
+
+    /** Device uptime in ms; the android.jar stub returns 0 under unit tests. */
+    private fun now(): Long = android.os.SystemClock.elapsedRealtime()
 
     companion object {
         private const val TAG = "NotesTree"

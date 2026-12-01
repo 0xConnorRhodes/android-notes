@@ -13,10 +13,16 @@
 #   4. Folder tree changing under the user: held again, the server adds and
 #      removes notes; on release the list reflows in place, and a tap made as
 #      it lands opens the note that was tapped.
-#   5. Edit on a note while a sync is in flight: a checkbox toggled on the
-#      cached text is merged with the server's newer revision (no markers, the
-#      edit never leaves the screen or the file), and the stale pull batch
-#      does not roll it back.
+#   5. Edit on a note while a sync is in flight. A checkbox toggled on the
+#      cached text is saved and pushed, meets the server's newer revision,
+#      and is 3-way merged:
+#      - on a note already in the form the app itself writes, the merge is
+#        clean (no markers; the edit never leaves the screen or the file) and
+#        the stale pull batch does not roll it back;
+#      - on a compact note (as other clients write it) the save's blank-line
+#        normalization overlaps the remote append, and the existing conflict
+#        behavior shows in the open note at once: markers holding both sides
+#        plus a .conflict snapshot of the remote copy. Nothing is lost either way.
 #   6. The open note deleted by the sync: a clear message replaces the note,
 #      the view is not yanked away, nothing crashes.
 #
@@ -51,26 +57,47 @@ G=csgamma
 D=csdelta
 B=csbeta
 L=cslate
+C=cscompact
 EARLY=zzearly
 MOVED=zzmoved
 REC="com.connor.notes.debugtools"
+# Conflict markers as uiautomator's XML carries them: "<" is escaped, and the
+# lib's text matcher greps the raw dump.
+MARKERS='&lt;&lt;&lt;&lt;&lt;&lt;&lt; (ours)'
 
-ALPHA_CACHED="#+title: $A
+# csalpha is seeded in the form the app itself writes after any structural
+# edit (keyword upcased, a blank line after each paragraph and at the end),
+# so a checkbox toggled in view mode changes exactly its own line.
+ALPHA_CACHED="#+TITLE: $A
 * Alpha
 CACHED-ALPHA
+
 - [ ] cached todo
 * Tail
 unchanged tail
+
 "
-ALPHA_SYNCED="#+title: $A
+ALPHA_SYNCED="#+TITLE: $A
 * Alpha
 SYNCED-ALPHA
+
 - [ ] cached todo
 * Tail
 unchanged tail
+
 "
 ALPHA_REMOTE="$ALPHA_SYNCED* Remote append
 REMOTE-APPEND
+"
+# cscompact is never structurally edited on this device: compact, as another
+# client wrote it. A view-mode toggle rewrites it through the serializer.
+COMPACT_CACHED="#+title: $C
+* Compact
+COMPACT-CACHED
+- [ ] compact todo
+"
+COMPACT_REMOTE="$COMPACT_CACHED* Remote tail
+REMOTE-TAIL
 "
 GAMMA_CACHED="#+title: $G
 * Gamma
@@ -217,6 +244,11 @@ state_is() { [ "$(sync_state last_seq)" = "$1" ]; }
 state_moved_past() { [ "$(sync_state last_seq)" != "$1" ]; }
 # The home's own snapshot of the tree (what the next cold start paints first).
 snapshot_has() { adb_e shell "run-as $PKG sh -c 'grep -q $1 files/notes-tree.snapshot'" >/dev/null 2>&1; }
+# A merge that lands markers also writes <note>.conflict.<side>.<ts>.org next
+# to the note (kept out of the list by listOrgFiles).
+conflict_snapshot_exists() { # NOTE_PATH_WITHOUT_SUFFIX
+    adb_e shell "run-as $PKG sh -c 'ls files/notes/$(dirname "$1") 2>/dev/null'" | tr -d '\r' | grep -qF "$(basename "$1").conflict.theirs."
+}
 
 sync_hold() {
     adb_e shell am broadcast -n "$PKG/.debugtools.SyncTestReceiver" -a "$REC.SYNC_HOLD" >/dev/null
@@ -256,9 +288,11 @@ wait_ime_hidden() {
 # not a line left over from an earlier phase.
 log_checkpoint() { adb_e logcat -d >> "$E2E_OUT/logcat-$1-all.txt" 2>&1 || true; }
 log_reset() { log_checkpoint "$1"; adb_e logcat -c 2>/dev/null || true; }
-sync_logged() { # TAG NEEDLE — CouchSync logged NEEDLE since the last log_reset
-    log_checkpoint "$1"
-    adb_e logcat -d -s CouchSync:I 2>/dev/null | grep -qF -- "$2"
+sync_logged() { # TAG NEEDLE — the sync engine logged NEEDLE since the last log_reset
+    local hits
+    hits=$(adb_e logcat -d -s CouchSync:I 2>/dev/null | grep -F -- "$2" | head -3) || true
+    [ -n "$hits" ] && printf '%s\n' "$hits" >> "$E2E_OUT/couchsync-$1.log"
+    [ -n "$hits" ]
 }
 
 # KEYCODE_BACK while the IME is up can dismiss the keyboard and the screen
@@ -320,29 +354,40 @@ no_crash() { # TAG — nothing fatal in the whole flow's logcat
 }
 
 # The list body logs one line per composition (E2E builds only). A cold start
-# over a populated cache must compose the cached tree FIRST and must never
-# compose the empty state before a real listing has landed.
-assert_cached_tree_painted_first() { # TAG MIN_ROWS
-    local log="$E2E_OUT/paint-$2.log" first
-    adb_e logcat -d -s NotesHomePaint:D > "$log" 2>&1 || true
+# over a populated cache must compose the whole tree the FIRST time the list
+# is composed, and must never compose the empty state before a real listing
+# has landed. Which side of the store supplied that first paint (the
+# snapshot, or a directory walk that already finished) is timing: on a fast
+# device the walk beats the first frame, on a slow one the snapshot does.
+# NotesTree logs both durations; the scenario records them.
+assert_tree_painted_first() { # TAG MIN_ROWS
+    local log="$E2E_OUT/paint-$1.log" first rows
+    adb_e logcat -d -s NotesHomePaint:D NotesTree:I > "$log" 2>&1 || true
     first=$(grep -m1 "NotesHomePaint: list " "$log" | sed 's/.*NotesHomePaint: //')
     if [ -z "$first" ]; then
         echo "e2e: FAIL — no NotesHomePaint line after launch (not an -Papp.e2e build?)" >&2
         exit 1
     fi
     echo "e2e: $1 first paint: $first"
+    grep -E "NotesTree: cold start" "$log" | sed 's/.*NotesTree: /e2e: '"$1"' /' || true
     case "$first" in
-        "list fresh=false empty=false rows="*) : ;;
-        *) echo "e2e: FAIL — the first composed list was not the cached tree: $first" >&2; exit 1 ;;
+        "list fresh="*" empty=false rows="*) : ;;
+        *) echo "e2e: FAIL — the first composed list was empty: $first" >&2; exit 1 ;;
     esac
-    local rows="${first##*rows=}"
-    [ "$rows" -ge "$3" ] || { echo "e2e: FAIL — cached tree had $rows rows, expected >= $3: $first" >&2; exit 1; }
+    rows="${first##*rows=}"
+    [ "$rows" -ge "$2" ] || { echo "e2e: FAIL — first paint had $rows rows, expected >= $2: $first" >&2; exit 1; }
     # The empty state may only be composed once a real listing says the vault is empty.
     if grep -q "fresh=false empty=true" "$log"; then
         echo "e2e: FAIL — the empty state was composed before the first listing landed:" >&2
         grep "fresh=false empty=true" "$log" | head -3 >&2
         exit 1
     fi
+    # The snapshot was there to paint from (a populated cache existed).
+    grep -qE "NotesTree: cold start: snapshot rows=$2 " "$log" || {
+        echo "e2e: FAIL — no snapshot of the tree at cold start:" >&2
+        grep "NotesTree" "$log" | head -3 >&2
+        exit 1
+    }
 }
 
 # ======================================================================
@@ -361,6 +406,7 @@ run_flow() { # TAG
     seed_note zzcs-alpha "$DIR/$A.org" "$ALPHA_CACHED"
     seed_note zzcs-gamma "$DIR/$G.org" "$GAMMA_CACHED"
     seed_note zzcs-delta "$DIR/$D.org" "$DELTA_CACHED"
+    seed_note zzcs-compact "$DIR/$C.org" "$COMPACT_CACHED"
     for i in 1 2 3 4 5 6 7 8; do seed_note "zzcs-f$i" "zzfill/cs$i.org" "$(filler "$i")"; done
 
     # The first launch after pm clear is slow on a cold pooled AVD (back-nav
@@ -412,7 +458,7 @@ run_flow() { # TAG
     e2e_wait_text "$DIR" 20
     pid=$(app_pid)
     [ -n "$pid" ] || { echo "e2e: FAIL — app not running after launch" >&2; exit 1; }
-    assert_cached_tree_painted_first "$tag" 12
+    assert_tree_painted_first "$tag" 13
     e2e_assert_text "cstop"
     e2e_assert_below_status_bar "Notes"
     assert_absent "No synced notes"
@@ -429,6 +475,7 @@ run_flow() { # TAG
     e2e_wait_text "$A" 15
     e2e_assert_text "$G"
     e2e_assert_text "$D"
+    e2e_assert_text "$C"
     assert_absent "$B"
     assert_absent "$MOVED"
     assert_absent "No notes match"
@@ -502,7 +549,9 @@ run_flow() { # TAG
     assert_absent "This folder is empty"
     shot "${tag}-4-folder-reflowed-in-place"
 
-    # ---------- 5. edit the note while a sync is in flight ----------------
+    # ---------- 5a. edit the note while a sync is in flight: clean merge --
+    # The checkbox row is two nodes: the bold "- [ ] " (the tap target) and
+    # the item text. "cached todo" alone does not toggle it.
     log_reset "$tag"
     sync_hold
     wait_until 10 sync_logged "$tag" "e2e sync hold engaged"
@@ -510,15 +559,16 @@ run_flow() { # TAG
     server_set zzcs-alpha "$DIR/$A.org" "$ALPHA_REMOTE"       # newer on the server, not pulled
     e2e_tap_text "$A"
     e2e_wait_text "SYNCED-ALPHA" 30
-    e2e_assert_text "[ ] cached todo"
+    e2e_assert_text "- [ ] "
+    e2e_assert_text "cached todo"
     assert_absent "REMOTE-APPEND"
     state_is "$seq_f" || { echo "e2e: FAIL — watermark moved while held (edit)" >&2; exit 1; }
-    e2e_tap_text "[ ] cached todo"                             # immediate save + push
-    e2e_wait_text "[X] cached todo" 30
+    e2e_tap_text "- [ ] "                                     # immediate save + push
+    e2e_wait_text "- [X] " 30
     # The push meets the newer revision, merges, and the open view is told.
     e2e_wait_text "REMOTE-APPEND" 60
-    e2e_assert_text "[X] cached todo"
-    assert_absent "<<<<<<<"
+    e2e_assert_text "- [X] "
+    assert_absent "$MARKERS"
     app_pid_unchanged "$pid" "edit during sync"
     local server; server=$(doc_content zzcs-alpha)
     content_has "$server" "REMOTE-APPEND" "server alpha after the merge"
@@ -537,35 +587,70 @@ run_flow() { # TAG
         sleep 0.3
     done
     wait_until 10 sync_logged "$tag" "skipping stale change for $DIR/$A.org"
-    e2e_assert_text "[X] cached todo"
+    e2e_assert_text "- [X] "
     e2e_assert_text "REMOTE-APPEND"
     app_pid_unchanged "$pid" "release after the edit"
     shot "${tag}-5b-edit-survives-sync-landing"
+
+    # ---------- 5c. same race on a compact note: the conflict is shown -----
+    press_back
+    e2e_wait_text "Up one folder" 20
+    log_reset "$tag"
+    sync_hold
+    wait_until 10 sync_logged "$tag" "e2e sync hold engaged"
+    local seq_h; seq_h=$(sync_state last_seq)
+    server_set zzcs-compact "$DIR/$C.org" "$COMPACT_REMOTE"
+    e2e_tap_text "$C"
+    e2e_wait_text "COMPACT-CACHED" 30
+    e2e_assert_text "- [ ] "
+    assert_absent "REMOTE-TAIL"
+    state_is "$seq_h" || { echo "e2e: FAIL — watermark moved while held (compact edit)" >&2; exit 1; }
+    e2e_tap_text "- [ ] "
+    # Existing conflict behavior, now visible at once in the open note:
+    # markers holding both sides, and the remote copy snapshotted next to it.
+    e2e_wait_text "$MARKERS" 60
+    e2e_assert_text "compact todo"
+    e2e_assert_text "REMOTE-TAIL"
+    app_pid_unchanged "$pid" "conflicting edit during sync"
+    wait_until 10 conflict_snapshot_exists "$DIR/$C" \
+        || { echo "e2e: FAIL — no .conflict snapshot of the remote copy" >&2; exit 1; }
+    server=$(doc_content zzcs-compact)
+    content_has "$server" "<<<<<<< (ours)" "server compact after the merge"
+    content_has "$server" "compact todo" "server compact after the merge"
+    content_has "$server" "REMOTE-TAIL" "server compact after the merge"
+    shot "${tag}-5c-conflict-shown-in-open-note"
+    sync_release
+    wait_until 40 state_moved_past "$seq_h" || { echo "e2e: FAIL — watermark never advanced after release" >&2; exit 1; }
+    wait_until 10 sync_logged "$tag" "skipping stale change for $DIR/$C.org"
+    e2e_assert_text "$MARKERS"
+    e2e_assert_text "REMOTE-TAIL"
+    app_pid_unchanged "$pid" "release after the conflicting edit"
 
     # ---------- 6. the open note is deleted by the sync -------------------
     log_reset "$tag"
     sync_hold
     wait_until 10 sync_logged "$tag" "e2e sync hold engaged"
     local seq_g; seq_g=$(sync_state last_seq)
-    server_delete zzcs-alpha "$DIR/$A.org" "$ALPHA_REMOTE"
+    server_delete zzcs-compact "$DIR/$C.org" "$(doc_content zzcs-compact)"
     sleep 3
-    e2e_assert_text "REMOTE-APPEND"                            # held: the note is still shown
+    e2e_assert_text "REMOTE-TAIL"                             # held: the note is still shown
     state_is "$seq_g" || { echo "e2e: FAIL — watermark moved while held (delete)" >&2; exit 1; }
     sync_release
     e2e_wait_text "not on this device" 60
     e2e_assert_text "Edit"                                     # the view is not yanked away
-    e2e_assert_below_status_bar "$A"
+    e2e_assert_below_status_bar "$C"
     assert_absent "Up one folder"
-    e2e_wait_gone "REMOTE-APPEND" 10
+    e2e_wait_gone "REMOTE-TAIL" 10
     app_pid_unchanged "$pid" "release deleting the open note"
     wait_until 30 state_moved_past "$seq_g" || { echo "e2e: FAIL — watermark never advanced after release" >&2; exit 1; }
-    file_missing "$DIR/$A.org" || { echo "e2e: FAIL — deleted note still on disk" >&2; exit 1; }
-    wait_until 20 state_lacks "$DIR/$A.org"
+    file_missing "$DIR/$C.org" || { echo "e2e: FAIL — deleted note still on disk" >&2; exit 1; }
+    wait_until 20 state_lacks "$DIR/$C.org"
     shot "${tag}-6-open-note-deleted"
     press_back
     e2e_wait_text "Up one folder" 20
-    assert_absent "$A"
+    assert_absent "$C"
     e2e_assert_text "$L"
+    e2e_assert_text "$A"
     shot "${tag}-6b-back-to-folder"
 
     no_crash "$tag"

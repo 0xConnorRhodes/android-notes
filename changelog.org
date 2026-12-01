@@ -1,5 +1,82 @@
 #+title: notes changelog
 
+* Cold start shows the cached folders and notes at once; a sync landing updates the open note in place (v134)
+<2026-12-02 Wed>
+
+The Notes list used to compose empty on a cold start and show "No synced
+notes yet." until the directory of about 1.8k notes had been walked. It
+then re-sorted when the recency preference loaded, and rebuilt on every
+sync status change. The list is now a small store (NotesTree) that
+starts loading in Application.onCreate. It reads the tree the home last
+settled on from files/notes-tree.snapshot (one line per note: path,
+size, mtime, last-opened time, already in list order), publishes it,
+then walks the notes directory and publishes that. The first frame has
+the tree. The empty state waits until the directory has really been
+read, so it shows on a first launch with nothing on the device and
+never over a populated cache. The list changes only when a listing
+differs from what is on screen, so sync status changes no longer
+rebuild it, and every settled listing is written back as the next cold
+start's snapshot. Folders, search and opening notes work the same on
+the snapshot as on the directory.
+
+A note opened from the cache opens on its cached text and updates in
+place when the sync lands: same screen, same scroll position, search
+and filter kept. Three fixes behind that. A pull written between the
+note's first read and its subscription to sync changes was never
+delivered; the view now subscribes first and re-checks the file once. A
+pull that touched other notes cancelled the refresh of the open one,
+because the path filter sat inside collectLatest; it now sits before
+it. A checkbox tapped while the refreshed text was being parsed won the
+file but lost the screen; the refresh now re-reads when a local edit
+started meanwhile.
+
+What happens to the open note when the sync lands:
+
+- Server changed it: the note stays open and shows the synced text.
+- Server deleted or renamed it: the note is replaced by "This note is
+  not on this device. It was deleted, renamed or moved on another
+  device, or it has not synced yet." The view stays where it is. A
+  blank note used to be shown instead.
+- A checkbox toggled on the cached note while the sync was in flight:
+  the save is pushed, meets the server's newer revision, and is 3-way
+  merged. On a note already in the form the app writes after a
+  structural edit the merge is clean and the open note picks up the
+  server's lines at once (a push that merged used to leave the view
+  stale until reopen). On a compact note, as other clients write it, the
+  save's blank-line normalization overlaps a remote append, so the
+  existing conflict behavior applies and now shows in the open note
+  immediately: markers holding both sides, plus a .conflict snapshot of
+  the remote copy.
+- A pull batch fetched before that push used to rewrite the merged file
+  with the pre-merge server copy, dropping the edit from disk and from
+  the screen until the push echoed back. A change whose revision is
+  behind what the device already holds for the same document is now
+  skipped.
+- Folders and notes appearing or disappearing: the list reflows in
+  place. The user stays in the folder they chose, even when the sync
+  empties it ("This folder is empty." with the Up button).
+
+E2E: new scenario cold-start-cache, on the fold AVD folded and
+unfolded. It builds a real cache from the scratch notes-e2e database,
+changes the server while the app is stopped, and cold-starts with the
+sync held (new e2e sync gate: the e2e_sync_hold marker plus a debug-set
+SyncTestReceiver taking SYNC_HOLD and SYNC_RELEASE, -Papp.e2e builds
+only). It asserts in order: the cached tree is the first thing the home
+composes and the empty state is never composed; folder, cached note,
+rapid back and open while held; release, with the note still open and
+showing the synced text and the folder settled; a tree change under the
+user with a tap made as it lands; a toggle during a held sync (clean
+merge, then the conflict case); the open note deleted. The app pid is
+compared across every release and logcat is grepped for FATAL and ANR.
+Screenshots at the cached state and the settled state in both postures,
+status bar legibility checked on each.
+
+Unit tests: NotesTreeTest (cached tree before the walk, no re-emission
+without change, failed walk keeps the cache, corrupt snapshot lines),
+CouchSyncColdStartTest (edit to a cached note merges and tells the open
+view, held pull stays off disk, stale change skipped, source built
+before the engine pushes once it attaches, adjacent edit lands as
+markers), ViewModeToggleMergeTest, HomeTreeTest, DocumentReloadStateTest.
 * Send to Agent toolbar button 30% narrower (v133)
 <2026-12-01 Tue>
 

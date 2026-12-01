@@ -153,7 +153,8 @@ fun SyncedNotesScreen(
     val searchFocus = remember { FocusRequester() }
     // The tree lives in app.notesTree; read here so the create-from-search
     // button can check the candidate filename against every note path.
-    val notes by app.notesTree.entries.collectAsState()
+    val tree by app.notesTree.state.collectAsState()
+    val notes = tree.entries
 
     // Launcher quick-action "New note" → pop the create dialog once.
     LaunchedEffect(autoCreate) {
@@ -403,10 +404,11 @@ private fun NotesList(
 
     // The tree: the last settled snapshot at once, then the directory. The
     // store only re-emits when a listing differs from what is on screen.
-    val notes by app.notesTree.entries.collectAsState()
-    // False until a real listing has landed in this process. Until then an
-    // empty tree means "not listed yet", never "no notes".
-    val fresh by app.notesTree.fresh.collectAsState()
+    // `fresh` is false until a real listing has landed in this process;
+    // until then an empty tree means "not listed yet", never "no notes".
+    val tree by app.notesTree.state.collectAsState()
+    val notes = tree.entries
+    val fresh = tree.fresh
 
     // Re-list whenever the sync engine reports a cycle (a pull wrote or
     // removed files, a local save queued a push), on resume, and after a

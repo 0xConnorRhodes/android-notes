@@ -82,31 +82,36 @@ class NotesTreeTest {
         )
         tree.loadAsync()
 
-        await { tree.entries.value.isNotEmpty() }
-        assertFalse("no listing has landed", tree.fresh.value)
+        await { tree.state.value.entries.isNotEmpty() }
+        assertFalse("no listing has landed", tree.state.value.fresh)
         assertEquals(
             "the snapshot's tree, in the snapshot's order",
             listOf("a/one.org", "b/three.org", "a/two.org"),
-            paths(tree.entries.value),
+            paths(tree.state.value.entries),
         )
 
         // The walk lands: exactly the directory, recency kept, newcomer placed by mtime.
         walk.complete(Unit)
-        withTimeout(10_000) { tree.fresh.first { it } }
-        assertTrue(tree.fresh.value)
-        assertEquals(listOf("a/one.org", "late.org", "b/three.org", "a/two.org"), paths(tree.entries.value))
+        withTimeout(10_000) { tree.state.first { it.fresh } }
+        assertTrue(tree.state.value.fresh)
+        assertEquals(listOf("a/one.org", "late.org", "b/three.org", "a/two.org"), paths(tree.state.value.entries))
     }
 
     @Test
     fun firstLaunchWithoutSnapshotOrNotesIsEmptyOnlyOnceListed() = runBlocking {
         val dir = tmp.newFolder("notes")
         val snapshot = File(tmp.root, "snapshot")
-        val tree = NotesTree(dir, snapshot, scope, quietPrefs, io = Dispatchers.Default)
+        val walk = CompletableDeferred<Unit>()
+        val tree = NotesTree(
+            dir, snapshot, scope, quietPrefs, io = Dispatchers.Default,
+            list = { walk.await(); listOrgFiles(it) },
+        )
         tree.loadAsync()
 
-        assertFalse("not listed yet: blank, not an empty state", tree.fresh.value)
-        withTimeout(10_000) { tree.fresh.first { it } }
-        assertTrue(tree.entries.value.isEmpty())
+        assertFalse("not listed yet: blank, not an empty state", tree.state.value.fresh)
+        walk.complete(Unit)
+        withTimeout(10_000) { tree.state.first { it.fresh } }
+        assertTrue(tree.state.value.entries.isEmpty())
         assertFalse("nothing to cache for an empty vault", snapshot.exists())
     }
 
@@ -121,13 +126,13 @@ class NotesTreeTest {
             list = { walks.incrementAndGet(); listOrgFiles(it) },
         )
         tree.loadAsync()
-        withTimeout(10_000) { tree.fresh.first { it } }
-        val seen = ArrayList<List<NoteEntry>>()
+        withTimeout(10_000) { tree.state.first { it.fresh } }
+        val seen = ArrayList<NotesTreeState>()
         val collector = CoroutineScope(Dispatchers.Unconfined).launch {
-            tree.entries.collect { seen += it }
+            tree.state.collect { seen += it }
         }
         try {
-            val listed = tree.entries.value
+            val listed = tree.state.value.entries
             // Resume, a sync status flap, another resume: three requests while no file changed.
             tree.refresh()
             tree.refresh()
@@ -136,7 +141,7 @@ class NotesTreeTest {
             await { walks.get() >= 2 }
             delay(300)
             assertEquals("only the value the collector started with", 1, seen.size)
-            assertTrue(seen[0] === listed)
+            assertTrue(seen[0].entries === listed)
         } finally {
             collector.cancel()
         }
@@ -151,8 +156,8 @@ class NotesTreeTest {
         val snapshot = File(tmp.root, "snapshot")
         val tree = NotesTree(dir, snapshot, scope, quietPrefs, io = Dispatchers.Default)
         tree.loadAsync()
-        withTimeout(10_000) { tree.fresh.first { it } }
-        assertEquals(listOf("b/two.org", "a/gone.org", "a/one.org"), paths(tree.entries.value))
+        withTimeout(10_000) { tree.state.first { it.fresh } }
+        assertEquals(listOf("b/two.org", "a/gone.org", "a/one.org"), paths(tree.state.value.entries))
 
         // What a pull does to the directory: a note deleted, one added, one edited.
         assertTrue(File(dir, "a/gone.org").delete())
@@ -160,11 +165,12 @@ class NotesTreeTest {
         note(dir, "a/one.org", 9_500)
 
         tree.refresh()
-        await { tree.entries.value.size == 3 && tree.entries.value.none { it.path == "a/gone.org" } }
-        assertEquals("no stale row lingers", listOrgFiles(dir).sortedWith(NotesTree.ORDER), tree.entries.value)
-        assertEquals(listOf("a/one.org", "c/three.org", "b/two.org"), paths(tree.entries.value))
-        // …and the settled tree is what the next cold start paints.
-        assertEquals(tree.entries.value, NotesTree.parseSnapshot(snapshot.readText(), dir))
+        await { tree.state.value.entries.size == 3 && tree.state.value.entries.none { it.path == "a/gone.org" } }
+        assertEquals("no stale row lingers", listOrgFiles(dir).sortedWith(NotesTree.ORDER), tree.state.value.entries)
+        assertEquals(listOf("a/one.org", "c/three.org", "b/two.org"), paths(tree.state.value.entries))
+        // …and the settled tree is what the next cold start paints (the file
+        // is written just after the rows are published).
+        await { NotesTree.parseSnapshot(snapshot.readText(), dir) == tree.state.value.entries }
     }
 
     @Test
@@ -176,15 +182,17 @@ class NotesTreeTest {
         val prefs = Channel<Map<String, Long>>(Channel.CONFLATED)
         val tree = NotesTree(dir, snapshot, scope, prefs.receiveAsFlow(), io = Dispatchers.Default)
         tree.loadAsync()
-        withTimeout(10_000) { tree.fresh.first { it } }
-        assertEquals("mtime order until the prefs load", listOf("new.org", "old.org"), paths(tree.entries.value))
+        withTimeout(10_000) { tree.state.first { it.fresh } }
+        assertEquals("mtime order until the prefs load", listOf("new.org", "old.org"), paths(tree.state.value.entries))
 
         // DataStore's first emission: old.org was opened from the list recently.
         prefs.send(mapOf("old.org" to 5_000L))
-        await { paths(tree.entries.value) == listOf("old.org", "new.org") }
-        assertEquals(5_000L, tree.entries.value.first { it.path == "old.org" }.opened)
-        assertEquals(0L, tree.entries.value.first { it.path == "new.org" }.opened)
-        assertEquals(tree.entries.value, NotesTree.parseSnapshot(snapshot.readText(), dir))
+        await { paths(tree.state.value.entries) == listOf("old.org", "new.org") }
+        // Read once: rows and "listed" come from the same value.
+        val settled = tree.state.value
+        assertEquals(5_000L, settled.entries.first { it.path == "old.org" }.opened)
+        assertEquals(0L, settled.entries.first { it.path == "new.org" }.opened)
+        await { NotesTree.parseSnapshot(snapshot.readText(), dir) == settled.entries }
     }
 
     @Test
@@ -199,10 +207,10 @@ class NotesTreeTest {
             list = { throw IOException("disk unavailable") },
         )
         tree.loadAsync()
-        await { tree.entries.value.isNotEmpty() }
+        await { tree.state.value.entries.isNotEmpty() }
         delay(200)
-        assertEquals(listOf("a/two.org", "a/one.org"), paths(tree.entries.value))
-        assertFalse("never marked fresh: the empty state must not replace the cache", tree.fresh.value)
+        assertEquals(listOf("a/two.org", "a/one.org"), paths(tree.state.value.entries))
+        assertFalse("never marked fresh: the empty state must not replace the cache", tree.state.value.fresh)
     }
 
     @Test
