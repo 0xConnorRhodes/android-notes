@@ -167,7 +167,7 @@ pill = snow[2] - snow[0]
 ratio = pill / normal
 if not (2.7 <= ratio <= 3.3):
     sys.exit(f"FAIL: pill width {pill}px is {ratio:.2f}x a normal toolbar button ({normal}px), want 3x")
-with open(os.environ["E2E_SNOW"], "w") as f: f.write("\t".join(str(v) for v in snow))
+with open(os.environ["E2E_SNOW"], "w") as f: f.write("\t".join(str(v) for v in snow) + "\n")
 print(f"editor toolbar check: pill={snow} toolbar={toolbar} normal_button={normal}px ratio={ratio:.2f} inside, right end")
 PYEOF
 }
@@ -245,7 +245,7 @@ run_pass() { # LABEL
     # pill): the pill must stay in exactly the same place, with no
     # button behind it (its bounds after scrolling are identical).
     local sx1 sy1 sx2 sy2 tb_cx tb_cy
-    IFS=$'\t' read -r sx1 sy1 sx2 sy2 < "$E2E_OUT/$label-snow.txt"
+    IFS=$'\t' read -r sx1 sy1 sx2 sy2 < "$E2E_OUT/$label-snow.txt" || true
     tb_cy=$(( (sy1 + sy2) / 2 ))
     tb_cx=$(( sx1 / 2 ))
     inp swipe "$(( tb_cx + 200 ))" "$tb_cy" "$(( tb_cx - 200 ))" "$tb_cy" 300
