@@ -74,7 +74,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,6 +85,7 @@ import com.connor.notes.BuildConfig
 import com.connor.notes.attach.AttachmentUploader
 import com.connor.notes.data.ToolbarButton
 import com.connor.notes.data.ToolbarConfig
+import com.connor.notes.org.HeadingTags
 import com.connor.notes.org.charOffsetOfSourceLine
 import com.connor.notes.sendtoagent.NoteSendContext
 import com.connor.notes.sendtoagent.SendToAgentOverlay
@@ -462,6 +466,7 @@ fun OrgEditor(
     var specialKeySub by remember { mutableStateOf<SpecialKeyEntry?>(null) }
     var checklistOpen by remember { mutableStateOf(false) }
     var linkPickerOpen by remember { mutableStateOf(false) }
+    var tagPickerOpen by remember { mutableStateOf(false) }
     var snippetPickerOpen by remember { mutableStateOf(false) }
     // Hyperlink overlay prefills, captured when the globe button is tapped:
     // (clipboard URL or "", editor selection). Null = overlay closed.
@@ -791,6 +796,7 @@ fun OrgEditor(
                 onSnippetPicker = { snippetPickerOpen = true },
                 onSnippetRepeat = ::repeatLastSnippet,
                 onLinkPicker = if (linkNotesDir != null) ({ linkPickerOpen = true }) else null,
+                onTagPicker = { tagPickerOpen = true },
                 onHyperlink = {
                     hyperlinkPrefill = hyperlinkPrefillUrl(clipboardManager.getText()?.text) to selectedText(fieldValue)
                 },
@@ -885,6 +891,21 @@ fun OrgEditor(
                 moveCaretTo(offset)
             },
             onDismiss = { checklistOpen = false },
+        )
+    }
+    if (tagPickerOpen) {
+        TagPickerSheet(
+            content = fieldValue.text,
+            cursor = fieldValue.selection.start,
+            onInsert = { tags ->
+                tagPickerOpen = false
+                transform { tv ->
+                    HeadingTags.applyTags(tv.text, tv.selection.start, tags)?.let { applied ->
+                        TextFieldValue(applied.text, TextRange(applied.cursor))
+                    } ?: tv
+                }
+            },
+            onDismiss = { tagPickerOpen = false },
         )
     }
     if (linkPickerOpen && linkNotesDir != null) {
@@ -982,6 +1003,7 @@ private fun EditorToolbar(
     onSnippetRepeat: () -> Unit,
     onStartNewLine: (Boolean) -> Unit,
     onLinkPicker: (() -> Unit)? = null,
+    onTagPicker: (() -> Unit)? = null,
     onHyperlink: (() -> Unit)? = null,
     onAttachImage: (() -> Unit)? = null,
     attachBusy: Boolean = false,
@@ -1045,9 +1067,25 @@ private fun EditorToolbar(
                         onLongClick = { onStartNewLine(true) },
                     ) { onStartNewLine(false) }
                     ToolbarButton.Quote -> ToolbarBtn(button.icon(), button.label) { onTransform { toggleQuote(it) } }
+                    ToolbarButton.Tags -> ToolbarBtnText("#", button.label) { onTagPicker?.invoke() }
                 }
             }
         }
+    }
+}
+
+/** A toolbar button whose glyph is a text character, not an icon: the
+ *  tag button's `#`. Same 48dp footprint as [ToolbarBtn]; the label is
+ *  the content description, so it is findable like every other button. */
+@Composable
+private fun ToolbarBtnText(glyph: String, desc: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Text(
+            glyph,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleLarge,
+            modifier = Modifier.semantics { contentDescription = desc },
+        )
     }
 }
 

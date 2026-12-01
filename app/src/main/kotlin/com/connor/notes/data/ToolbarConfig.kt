@@ -32,7 +32,8 @@ enum class ToolbarButton(val id: String, val label: String) {
     DeleteLines("delete_lines", "Delete lines"),
     InsertSnippet("insert_snippet", "Insert snippet"),
     StartNewLine("start_new_line", "Start new line"),
-    Quote("quote", "Quote");
+    Quote("quote", "Quote"),
+    Tags("tags", "Add tags");
 
     companion object {
         fun fromId(id: String): ToolbarButton? = entries.firstOrNull { it.id == id }

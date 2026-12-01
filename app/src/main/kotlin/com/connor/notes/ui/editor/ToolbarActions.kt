@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Tag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.AlertDialog
@@ -797,4 +798,5 @@ internal fun ToolbarButton.icon(): ImageVector = when (this) {
     ToolbarButton.InsertSnippet -> Icons.Filled.Description
     ToolbarButton.StartNewLine -> Icons.AutoMirrored.Filled.KeyboardReturn
     ToolbarButton.Quote -> Icons.Filled.FormatQuote
+    ToolbarButton.Tags -> Icons.Filled.Tag
 }
