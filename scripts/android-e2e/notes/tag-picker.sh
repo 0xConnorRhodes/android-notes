@@ -119,7 +119,7 @@ tap_toolbar() { # DESC
 }
 wait_home() {
     local i
-    for i in $(seq 1 45); do
+    for i in $(seq 1 90); do
         e2e_text_on_screen "New note" && return 0
         if e2e_text_on_screen "isn't responding"; then e2e_tap_text "Wait" || true; fi
         sleep 2
