@@ -91,9 +91,9 @@ for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
 }
 # Scroll the horizontal toolbar until DESC is fully on screen and stable, tap it.
 tap_toolbar() { # DESC
-    local desc="$1" i c p="" y x
+    local desc="$1" i c p="" y x ty=""
     INP_D=$(notes_display); INP_D=${INP_D:-0}
-    for i in $(seq 1 30); do
+    for i in $(seq 1 40); do
         c=$(onscreen_desc_center "$desc")
         if [ -n "$c" ]; then
             if [ "$c" = "$p" ]; then
@@ -103,14 +103,15 @@ tap_toolbar() { # DESC
             p="$c"; sleep 0.5; continue
         fi
         p=""
-        y=""
-        for d in Undo Bold Italic Code; do
-            c=$(e2e_node_center "$d" 2>/dev/null || true); y=${c##* }
-            [ -n "$y" ] && [ "$y" != "$c" ] && break
-            y=""
-        done
-        [ -n "$y" ] || y=2100
-        adb_e shell input -d "$INP_D" swipe 700 "$y" 200 "$y" 300 >/dev/null 2>&1 || true
+        if [ -z "$ty" ]; then
+            for d in Undo Bold Italic Code Link Quote; do
+                c=$(e2e_node_center "$d" 2>/dev/null || true); ty=${c##* }
+                [ -n "$ty" ] && [ "$ty" != "$c" ] && break
+                ty=""
+            done
+        fi
+        [ -n "$ty" ] || ty=2100
+        adb_e shell input -d "$INP_D" swipe 800 "$ty" 100 "$ty" 300 >/dev/null 2>&1 || true
         sleep 1
     done
     e2e_dump | grep -oE 'content-desc="[^"]*"' | sort -u >&2 || true
