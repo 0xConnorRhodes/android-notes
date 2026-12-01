@@ -148,10 +148,13 @@ import re, sys
 best = None; bestlen = -1
 for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
     tag = node.group(0)
-    m = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\", tag)
+    m = re.search(r"bounds=..([0-9]+),([0-9]+)..([0-9]+),([0-9]+).", tag)
     if not m: continue
-    t = re.search(r" text=\"([^\"]*)\"", tag)
-    l = len(t.group(1)) if t else 0
+    ts = tag.find(" text=")
+    l = 0
+    if ts >= 0:
+        rest = tag[ts + 7:]
+        l = len(rest.split(chr(34))[0])
     if l >= bestlen:
         bestlen = l; best = m.groups()
 if best: print(" ".join(best))
