@@ -172,8 +172,10 @@ print(f"editor toolbar check: pill={snow} toolbar={toolbar} normal_button={norma
 PYEOF
 }
 
-snow_bounds() { # -> x1 y1 x2 y2 of the Send to Agent node, from a fresh dump
-    e2e_dump | python3 -c '
+snow_bounds() { # -> x1 y1 x2 y2 of the Send to Agent node, from a fresh dump (retried: dumps flake under load)
+    local i out
+    for i in 1 2 3 4 5; do
+        out=$(e2e_dump | python3 -c '
 import re, sys
 xml = sys.stdin.read()
 for node in re.finditer(r"<node [^>]*>", xml):
@@ -184,7 +186,10 @@ for node in re.finditer(r"<node [^>]*>", xml):
         print(" ".join(bm.groups())); break
 else:
     sys.exit(1)
-'
+') && { printf '%s' "$out"; return 0; }
+        sleep 1
+    done
+    return 1
 }
 
 run_pass() { # LABEL
