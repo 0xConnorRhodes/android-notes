@@ -9,9 +9,9 @@
 #   2. Narrow view (long-press the headline): button present;
 #      screenshot; back to the document.
 #   3. Editor (Edit button): the Send to Agent button is the
-#      pinned triple-width pill at the right end of the editor
-#      toolbar itself (inside the toolbar bounds, 3x a normal
-#      toolbar button wide, no floating button above the toolbar);
+#      pinned pill at the right end of the editor
+#      toolbar itself (inside the toolbar bounds, 2.1x a normal
+#      toolbar button wide, 70% of its former 3x width, no floating button above the toolbar);
 #      scrolling the toolbar row leaves the pill in exactly the
 #      same place; screenshots at two scroll positions; tap the
 #      pill records (red pill screenshot), tap again stops; hold
@@ -156,7 +156,7 @@ if not (snow[0] >= toolbar[0] and snow[2] <= toolbar[2] and snow[1] >= toolbar[1
     sys.exit(f"FAIL: snowflake {snow} is not inside editor toolbar {toolbar}")
 if toolbar[2] - snow[2] > (snow[2] - snow[0]) // 2:
     sys.exit(f"FAIL: snowflake {snow} is not at the right end of toolbar {toolbar}")
-# Width is 3x a normal toolbar button (its clickable ancestor).
+# Width is 2.1x a normal toolbar button (its clickable ancestor): 70% of the former 3x width.
 widths = []
 for bb in btn_bounds:
     if bb[0] >= toolbar[0] and bb[2] <= snow[0]:
@@ -165,8 +165,8 @@ if not widths: sys.exit("no normal toolbar button found left of the pill")
 normal = sorted(widths)[len(widths) // 2]
 pill = snow[2] - snow[0]
 ratio = pill / normal
-if not (2.7 <= ratio <= 3.3):
-    sys.exit(f"FAIL: pill width {pill}px is {ratio:.2f}x a normal toolbar button ({normal}px), want 3x")
+if not (1.89 <= ratio <= 2.31):
+    sys.exit(f"FAIL: pill width {pill}px is {ratio:.2f}x a normal toolbar button ({normal}px), want 2.1x")
 with open(os.environ["E2E_SNOW"], "w") as f: f.write("\t".join(str(v) for v in snow) + "\n")
 print(f"editor toolbar check: pill={snow} toolbar={toolbar} normal_button={normal}px ratio={ratio:.2f} inside, right end")
 PYEOF

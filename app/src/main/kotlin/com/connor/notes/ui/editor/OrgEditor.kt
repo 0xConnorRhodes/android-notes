@@ -779,7 +779,7 @@ fun OrgEditor(
             }
             // The whole-bar switch: settings can hide the bar entirely.
             // When it is visible and this editor has Send to Agent, the
-            // voice button is the toolbar's pinned triple-width pill.
+            // voice button is the toolbar's pinned pill.
             if (toolbar.visible) EditorToolbar(
                 config = toolbar,
                 voiceButton = if (sendContext != null) {

@@ -76,8 +76,8 @@ const val MAX_RECORD_MS = 600_000
 /** Recording button background (the Muse voice apps' red). */
 val SendRecordingRed = Color(0xFF8E1F1F)
 
-/** Width of the integrated toolbar voice button: 3x a 48dp ToolbarBtn. */
-val SendToAgentToolbarButtonWidth = 144.dp
+/** Width of the integrated toolbar voice button: 100.8dp, 70% of the former 144dp (3x a 48dp ToolbarBtn). */
+val SendToAgentToolbarButtonWidth = 100.8.dp
 val SendToAgentToolbarButtonHeight = 48.dp
 
 enum class SendMode { IDLE, RECORDING, TEXT }
@@ -259,7 +259,7 @@ private fun Modifier.sendButtonSemantics(recording: Boolean): Modifier = semanti
 
 /**
  * The integrated editor-toolbar voice button: a pinned pill at the
- * right end of the toolbar, 144dp wide (3x a normal 48dp toolbar
+ * right end of the toolbar, 100.8dp wide (2.1x a normal 48dp toolbar
  * button) and 48dp tall, primaryContainer fill, white snowflake only.
  * It is not part of ToolbarConfig: not reorderable or hideable.
  * Recording turns it SendRecordingRed with a pulse inside the pill.
