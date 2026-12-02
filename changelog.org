@@ -1,5 +1,19 @@
 #+title: notes changelog
 
+* Send to Agent toolbar button 30% narrower (v133)
+<2026-12-01 Tue>
+
+The Send to Agent pill at the right end of the editor
+toolbar is 100.8dp wide, 70% of its former 144dp (2.1x a
+normal 48dp toolbar button, down from 3x). Height, icon,
+colors, position at the right end of the toolbar, and all
+gestures are unchanged. No other toolbar button changed;
+the freed space goes to the scrolling toolbar row to its
+left. Verified by the send-to-agent e2e in folded and
+unfolded postures: the pill measures ratio 2.10 against a
+normal toolbar button in both, with the status bar
+legibility check passing.
+
 * Send to Agent voice button integrated into the editor toolbar (v132)
 <2026-12-01 Mon>
 
