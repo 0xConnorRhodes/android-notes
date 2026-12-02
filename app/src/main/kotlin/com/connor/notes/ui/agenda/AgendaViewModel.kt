@@ -91,14 +91,19 @@ class AgendaViewModel(private val app: NotesApp) : ViewModel() {
      *  below, the app crashed at launch with an NPE on a null `scans`). */
     private val scans = SingleFlight(viewModelScope)
 
+    /** The scan + its per-note cache: one scan at a time (single-flight
+     *  above), so this instance is confined and needs no locking.
+     *  Above `init` for the same reason as [scans]: the scan hops to
+     *  Dispatchers.Default, and that thread reached this field before the
+     *  main thread had run the initializer (2026-12-02: a cold start
+     *  crashed with an NPE on a null `todoScan`; it depends on which
+     *  thread gets there first, so it is intermittent). */
+    private val todoScan = TodoScan()
+
     // The Agenda page is composed off-screen from app launch (the home
     // pager keeps both tabs), so this scan runs at launch and the list is
     // normally ready before the tab is first tapped.
     init { reload() }
-
-    /** The scan + its per-note cache: one scan at a time (single-flight
-     *  above), so this instance is confined and needs no locking. */
-    private val todoScan = TodoScan()
 
     /** Re-scan every synced note for TODO headlines. Safe to call on sync
      *  updates / resume / tab activation; concurrent calls coalesce, and

@@ -56,6 +56,13 @@ What happens to the open note when the sync lands:
   place. The user stays in the folder they chose, even when the sync
   empties it ("This folder is empty." with the Up button).
 
+Also fixed: a cold start could crash with a NullPointerException in
+the Agenda scan. The Agenda tab's launch-time scan reads its per-note
+cache from a background thread, and the field was initialized after
+the init block that starts the scan, so the background thread could
+get there first. The field is now declared above it, like the scan
+lock already was. Intermittent, seen once in the cold-start e2e run.
+
 E2E: new scenario cold-start-cache, on the fold AVD folded and
 unfolded. It builds a real cache from the scratch notes-e2e database,
 changes the server while the app is stopped, and cold-starts with the
