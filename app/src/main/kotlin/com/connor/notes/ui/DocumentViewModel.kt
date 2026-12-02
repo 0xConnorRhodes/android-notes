@@ -284,7 +284,14 @@ class DocumentViewModel(
                 return
             }
             val text = src.content()
-            val previous = _state.value.doc
+            // Unchanged on disk: nothing to swap. This is the common case for
+            // the check made right after subscribing (most opens), so a note
+            // is not re-parsed and its rows are not rebuilt every time it is
+            // opened. A screen showing an error is refreshed even by equal
+            // text: the note may have come back exactly as it was.
+            val shown = _state.value
+            if (shown.error == null && shown.doc != null && text == shown.sourceText) return
+            val previous = shown.doc
             val doc = withContext(Dispatchers.Default) {
                 OrgParser.parse(text).also { applyDefaultVisibility(it); expandAll(it) }
                     .also { fresh -> if (previous != null) carryFoldState(previous, fresh) }
