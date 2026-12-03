@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* Inbound sync verified after a staleness report; the established-install sync path is now covered by a regression test
+* Inbound sync verified after a staleness report; the established-install sync path is now covered by a regression test (v135)
 <2026-12-03 Thu>
 
 A report that edits made on the computer stopped reaching the phone on
