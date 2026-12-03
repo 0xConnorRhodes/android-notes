@@ -83,7 +83,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connor.notes.BuildConfig
 import com.connor.notes.attach.AttachmentUploader
-import com.connor.notes.attach.attachEachInOrder
 import com.connor.notes.data.ToolbarButton
 import com.connor.notes.data.ToolbarConfig
 import com.connor.notes.org.HeadingTags
@@ -408,49 +407,43 @@ fun OrgEditor(
     )
 
     // --- Image attachments (upload to S2, insert [[url]]) ------------------
-    // Photo picker (multi-select) -> multipart POST
-    // the configured upload endpoint -> insert each returned capability URL
-    // (slug + random token, no auth on s2) as an org image link, in pick
-    // order, exactly as if the images had been attached one at a time.
-    // Runs on [attachScope] when given so closing the editor mid-upload
-    // can't drop the links: the late onChange still flows through the
-    // caller's app-scoped persist path.
+    // Photo picker → multipart POST the configured upload endpoint →
+    // insert the returned capability URL (slug + random token, no auth on
+    // s2) as an org image link. Runs on [attachScope] when given so closing
+    // the editor mid-upload can't drop the link: the late onChange still
+    // flows through the caller's app-scoped persist path.
     val uploadScope = attachScope ?: rememberCoroutineScope()
     var uploading by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
     val pickImage = rememberLauncherForActivityResult(
-        ActivityResultContracts.PickMultipleVisualMedia(),
-    ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) {
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri: Uri? ->
+        if (uri != null) {
             uploading = true
             uploadError = null
             uploadScope.launch {
-                val result = attachEachInOrder(uris) { uri ->
-                    val url = AttachmentUploader.upload(context, uri)
-                    // appScope is IO-dispatched; mutate editor state on main
-                    // so the transform never races concurrent typing.
-                    withContext(Dispatchers.Main) {
-                        transform { tv -> insertImageLink(tv, url) }
-                        Telemetry.event("image_attach_ok", mapOf("url" to url))
-                    }
-                }
+                val result = runCatching { AttachmentUploader.upload(context, uri) }
+                // appScope is IO-dispatched; mutate editor state on main so the
+                // transform never races concurrent typing.
                 withContext(Dispatchers.Main) {
-                    uploading = false
-                    // A failed image is surfaced exactly like a single
-                    // failed attach (the status line keeps the last one);
-                    // the rest of the batch stays attached.
-                    result.failures.forEach { (_, e) ->
-                        uploadError = "Image upload failed: ${e.message ?: e.javaClass.simpleName}"
-                        Telemetry.event(
-                            "image_attach_fail",
-                            mapOf("error" to (e.message ?: e.javaClass.simpleName).take(200)),
-                        )
-                    }
+                    result
+                        .onSuccess { url ->
+                            uploading = false
+                            transform { tv -> insertImageLink(tv, url) }
+                            Telemetry.event("image_attach_ok", mapOf("url" to url))
+                        }
+                        .onFailure { e ->
+                            uploading = false
+                            uploadError = "Image upload failed: ${e.message ?: e.javaClass.simpleName}"
+                            Telemetry.event(
+                                "image_attach_fail",
+                                mapOf("error" to (e.message ?: e.javaClass.simpleName).take(200)),
+                            )
+                        }
                 }
             }
         }
     }
-
     // Status line: caller banner takes precedence, then upload state.
     val statusLine = banner ?: uploadError ?: if (uploading) "Uploading image…" else null
 

@@ -1,15 +1,19 @@
 #+title: notes changelog
 
-* Attach multiple images at once
+* Inbound sync verified after a staleness report; the established-install sync path is now covered by a regression test
 <2026-12-03 Thu>
 
-The editor's Attach image button used to open the photo picker in
-single-select mode, so attaching several images meant opening the
-picker once per image. The picker now allows selecting multiple
-images at once. Every selected image is uploaded and inserted in
-pick order, exactly as if it had been attached on its own. If one
-image fails to upload, the failure is reported the same way a single
-failed attach is, and the rest of the batch still attaches.
+A report that edits made on the computer stopped reaching the phone on
+the cold-start version was investigated end to end: the sync engine,
+the version's commit range, the shipped build, and the phone's own
+sync telemetry. The edits in the named example reached the server
+after the phone's last check of that note, and the same build had
+already written them to the phone before the downgrade that appeared
+to fix it. The rest of the morning's staleness traces to two system
+process kills and a DNS failure. No sync code changed. The
+established-install inbound path (a seeded cache, a server edit
+delivered through the changes feed) is now pinned by a regression
+test so it stays covered.
 
 * Cold start shows the cached folders and notes at once; a sync landing updates the open note in place (v134)
 <2026-12-02 Wed>
