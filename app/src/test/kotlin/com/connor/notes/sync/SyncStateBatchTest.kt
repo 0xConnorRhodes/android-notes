@@ -24,7 +24,8 @@ class SyncStateBatchTest {
         return f
     }
 
-    private fun stateText(dir: File): String = File(dir, ".sync_state.json").readText()
+    private fun stateText(dir: File): String =
+        File(dir, ".sync_state.json").let { if (it.exists()) it.readText() else "" }
 
     @Test
     fun batchDefersFlushUntilExit() = runBlocking {
