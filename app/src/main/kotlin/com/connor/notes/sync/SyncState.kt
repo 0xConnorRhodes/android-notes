@@ -70,10 +70,44 @@ class SyncState(private val file: File) {
         }
     }
 
-    private suspend fun flush() = withContext(Dispatchers.IO) {
-        file.parentFile?.mkdirs()
-        val json = SyncStateJson(lastSeq, files.toMap(), reconcileVersion)
-        file.writeText(SYNC_JSON.encodeToString(SyncStateJson.serializer(), json))
+    /** >0 while a [batch] block is running: flushes are deferred. */
+    private var batchDepth = 0
+
+    private suspend fun flush() {
+        if (batchDepth > 0) return
+        withContext(Dispatchers.IO) {
+            file.parentFile?.mkdirs()
+            val json = SyncStateJson(lastSeq, files.toMap(), reconcileVersion)
+            val text = SYNC_JSON.encodeToString(SyncStateJson.serializer(), json)
+            // Write to a sibling temp file and rename it over the state
+            // file: a process kill mid-write must not leave a torn state
+            // file behind (a torn file reads as corrupt on the next start
+            // and forces a full re-bootstrap).
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(file)) file.writeText(text)
+        }
+    }
+
+    /**
+     * Run [block] with state flushes deferred: mutations accumulate in
+     * memory and the state file is written once, when the outermost
+     * batch exits (also on failure). Bootstrap applies the whole vault
+     * through this: flushing per note rewrites the entire state JSON
+     * (every note's ancestor text) once per note, an O(n^2) write that
+     * made a fresh install's first sync take minutes and blocked the
+     * engine's catch-up and longpoll behind it the whole time.
+     */
+    suspend fun <T> batch(block: suspend () -> T): T {
+        lock.withLock { batchDepth++ }
+        try {
+            return block()
+        } finally {
+            lock.withLock {
+                batchDepth--
+                if (batchDepth == 0) flush()
+            }
+        }
     }
 
     suspend fun lastSeq(): String { ensureLoaded(); return lastSeq }

@@ -190,12 +190,16 @@ class CouchSync internal constructor(
         Log.i(TAG, "bootstrap via _all_docs from seq=$startSeq")
         val result = client.allDocs()
         var applied = 0
-        for (entry in result.results) {
-            val doc = entry.doc ?: continue
-            applyRemote(doc, deferIfDirty = false)
-            applied++
+        // Batched state writes: one flush for the whole vault instead of
+        // a full state-file rewrite per note (see SyncState.batch).
+        state.batch {
+            for (entry in result.results) {
+                val doc = entry.doc ?: continue
+                applyRemote(doc, deferIfDirty = false)
+                applied++
+            }
+            state.setLastSeq(startSeq)
         }
-        state.setLastSeq(startSeq)
         refreshNoteCount()
         Log.i(TAG, "bootstrap applied $applied notes, seq=$startSeq")
         com.connor.notes.telemetry.Telemetry.event(
