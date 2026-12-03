@@ -1,5 +1,16 @@
 #+title: notes changelog
 
+* Attach multiple images at once
+<2026-12-03 Thu>
+
+The editor's Attach image button used to open the photo picker in
+single-select mode, so attaching several images meant opening the
+picker once per image. The picker now allows selecting multiple
+images at once. Every selected image is uploaded and inserted in
+pick order, exactly as if it had been attached on its own. If one
+image fails to upload, the failure is reported the same way a single
+failed attach is, and the rest of the batch still attaches.
+
 * Cold start shows the cached folders and notes at once; a sync landing updates the open note in place (v134)
 <2026-12-02 Wed>
 
