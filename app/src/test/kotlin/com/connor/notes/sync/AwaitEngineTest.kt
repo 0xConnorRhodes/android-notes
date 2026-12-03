@@ -26,7 +26,7 @@ class AwaitEngineTest {
     @get:Rule val tmp = TemporaryFolder()
 
     /** A real engine over a throwaway client, as in CouchSyncColdStartTest. */
-    private fun engine(dir: File): CouchSync = CouchSync(
+    private suspend fun engine(dir: File): CouchSync = CouchSync(
         CouchClient("http://couch.test", "notes", "u", "p", "test", OkHttpClient()),
         dir, SyncState.open(dir), MergePolicy.markers,
     )
