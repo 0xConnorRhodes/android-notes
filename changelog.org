@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* A cold-started app syncs right away instead of sitting on stale notes
+* A cold-started app syncs right away instead of sitting on stale notes (v136)
 <2026-12-03 Thu>
 
 After the app's process was killed (by the system under memory
