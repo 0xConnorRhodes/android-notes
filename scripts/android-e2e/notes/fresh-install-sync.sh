@@ -13,9 +13,7 @@
 # took ~60 s warm and ~190 s cold. Bootstrap now batches its state
 # writes into one flush and the state file is written atomically.
 set -uo pipefail
-source "$(dirname "$0")/../lib.sh"
-
-app_install notes
+. "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 FRESH_DB="notes_e2e_fresh_$$"
 FRESH_URL="$COUCH_BASE/$FRESH_DB"
