@@ -1,5 +1,18 @@
 #+title: notes changelog
 
+* A cold-started app syncs right away instead of sitting on stale notes
+<2026-12-03 Thu>
+
+After the app's process was killed (by the system under memory
+pressure, or by a force-stop), the first sync could be delayed for
+minutes. The periodic background sync worker could wake before the
+sync engine had finished starting, give up, and leave its catch-up to
+the next 15-minute window; and if engine startup itself failed, it
+was never retried for the life of the process. The worker now waits
+for the engine to be ready before it syncs, and engine startup
+retries until it lands, so a relaunched app pulls the server's latest
+changes within seconds.
+
 * Inbound sync verified after a staleness report; the established-install sync path is now covered by a regression test (v135)
 <2026-12-03 Thu>
 

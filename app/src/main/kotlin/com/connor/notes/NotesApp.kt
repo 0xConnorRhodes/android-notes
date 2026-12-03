@@ -11,6 +11,7 @@ import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.QuickActions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -125,21 +126,16 @@ class NotesApp : Application() {
                 com.connor.notes.sync.SyncHold.engage()
             }
             scope.launch {
-                try {
-                    val s = CouchSync.create(notesDir, CouchSyncConfig.default)
-                    sync = s
-                    _syncReady.value = true
-                    s.start()
-                    // Remote pulls can add/edit/remove SCHEDULED/DEADLINE
-                    // lines — refresh the alarm agenda when they land (the
-                    // BackgroundScheduler's SyncWorker hook covers the case
-                    // where this collector isn't subscribed yet).
-                    scope.launch {
-                        s.remoteFileChanges.collect { com.connor.notes.notifications.AgendaAlarms.refreshSoon() }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "Failed to create CouchSync", e)
-                    Telemetry.event("sync_start_error", mapOf("error" to (e.message ?: e.toString())))
+                val s = createSyncWithRetry()
+                sync = s
+                _syncReady.value = true
+                s.start()
+                // Remote pulls can add/edit/remove SCHEDULED/DEADLINE
+                // lines — refresh the alarm agenda when they land (the
+                // BackgroundScheduler's SyncWorker hook covers the case
+                // where this collector isn't subscribed yet).
+                scope.launch {
+                    s.remoteFileChanges.collect { com.connor.notes.notifications.AgendaAlarms.refreshSoon() }
                 }
             }
         }
@@ -155,6 +151,31 @@ class NotesApp : Application() {
         runCatching { com.connor.notes.notifications.AgendaAlarms.refreshSoon(this) }
         // Publish launcher quick actions (New note / top recent).
         runCatching { QuickActions.publish(this) }
+    }
+
+    /** Create the sync engine, retrying until it lands. Engine creation is
+     *  this process's sync bootstrap kick, and it is local work (state file,
+     *  client, a directory count), so a failure is transient almost by
+     *  definition: storage not yet mounted, a state-file hiccup. The old
+     *  single attempt left a failed process with no sync at all — the home
+     *  screen waiting on syncReady forever, every SyncWorker wake awaiting
+     *  an engine that would never exist — until the process happened to be
+     *  restarted. Retrying keeps the kick deterministic: the bootstrap
+     *  runs as soon as the transient clears. */
+    private suspend fun createSyncWithRetry(): CouchSync {
+        var failures = 0
+        while (true) {
+            try {
+                return CouchSync.create(notesDir, CouchSyncConfig.default)
+            } catch (e: Exception) {
+                failures++
+                Log.e(TAG, "Failed to create CouchSync (attempt $failures); retrying", e)
+                if (failures == 1) {
+                    Telemetry.event("sync_start_error", mapOf("error" to (e.message ?: e.toString())))
+                }
+                delay(SYNC_CREATE_RETRY_MS)
+            }
+        }
     }
 
     /** Capture every uncaught exception, ship the stack trace to the telemetry
@@ -176,6 +197,9 @@ class NotesApp : Application() {
 
     companion object {
         private const val TAG = "NotesApp"
+
+        /** Delay between engine-creation attempts in [createSyncWithRetry]. */
+        private const val SYNC_CREATE_RETRY_MS = 30_000L
         private lateinit var instance: NotesApp
         fun get(context: Context): NotesApp =
             context.applicationContext as NotesApp
