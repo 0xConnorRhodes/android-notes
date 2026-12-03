@@ -4,6 +4,11 @@
 # Add (2), and both upload to S2 and land in the note as [[url]] links,
 # one after the other, through the same path a single attach uses.
 # A second leg reopens the picker and backs out: nothing new attaches.
+#
+# lib.sh runs scenarios under set -euo pipefail, so every command
+# substitution that can legitimately come back empty (a uiautomator
+# dump retrying, a grep counting zero links) is guarded with || true:
+# an unguarded empty result would kill the scenario silently.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PKG="${E2E_PKG:-com.connor.notes}"
@@ -24,6 +29,15 @@ notes_display() {
 import re, sys
 for block in sys.stdin.read().split("Task{"):
     if "com.connor.notes" in block:
+        m = re.search(r"displayId=(\d+)", block)
+        if m: print(m.group(1)); break
+'
+}
+picker_display() {
+    adb_e shell dumpsys activity activities 2>/dev/null | tr -d '\r' | python3 -c '
+import re, sys
+for block in sys.stdin.read().split("Task{"):
+    if "photopicker" in block:
         m = re.search(r"displayId=(\d+)", block)
         if m: print(m.group(1)); break
 '
@@ -49,9 +63,9 @@ for node in re.finditer(r"<node [^>]*>", sys.stdin.read()):
 # Scroll the horizontal toolbar until DESC is fully on screen and stable, tap it.
 tap_toolbar() {
     local desc="$1" i c p="" y x
-    INP_D=$(notes_display); INP_D=${INP_D:-0}
+    INP_D=$(notes_display || true); INP_D=${INP_D:-0}
     for i in $(seq 1 30); do
-        c=$(onscreen_desc_center "$desc")
+        c=$(onscreen_desc_center "$desc" || true)
         if [ -n "$c" ]; then
             if [ "$c" = "$p" ]; then
                 read -r x y <<< "$c"
@@ -73,7 +87,8 @@ tap_toolbar() {
     fail "toolbar-$desc" "toolbar button not reachable"
 }
 link_count() {
-    adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" | grep -o '\[\[https://s2\.example\.com/' | wc -l
+    adb_e shell "run-as $PKG cat files/notes/${NOTE}.org 2>/dev/null" \
+        | { grep -oF '[[https://files.example.com/' || true; } | wc -l
 }
 wait_links() { # N — poll until the note on disk holds at least N image links
     local want="$1" i n
@@ -110,7 +125,7 @@ seed_images() {
     adb_e push "$E2E_OUT/ma-blue.jpg" /sdcard/Pictures/ma-blue.jpg >/dev/null
     local i n=0
     for i in $(seq 1 15); do
-        n="$(adb_e shell content query --uri content://media/external/images/media --projection _display_name 2>/dev/null | grep -o 'ma-[a-z]*\.jpg' | sort -u | wc -l)"
+        n="$(adb_e shell content query --uri content://media/external/images/media --projection _display_name 2>/dev/null | { grep -o 'ma-[a-z]*\.jpg' || true; } | sort -u | wc -l)"
         [ "$n" = 2 ] && break
         for f in ma-red.jpg ma-blue.jpg; do
             adb_e shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Pictures/$f" >/dev/null 2>&1 || true
@@ -127,7 +142,7 @@ open_editor() {
     e2e_tap_text "Search" || fail "search" "Search not tappable"
     e2e_wait_text "Search notes" 15 || fail "search" "search overlay never opened"
     sleep 0.5
-    INP_D=$(notes_display); INP_D=${INP_D:-0}
+    INP_D=$(notes_display || true); INP_D=${INP_D:-0}
     adb_e shell input -d "$INP_D" text "$NOTE"
     sleep 2
     e2e_wait_text "$NOTE" 15 || fail "search" "seeded note never appeared in search"
@@ -136,13 +151,15 @@ open_editor() {
     sleep 1
     e2e_tap_text "Edit" || fail "edit" "Edit not tappable"
     e2e_wait_text "Insert headline" 20 || fail "edit" "editor toolbar never appeared"
-    INP_D=$(notes_display); INP_D=${INP_D:-0}
+    INP_D=$(notes_display || true); INP_D=${INP_D:-0}
     sleep 1
 }
 
 # Tap the first N selectable photo cells in the system photo picker,
 # then the Add/Done confirm button (same technique as
-# muse_assistant_proxy/reel-attach.sh).
+# muse_assistant_proxy/reel-attach.sh, plus display targeting: on the
+# fold AVD a bare input tap injects on display 0, which is not
+# necessarily the display the picker is on).
 cat > "$E2E_OUT/pick.py" <<'PY'
 import os, re, sys
 xml = sys.stdin.read()
@@ -179,27 +196,30 @@ for node in re.finditer(r"<node [^>]*>", xml):
     break
 PY
 pick_first_n() { # N
-    local want="$1" picked=0 i centers=""
+    local want="$1" picked=0 i centers="" pd c x y
+    pd=$(picker_display || true); pd=${pd:-$INP_D}
     for i in $(seq 1 10); do
-        centers="$(e2e_dump | tee "$E2E_OUT/picker-dump.xml" | E2E_WANT="$want" python3 "$E2E_OUT/pick.py")"
-        [ "$(printf '%s\n' "$centers" | grep -c '[0-9]')" = "$want" ] && break
+        centers="$(e2e_dump | tee "$E2E_OUT/picker-dump.xml" | E2E_WANT="$want" python3 "$E2E_OUT/pick.py" || true)"
+        [ "$(printf '%s\n' "$centers" | grep -c '[0-9]' || true)" = "$want" ] && break
         sleep 2
     done
     [ -n "$centers" ] || fail "picker" "no photo cells found in picker"
     while read -r x y; do
-        adb_e shell input tap "$x" "$y" </dev/null
+        adb_e shell input -d "$pd" tap "$x" "$y" </dev/null
         picked=$((picked + 1))
         sleep 1
     done <<< "$centers"
     [ "$picked" = "$want" ] || fail "picker" "picked $picked of $want"
-    local c=""
+    e2e_dump > "$E2E_OUT/picker-after-taps.xml" 2>/dev/null || true
+    e2e_screenshot picker-selected >/dev/null 2>&1 || true
+    c=""
     for i in $(seq 1 10); do
-        c="$(e2e_dump | python3 "$E2E_OUT/addtap.py")"
+        c="$(e2e_dump | python3 "$E2E_OUT/addtap.py" || true)"
         [ -n "$c" ] && break
         sleep 1
     done
-    [ -n "$c" ] || fail "picker" "no Add/Done confirm in picker"
-    read -r x y <<< "$c"; adb_e shell input tap "$x" "$y"
+    [ -n "$c" ] || fail "picker" "no Add/Done confirm in picker after selecting"
+    read -r x y <<< "$c"; adb_e shell input -d "$pd" tap "$x" "$y"
 }
 open_picker() {
     tap_toolbar "Attach image"
