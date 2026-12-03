@@ -11,7 +11,7 @@ the next 15-minute window; and if engine startup itself failed, it
 was never retried for the life of the process. The worker now waits
 for the engine to be ready before it syncs, and engine startup
 retries until it lands, so a relaunched app pulls the server's latest
-changes within seconds.
+changes within seconds. The first sync after a fresh install is no longer slowed by the bootstrap writing its whole sync-state file once per note: those writes are batched into one, and the state file is replaced atomically, so an interrupted first sync no longer restarts from scratch.
 
 * Inbound sync verified after a staleness report; the established-install sync path is now covered by a regression test (v135)
 <2026-12-03 Thu>
