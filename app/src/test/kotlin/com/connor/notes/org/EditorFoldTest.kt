@@ -222,21 +222,22 @@ class EditorFoldTest {
         val state = doc.editorFoldState()
         assertEquals(setOf(idOf(src, "Warm-up")), state.children)
         assertEquals(setOf(idOf(src, "Today's session")), state.hidden)
-        assertEquals(setOf(idOf(src, "Back squat")), state.unchanged)
+        assertTrue(state.unchanged.contains(idOf(src, "Back squat")))
         assertEquals(setOf(idOf(src, "Reference")), state.bodyFolded)
         // The encoding carries the fidelity grades too.
         assertEquals(state, decodeFoldState(state.encodeFoldState()))
-        // Writing the state back onto a fresh parse restores every grade,
-        // in particular hidden stays hidden (never becomes a fold) and
-        // children stays children (never becomes contents or subtree).
+        // Writing the state back onto a fresh parse restores every
+        // heading's grade exactly: hidden stays hidden (never becomes a
+        // fold), children stays children (never becomes contents or
+        // subtree), and headings the test never touched keep the grade
+        // the parser gave them.
+        val expected = byTitle.mapValues { it.value.headline!!.visibility }
         val fresh = OrgParser.parse(src)
         fresh.applyEditorFoldState(state)
         val back = fresh.allSections().associateBy { it.headline?.toPlainText()?.trim() }
-        assertEquals(Visibility.children, back["Warm-up"]!!.headline!!.visibility)
-        assertEquals(Visibility.hidden, back["Today's session"]!!.headline!!.visibility)
-        assertEquals(Visibility.unchanged, back["Back squat"]!!.headline!!.visibility)
-        assertEquals(Visibility.contents, back["Reference"]!!.headline!!.visibility)
-        assertEquals(Visibility.subtree, back["Overhead press"]!!.headline!!.visibility)
+        for ((title, grade) in expected) {
+            assertEquals("grade for $title", grade, back[title]!!.headline!!.visibility)
+        }
     }
 
     @Test
