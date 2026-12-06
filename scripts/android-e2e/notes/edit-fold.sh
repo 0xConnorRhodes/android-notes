@@ -168,20 +168,24 @@ for node in re.finditer(r"<node [^>]*>", xml):
 if best: print(" ".join(best))
 '
 }
-# Focus the editor and put the caret at the very end of the buffer
-# (tap the field's blank tail, then MOVE_END), the same technique as
-# toolbar-specialkey.sh.
-focus_caret_end() {
+# Focus the editor and put the caret at the very start of the buffer:
+# tap the first line's left edge, then MOVE_HOME. Approaching the target
+# line from the top keeps the line count exact — the only lines above
+# the Accessory heading are the title and Warm-up lines, both too short
+# to wrap at any posture width. (Counting up from the buffer end is not
+# reliable: the long Accessory heading itself may wrap, and DPAD moves
+# by visual line.)
+focus_caret_start() {
     local b
     b=$(field_bounds)
     [ -z "$b" ] && { echo "e2e: FAIL - editor field not found" >&2; exit 1; }
     read -r x1 y1 x2 y2 <<< "$b"
-    adb_e shell input tap $(((x1 + x2) / 2)) $((y2 - 40))
+    adb_e shell input tap $((x1 + 16)) $((y1 + 16))
     sleep 0.5
-    adb_e shell input keyevent 123 # MOVE_END
+    adb_e shell input keyevent 122 # MOVE_HOME
     sleep 0.3
 }
-up_lines() { local i; for i in $(seq 1 "$1"); do adb_e shell input keyevent 19; sleep 0.15; done; } # DPAD_UP
+down_lines() { local i; for i in $(seq 1 "$1"); do adb_e shell input keyevent 20; sleep 0.15; done; } # DPAD_DOWN
 
 open_note() {
     local i
@@ -252,12 +256,13 @@ run_flow() { # TAG
     # guard the keystroke is dropped and the section unfolds instead:
     # WARM-BODY must appear, intact, and the saved file (step 6) must
     # still hold it on its own line.
-    focus_caret_end
-    up_lines 9 # end of TAIL-BODY -> Accessory heading line (12 display lines, Warm-up folded)
+    focus_caret_start
+    down_lines 2 # title -> Warm-up -> Accessory heading (first visual line)
     adb_e shell input keyevent 122 # MOVE_HOME: start of the Accessory line
     sleep 0.3
     adb_e shell input keyevent 67 # KEYCODE_DEL (backspace)
     sleep 1
+    e2e_dump > "$E2E_OUT/${tag}-03b-after-backspace.xml" || true
     e2e_assert_text "WARM-BODY"
     shot "${tag}-03b-guard-backspace"
     echo "e2e: $tag fold guard backspace OK"
