@@ -11,6 +11,10 @@
 #      body and child appear in the editor.
 #   4. Tap the first "Fold heading" chevron (Warm-up's): its body hides
 #      in the editor.
+#   4b. Typing leg: caret at the start of the first line after the
+#      folded Warm-up section, BACKSPACE. The fold guard must drop the
+#      keystroke and unfold Warm-up instead of deleting the hidden
+#      section; the saved file must keep every hidden line intact.
 #   5. Close the editor: view mode shows BOTH editor-made changes
 #      (Warm-up folded, Starts folded unfolded) - fold state carries
 #      edit -> view.
@@ -148,6 +152,37 @@ sys.exit(1)
     done
     echo "e2e: FAIL - no node containing: $1" >&2; exit 1
 }
+field_bounds() {
+    e2e_dump | python3 -c '
+import re, sys
+xml = sys.stdin.read()
+best = None; bestlen = 0
+for node in re.finditer(r"<node [^>]*>", xml):
+    tag = node.group(0)
+    if "class=\"android.widget.EditText\"" not in tag: continue
+    m = re.search(r"bounds=\"\[(\d+),(\d+)\]\[(\d+),(\d+)\]\"", tag)
+    if not m: continue
+    t = re.search(r" text=\"([^\"]*)\"", tag)
+    l = len(t.group(1)) if t else 0
+    if l >= bestlen: bestlen = l; best = m.groups()
+if best: print(" ".join(best))
+'
+}
+# Focus the editor and put the caret at the very end of the buffer
+# (tap the field's blank tail, then MOVE_END), the same technique as
+# toolbar-specialkey.sh.
+focus_caret_end() {
+    local b
+    b=$(field_bounds)
+    [ -z "$b" ] && { echo "e2e: FAIL - editor field not found" >&2; exit 1; }
+    read -r x1 y1 x2 y2 <<< "$b"
+    adb_e shell input tap $(((x1 + x2) / 2)) $((y2 - 40))
+    sleep 0.5
+    adb_e shell input keyevent 123 # MOVE_END
+    sleep 0.3
+}
+up_lines() { local i; for i in $(seq 1 "$1"); do adb_e shell input keyevent 19; sleep 0.15; done; } # DPAD_UP
+
 open_note() {
     local i
     for i in 1 2 3; do
@@ -209,6 +244,31 @@ run_flow() { # TAG
     shot "${tag}-03-editor-refolded"
     echo "e2e: $tag editor chevron fold OK"
 
+    # 4b. Typing leg (fold guard): caret at the START of the Accessory
+    # heading line — the first visible line after the folded Warm-up
+    # section — then BACKSPACE. Without the guard this keystroke deletes
+    # a source range spanning the whole hidden section (the seam
+    # mapping is many-to-one) and WARM-BODY is silently lost. With the
+    # guard the keystroke is dropped and the section unfolds instead:
+    # WARM-BODY must appear, intact, and the saved file (step 6) must
+    # still hold it on its own line.
+    focus_caret_end
+    up_lines 9 # end of TAIL-BODY -> Accessory heading line (12 display lines, Warm-up folded)
+    adb_e shell input keyevent 122 # MOVE_HOME: start of the Accessory line
+    sleep 0.3
+    adb_e shell input keyevent 67 # KEYCODE_DEL (backspace)
+    sleep 1
+    e2e_assert_text "WARM-BODY"
+    shot "${tag}-03b-guard-backspace"
+    echo "e2e: $tag fold guard backspace OK"
+
+    # 4c. Re-fold Warm-up (first Fold heading node again) so step 5 sees
+    # the same state step 4 produced.
+    tap_contains "Fold heading"
+    sleep 1
+    assert_absent "WARM-BODY"
+    echo "e2e: $tag editor re-fold after guard OK"
+
     # 5. Close the editor: both changes carry back to view mode.
     tap_contains "Close"
     e2e_wait_text "SECRET-BODY" 20
@@ -225,6 +285,15 @@ run_flow() { # TAG
             *) echo "e2e: FAIL - server content lost: $marker" >&2; exit 1 ;;
         esac
     done
+    # The step-4b backspace must not have merged the hidden body into
+    # the following heading: WARM-BODY still ends its own line.
+    printf '%s' "$content" | python3 -c '
+import sys
+c = sys.stdin.read()
+if "WARM-BODY\n* Accessory work and conditioning finisher" not in c:
+    print("e2e: FAIL - backspace at the fold seam merged or lost hidden lines", file=sys.stderr)
+    sys.exit(1)
+' || exit 1
     echo "e2e: $tag server content intact OK"
 }
 

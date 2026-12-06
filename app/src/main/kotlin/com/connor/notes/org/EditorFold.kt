@@ -3,13 +3,17 @@ package com.connor.notes.org
 /** Heading folding for the plain-text editor (OrgEditor).
  *
  *  View mode folds by mutating [OrgHeadline.visibility] on the parsed tree.
- *  The editor works on raw text, so its fold state is carried as a set of
- *  [HeadlineId]s (the same identity [carryFoldState] uses), in two grades:
+ *  The editor works on raw text, so its fold state is carried as sets of
+ *  [HeadlineId]s (the same identity [carryFoldState] uses), one set per
+ *  view-mode visibility grade so a round trip restores each grade
+ *  exactly:
  *
  *  - [EditorFoldState.folded]: the heading's body and whole subtree are
  *    hidden (view mode's [Visibility.folded]).
  *  - [EditorFoldState.bodyFolded]: only the heading's own body lines are
  *    hidden; child headlines still show (view mode's [Visibility.contents]).
+ *  - [EditorFoldState.children], [EditorFoldState.hidden] and
+ *    [EditorFoldState.unchanged]: carried for fidelity (see their docs).
  *
  *  [buildEditorFoldProjection] turns (text, fold state) into the text the
  *  editor displays — visible lines only, with [FOLD_ELLIPSIS] appended to a
@@ -30,59 +34,103 @@ const val FOLD_ELLIPSIS = " ···"
 data class EditorFoldState(
     val folded: Set<HeadlineId> = emptySet(),
     val bodyFolded: Set<HeadlineId> = emptySet(),
+    /** View mode's [Visibility.children] grade, carried for fidelity: the
+     *  editor displays it like a body fold (own body hidden, children
+     *  shown) but writes the grade itself back, not [Visibility.contents]. */
+    val children: Set<HeadlineId> = emptySet(),
+    /** View mode's [Visibility.hidden] (sparse-filter artifact), carried
+     *  verbatim: the editor shows the heading's text like any other (the
+     *  editor is a raw-text surface), and the grade is written back as
+     *  hidden, never converted to a fold. */
+    val hidden: Set<HeadlineId> = emptySet(),
+    /** View mode's [Visibility.unchanged], carried verbatim so an editor
+     *  round trip never promotes it to [Visibility.subtree]. */
+    val unchanged: Set<HeadlineId> = emptySet(),
 ) {
     fun isFolded(id: HeadlineId): Boolean = id in folded
 
     /** Chevron tap: fully folded → unfold; body-only folded → unfold;
-     *  unfolded → fold the whole subtree. A descendant's own fold state is
-     *  never touched by toggling an ancestor. */
+     *  children grade → unfold; unfolded → fold the whole subtree. A
+     *  descendant's own fold state is never touched by toggling an
+     *  ancestor. */
     fun toggle(id: HeadlineId): EditorFoldState = when {
         id in folded -> copy(folded = folded - id)
         id in bodyFolded -> copy(bodyFolded = bodyFolded - id)
-        else -> copy(folded = folded + id, bodyFolded = bodyFolded - id)
+        id in children -> copy(children = children - id)
+        else -> copy(
+            folded = folded + id,
+            bodyFolded = bodyFolded - id,
+            children = children - id,
+            hidden = hidden - id,
+            unchanged = unchanged - id,
+        )
     }
 
-    /** Reveal [id] completely (used when a jump target lands inside it). */
+    /** Reveal [id] completely (used when a jump target lands inside it):
+     *  clears every grade that hides text in the editor. The fidelity
+     *  grades ([hidden], [unchanged]) hide nothing here and stay. */
     fun unfold(id: HeadlineId): EditorFoldState =
-        copy(folded = folded - id, bodyFolded = bodyFolded - id)
+        copy(folded = folded - id, bodyFolded = bodyFolded - id, children = children - id)
 
     companion object {
         val NONE = EditorFoldState()
     }
 }
 
-/** The fold state the editor should start from, read off a parsed
- *  document's view-mode visibility. [Visibility.hidden] (sparse-filter
- *  artifact) counts as folded so hidden content stays hidden. */
-fun OrgDocument.editorFoldState(): EditorFoldState {
-    val ids = headlineIds()
+/** Accumulates the five carried grades out of a visibility map. */
+private class GradeSets {
     val folded = HashSet<HeadlineId>()
     val bodyFolded = HashSet<HeadlineId>()
+    val children = HashSet<HeadlineId>()
+    val hidden = HashSet<HeadlineId>()
+    val unchanged = HashSet<HeadlineId>()
+    fun add(id: HeadlineId, v: Visibility) {
+        when (v) {
+            Visibility.folded -> folded += id
+            Visibility.contents -> bodyFolded += id
+            Visibility.children -> children += id
+            Visibility.hidden -> hidden += id
+            Visibility.unchanged -> unchanged += id
+            Visibility.subtree -> Unit
+        }
+    }
+    fun toState() = EditorFoldState(folded, bodyFolded, children, hidden, unchanged)
+}
+
+/** The grade an editor fold state assigns [id]: the inverse of
+ *  [GradeSets.add]. Headings the state does not mention are
+ *  [Visibility.subtree] (the expandAll default). */
+private fun EditorFoldState.gradeOf(id: HeadlineId): Visibility = when {
+    id in folded -> Visibility.folded
+    id in bodyFolded -> Visibility.contents
+    id in children -> Visibility.children
+    id in hidden -> Visibility.hidden
+    id in unchanged -> Visibility.unchanged
+    else -> Visibility.subtree
+}
+
+/** The fold state the editor should start from, read off a parsed
+ *  document's view-mode visibility. Every visibility grade is carried
+ *  (see [EditorFoldState]) so an editor round trip restores it exactly. */
+fun OrgDocument.editorFoldState(): EditorFoldState {
+    val ids = headlineIds()
+    val grades = GradeSets()
     for (s in allSections()) {
         val h = s.headline ?: continue
         val id = ids[s] ?: continue
-        when (h.visibility) {
-            Visibility.folded, Visibility.hidden -> folded += id
-            Visibility.contents -> bodyFolded += id
-            else -> Unit
-        }
+        grades.add(id, h.visibility)
     }
-    return EditorFoldState(folded, bodyFolded)
+    return grades.toState()
 }
 
-/** Write an editor fold state back onto a parsed document's visibility:
- *  folded → [Visibility.folded], body-folded → [Visibility.contents],
- *  everything else → [Visibility.subtree] (the expandAll default). */
+/** Write an editor fold state back onto a parsed document's visibility,
+ *  grade for grade (see [EditorFoldState.gradeOf]). */
 fun OrgDocument.applyEditorFoldState(state: EditorFoldState) {
     val ids = headlineIds()
     for (s in allSections()) {
         val h = s.headline ?: continue
         val id = ids[s] ?: continue
-        h.visibility = when {
-            id in state.folded -> Visibility.folded
-            id in state.bodyFolded -> Visibility.contents
-            else -> Visibility.subtree
-        }
+        h.visibility = state.gradeOf(id)
     }
 }
 
@@ -102,28 +150,19 @@ fun OrgSection.applySubtreeEditorFoldState(state: EditorFoldState) {
     for ((s, id) in ids) {
         if (s === this) continue
         val h = s.headline ?: continue
-        h.visibility = when {
-            id in state.folded -> Visibility.folded
-            id in state.bodyFolded -> Visibility.contents
-            else -> Visibility.subtree
-        }
+        h.visibility = state.gradeOf(id)
     }
 }
 
 private fun OrgSection.subtreeFoldStates(roots: List<OrgSection>): EditorFoldState {
     val ids = headlineIdsOf(roots)
-    val folded = HashSet<HeadlineId>()
-    val bodyFolded = HashSet<HeadlineId>()
+    val grades = GradeSets()
     for ((s, id) in ids) {
         if (roots.size == 1 && s === roots[0]) continue
         val h = s.headline ?: continue
-        when (h.visibility) {
-            Visibility.folded, Visibility.hidden -> folded += id
-            Visibility.contents -> bodyFolded += id
-            else -> Unit
-        }
+        grades.add(id, h.visibility)
     }
-    return EditorFoldState(folded, bodyFolded)
+    return grades.toState()
 }
 
 /** [headlineIds] computed over an explicit list of root sections (used for
@@ -159,7 +198,9 @@ fun EditorFoldState.encodeFoldState(): String {
     fun entry(kind: String, id: HeadlineId): String =
         listOf(kind, id.level.toString(), id.ordinal.toString(), id.tags.joinToString(TS), id.title)
             .joinToString(FS)
-    return (folded.map { entry("F", it) } + bodyFolded.map { entry("B", it) })
+    return (folded.map { entry("F", it) } + bodyFolded.map { entry("B", it) } +
+        children.map { entry("C", it) } + hidden.map { entry("H", it) } +
+        unchanged.map { entry("U", it) })
         .joinToString("\n")
 }
 
@@ -171,6 +212,9 @@ fun decodeFoldState(s: String?): EditorFoldState? {
     if (s.isEmpty()) return EditorFoldState.NONE
     val folded = HashSet<HeadlineId>()
     val bodyFolded = HashSet<HeadlineId>()
+    val children = HashSet<HeadlineId>()
+    val hidden = HashSet<HeadlineId>()
+    val unchanged = HashSet<HeadlineId>()
     for (line in s.split("\n")) {
         val parts = line.split(FS)
         if (parts.size != 5) continue
@@ -181,9 +225,12 @@ fun decodeFoldState(s: String?): EditorFoldState? {
         when (parts[0]) {
             "F" -> folded += id
             "B" -> bodyFolded += id
+            "C" -> children += id
+            "H" -> hidden += id
+            "U" -> unchanged += id
         }
     }
-    return EditorFoldState(folded, bodyFolded)
+    return EditorFoldState(folded, bodyFolded, children, hidden, unchanged)
 }
 
 // ---------------------------------------------------------------------------
@@ -257,6 +304,56 @@ class EditorFoldProjection(
             .filter { (it.folded || it.bodyFolded) && it.sourceLine < line && line <= it.hideEndLine }
             .minByOrNull { it.sourceLine }
     }
+
+    /** Every heading whose fold hides [line], outermost first. A line
+     *  inside a folded child of a folded parent has two hiders; revealing
+     *  it means unfolding both. */
+    fun hidersOf(line: Int): List<FoldHeading> {
+        if (!isHiddenLine(line)) return emptyList()
+        return headings
+            .filter { (it.folded || it.bodyFolded) && it.sourceLine < line && line <= it.hideEndLine }
+            .sortedBy { it.sourceLine }
+    }
+
+    /** The source character span [heading]'s fold hides, as a range of
+     *  offsets: from the newline at the end of the heading's own line
+     *  through the newline at the end of the last hidden line (i.e. up to
+     *  the first offset of the next visible line, or the end of the
+     *  text). Null when the heading hides nothing. The span deliberately
+     *  includes the seam newlines at both ends: deleting either one joins
+     *  a visible line to a hidden line, which is exactly the lossy edit
+     *  the fold guard exists to intercept. */
+    fun hiddenSpan(heading: FoldHeading): IntRange? {
+        if (!heading.folded && !heading.bodyFolded) return null
+        if (heading.hideEndLine <= heading.sourceLine) return null
+        val start = sourceLineEnd(heading.sourceLine)
+        val end = if (heading.hideEndLine + 1 < lineCount) {
+            sourceLineStart(heading.hideEndLine + 1)
+        } else {
+            sourceText.length
+        }
+        return if (start < end) start until end else null
+    }
+
+    /** True when the source range [start, end) — or the caret position,
+     *  for a collapsed range — touches [span]. A caret exactly at the
+     *  span's first offset (the end of the heading's text) or exactly at
+     *  the first offset after it (the start of the next visible line) is
+     *  a visible position and does not touch; every offset strictly
+     *  between them is inside hidden text. A non-empty range touches
+     *  when it removes or replaces any character of the span, seam
+     *  newlines included. */
+    fun spanTouches(span: IntRange, start: Int, end: Int): Boolean =
+        if (start == end) {
+            start > span.first && start <= span.last
+        } else {
+            start <= span.last && end > span.first
+        }
+
+    /** True when the source range [start, end) (or collapsed caret)
+     *  touches any fold's hidden span in this projection. */
+    fun rangeTouchesHidden(start: Int, end: Int): Boolean =
+        headings.any { h -> hiddenSpan(h)?.let { spanTouches(it, start, end) } == true }
 
     /** Display offset for a source offset. Offsets inside hidden text
      *  collapse to the fold point of the heading that hides them, so the
@@ -337,13 +434,16 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
         return lineCount - 1
     }
 
+    // The children grade displays like a body fold (own body hidden,
+    // children shown); only its write-back grade differs.
+    val bodyFoldIds = state.bodyFolded + state.children
     val hidden = BooleanArray(lineCount)
     val foldPointLine = IntArray(lineCount) { -1 } // heading line hiding this line
     for (i in raw.indices) {
         val r = raw[i]
         val range: IntRange? = when {
             r.id in state.folded -> (r.line + 1)..sectionEnd(i)
-            r.id in state.bodyFolded -> (r.line + 1)..bodyEnd(i)
+            r.id in bodyFoldIds -> (r.line + 1)..bodyEnd(i)
             else -> null
         }
         if (range != null) {
@@ -364,7 +464,7 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
             displayLineSources += i
         }
     }
-    val foldedLines = raw.filter { it.id in state.folded || it.id in state.bodyFolded }
+    val foldedLines = raw.filter { it.id in state.folded || it.id in bodyFoldIds }
         .map { it.line }.toSet()
     val sb = StringBuilder()
     val displayLineStarts = IntArray(displayLineSources.size)
@@ -394,11 +494,11 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
             level = r.level,
             displayLine = sourceLineDisplay[r.line],
             folded = r.id in state.folded,
-            bodyFolded = r.id in state.bodyFolded,
+            bodyFolded = r.id in bodyFoldIds,
             sectionEndLine = sectionEnd(i),
             hideEndLine = when {
                 r.id in state.folded -> sectionEnd(i)
-                r.id in state.bodyFolded -> bodyEnd(i)
+                r.id in bodyFoldIds -> bodyEnd(i)
                 else -> r.line
             },
             hasContent = sectionEnd(i) > r.line,
@@ -414,5 +514,108 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
         sourceLineDisplay = sourceLineDisplay,
         hiddenFoldPoint = hiddenFoldPoint,
         sourceLines = sourceLines,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Reveal + edit guard
+//
+// The projection's offset mapping is many-to-one at a fold seam, so an
+// edit the field reports in source coordinates can silently span hidden
+// text the user never saw: delete-forward at the end of a folded heading
+// line, backspace at the start of the first line after a folded section,
+// or typing over a selection that crosses a fold all arrive as a source
+// range covering some or all of a hidden section, and applying them
+// as-is deletes that section invisibly. The helpers below are the
+// editor's defence, kept pure so the dangerous paths are unit-testable:
+// no edit whose removed range touches a hidden span is ever applied
+// as-is; the intersected sections unfold instead and the edit is dropped.
+// ---------------------------------------------------------------------------
+
+/** [state] with every heading hiding [line] unfolded. Loops against a
+ *  fresh projection because unfolding the outermost hider can expose a
+ *  folded child that also hides the line (nested folds). */
+fun revealFoldState(
+    state: EditorFoldState,
+    projection: EditorFoldProjection,
+    line: Int,
+): EditorFoldState {
+    var s = state
+    var p = projection
+    while (true) {
+        val hider = p.headingHiding(line) ?: return s
+        s = s.unfold(hider.id)
+        p = buildEditorFoldProjection(p.sourceText, s)
+    }
+}
+
+/** [state] with every heading whose hidden span touches the source
+ *  range [start, end) unfolded. Loops like [revealFoldState]: unfolding
+ *  an outer fold can expose an inner fold touching the same range. */
+fun unfoldForRange(
+    state: EditorFoldState,
+    projection: EditorFoldProjection,
+    start: Int,
+    end: Int,
+): EditorFoldState {
+    var s = state
+    var p = projection
+    while (true) {
+        val hider = p.headings.firstOrNull { h ->
+            p.hiddenSpan(h)?.let { p.spanTouches(it, start, end) } == true
+        } ?: return s
+        s = s.unfold(hider.id)
+        p = buildEditorFoldProjection(p.sourceText, s)
+    }
+}
+
+/** The outcome of [guardFoldEdit] intercepting an edit: apply no text
+ *  change, unfold to [unfoldedState], and place the caret at [caret]. */
+data class FoldGuardResult(
+    val unfoldedState: EditorFoldState,
+    val caret: Int,
+)
+
+/** Guard one incoming edit (old text → new text) against the folds in
+ *  [state]. Returns null when the edit may be applied as-is: pure
+ *  insertions never remove text, and an edit whose removed range (the
+ *  common prefix/suffix diff of the two texts) touches no hidden span
+ *  cannot lose hidden text. Returns a [FoldGuardResult] when the removed
+ *  range touches a hidden span: the caller must drop the edit, unfold
+ *  the intersected sections, and put the caret at the old selection
+ *  start — the boundary the user was editing at — so the same keystroke
+ *  can be repeated against now-visible text if it was deliberate.
+ *
+ *  There is deliberately NO special case for Select All: replacing the
+ *  whole document touches every fold, so it is intercepted like any
+ *  other cross-fold edit (everything unfolds, the replacement is
+ *  dropped, and a second attempt edits fully visible text). */
+fun guardFoldEdit(
+    oldText: String,
+    newText: String,
+    oldSelStart: Int,
+    state: EditorFoldState,
+): FoldGuardResult? {
+    if (state.folded.isEmpty() && state.bodyFolded.isEmpty() && state.children.isEmpty()) {
+        return null
+    }
+    var prefix = 0
+    val maxPrefix = minOf(oldText.length, newText.length)
+    while (prefix < maxPrefix && oldText[prefix] == newText[prefix]) prefix++
+    var suffix = 0
+    val maxSuffix = minOf(oldText.length, newText.length) - prefix
+    while (suffix < maxSuffix &&
+        oldText[oldText.length - 1 - suffix] == newText[newText.length - 1 - suffix]
+    ) {
+        suffix++
+    }
+    val removedStart = prefix
+    val removedEnd = oldText.length - suffix
+    if (removedStart >= removedEnd) return null // pure insertion
+    val projection = buildEditorFoldProjection(oldText, state)
+    if (!projection.rangeTouchesHidden(removedStart, removedEnd)) return null
+    return FoldGuardResult(
+        unfoldedState = unfoldForRange(state, projection, removedStart, removedEnd),
+        caret = oldSelStart.coerceIn(0, oldText.length),
     )
 }

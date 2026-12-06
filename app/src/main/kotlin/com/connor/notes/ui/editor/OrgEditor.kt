@@ -95,6 +95,9 @@ import com.connor.notes.data.ToolbarButton
 import com.connor.notes.data.ToolbarConfig
 import com.connor.notes.org.EditorFoldState
 import com.connor.notes.org.FoldHeading
+import com.connor.notes.org.guardFoldEdit
+import com.connor.notes.org.revealFoldState
+import com.connor.notes.org.unfoldForRange
 import com.connor.notes.org.HeadingTags
 import com.connor.notes.org.buildEditorFoldProjection
 import com.connor.notes.org.charOffsetOfSourceLine
@@ -163,6 +166,12 @@ fun OrgEditor(
     /** Called with the current fold state on open and after every fold
      *  toggle. Null for hosts that do not track folds (capture editor). */
     onFoldStateChange: ((EditorFoldState) -> Unit)? = null,
+    /** Whether the buffer's first heading may show a fold chevron. The
+     *  narrow (section) editor passes false: its root heading is the
+     *  narrowed section itself, which always stays expanded there, and
+     *  the host's fold write-back skips the root, so a root chevron
+     *  would toggle a fold that silently vanishes on close. */
+    foldRootHeading: Boolean = true,
     textScale: Float = 1f,
     /** Persistent warning line above the text (e.g. save-refused notice).
      *  Null hides it. */
@@ -220,8 +229,9 @@ fun OrgEditor(
             var s = initialFoldState
             if (startCaret > 0) {
                 val p = buildEditorFoldProjection(initialText, s)
-                val hider = p.headingHiding(p.sourceLineOf(startCaret))
-                if (hider != null) s = s.unfold(hider.id)
+                // Reveal loop: a caret inside a folded child of a folded
+                // parent needs every hider unfolded, not just the outer.
+                s = revealFoldState(s, p, p.sourceLineOf(startCaret))
             }
             s
         })
@@ -230,6 +240,21 @@ fun OrgEditor(
         buildEditorFoldProjection(fieldValue.text, foldState)
     }
     LaunchedEffect(foldState) { onFoldStateChange?.invoke(foldState) }
+
+    /** The selection invariant: no part of [this] value's selection may
+     *  sit inside a fold's hidden span. Values restored wholesale (undo /
+     *  redo history) or about to feed a source-coordinate consumer (a
+     *  toolbar transform, a snippet insert) can carry a selection that
+     *  was legal when it was stored but points into now-hidden text;
+     *  rather than editing hidden text invisibly, unfold the sections
+     *  hiding the selection and keep it. Returns the value to use
+     *  (unchanged when the selection is fully visible). */
+    fun TextFieldValue.withVisibleSelection(): TextFieldValue {
+        val p = buildEditorFoldProjection(text, foldState)
+        if (!p.rangeTouchesHidden(selection.start, selection.end)) return this
+        foldState = unfoldForRange(foldState, p, selection.start, selection.end)
+        return this
+    }
     // Declared before onType so the debug trace below can capture it.
     val scrollState = rememberScrollState()
     // Screen Y of the text viewport's top edge (window coordinates),
@@ -333,6 +358,21 @@ fun OrgEditor(
                 }
                 EchoRevertGuard.Decision.PROCEED -> Unit
             }
+            // Fold guard: an edit whose removed range touches a fold's
+            // hidden span (backspace / delete at a fold seam, typing over
+            // a selection that crosses a fold) would delete hidden text
+            // the user cannot see. Never apply it as-is: drop the edit,
+            // unfold the intersected sections, and put the caret at the
+            // boundary the user was editing at, so a repeated keystroke
+            // acts on now-visible text. No text changed, so no history
+            // entry and no autosave.
+            guardFoldEdit(fieldValue.text, tv.text, fieldValue.selection.start, foldState)
+                ?.let { guard ->
+                    foldState = guard.unfoldedState
+                    fieldValue = TextFieldValue(fieldValue.text, TextRange(guard.caret, guard.caret))
+                    echoGuard.disarm()
+                    return
+                }
             // List continuation: pressing Enter at the end of a list item
             // carries the indentation + bullet (and checkbox, if any) onto
             // the new line. Gboard / voice dictation often does not report
@@ -388,7 +428,10 @@ fun OrgEditor(
         followCaret = true
         pushHistory()
         noteAppliedChange(fieldValue.text)
-        fieldValue = fn(fieldValue)
+        // The transform consumes the selection in source coordinates; if
+        // any of it sits inside a fold, reveal those sections first so
+        // the transform never edits hidden text invisibly.
+        fieldValue = fn(fieldValue.withVisibleSelection())
         lastPushMs = 0L
         onChange(fieldValue.text.withTrailingLineBreak())
     }
@@ -398,7 +441,10 @@ fun OrgEditor(
         if (undoStack.isEmpty()) return
         redoStack.add(fieldValue)
         noteAppliedChange(fieldValue.text)
-        fieldValue = undoStack.removeAt(undoStack.lastIndex)
+        // History restores values wholesale; a stored selection can point
+        // into a section folded since it was stored. Restore the
+        // selection invariant (unfold what hides it) before applying.
+        fieldValue = undoStack.removeAt(undoStack.lastIndex).withVisibleSelection()
         lastPushMs = 0L
         // Stream the undone buffer to autosave like any other edit —
         // otherwise an undo as the last action before closing is silently
@@ -410,7 +456,7 @@ fun OrgEditor(
         if (redoStack.isEmpty()) return
         undoStack.add(fieldValue)
         noteAppliedChange(fieldValue.text)
-        fieldValue = redoStack.removeAt(redoStack.lastIndex)
+        fieldValue = redoStack.removeAt(redoStack.lastIndex).withVisibleSelection()
         lastPushMs = 0L
         onChange(fieldValue.text.withTrailingLineBreak())
     }
@@ -522,11 +568,13 @@ fun OrgEditor(
     val clipboardManager = LocalClipboardManager.current
 
     /** A jump (Go to line, checklist pick, page move) whose target sits
-     *  inside a folded section unfolds the section hiding it, so the
-     *  target becomes visible instead of the caret vanishing into a fold. */
+     *  inside a folded section unfolds the sections hiding it, so the
+     *  target becomes visible instead of the caret vanishing into a fold.
+     *  Reveal loops: a target inside a folded child of a folded parent
+     *  has more than one hider, and unfolding only the outermost would
+     *  leave the caret inside still-hidden text. */
     fun ensureVisibleAt(offset: Int) {
-        val hider = projection.headingHiding(projection.sourceLineOf(offset))
-        if (hider != null) foldState = foldState.unfold(hider.id)
+        foldState = revealFoldState(foldState, projection, projection.sourceLineOf(offset))
     }
 
     /** Caret-only move (no text change): no undo entry, no autosave. */
@@ -546,17 +594,25 @@ fun OrgEditor(
 
     /** Chevron tap: fold or unfold [heading]'s subtree. The tap never
      *  places the cursor or changes the selection — except when the
-     *  selection sits inside the section being folded, where it moves to
-     *  the heading line's end rather than disappearing into the fold. */
+     *  selection touches the section being folded (fully inside it or
+     *  only overlapping it), where it collapses to the heading line's
+     *  end rather than disappearing into the fold. */
     fun toggleFold(heading: FoldHeading) {
         val folding = !heading.folded && !heading.bodyFolded
         if (folding && heading.sectionEndLine > heading.sourceLine) {
             val sel = fieldValue.selection
-            val firstHidden = projection.sourceLineStart(heading.sourceLine + 1)
-            val lastHidden = projection.sourceLineEnd(
-                minOf(heading.sectionEndLine, projection.lineCount - 1),
-            )
-            if (sel.start >= firstHidden && sel.end <= lastHidden + 1) {
+            // The span this fold will hide, in the post-fold projection:
+            // the heading's full section (a chevron fold is always a
+            // subtree fold, regardless of any previous body-only grade).
+            val spanStart = projection.sourceLineEnd(heading.sourceLine)
+            val spanEnd = if (heading.sectionEndLine + 1 < projection.lineCount) {
+                projection.sourceLineStart(heading.sectionEndLine + 1)
+            } else {
+                fieldValue.text.length
+            }
+            if (spanStart < spanEnd &&
+                projection.spanTouches(spanStart until spanEnd, sel.start, sel.end)
+            ) {
                 val end = projection.sourceLineEnd(heading.sourceLine)
                 fieldValue = TextFieldValue(fieldValue.text, TextRange(end, end))
             }
@@ -875,8 +931,16 @@ fun OrgEditor(
                     // field exactly as before.
                     val foldLayout = layoutResult
                     if (foldLayout != null) {
+                        // The narrow editor's root heading gets no chevron
+                        // (foldRootHeading = false): it always stays
+                        // expanded there.
+                        val rootHeading = if (foldRootHeading) {
+                            null
+                        } else {
+                            projection.headings.minByOrNull { it.sourceLine }
+                        }
                         projection.headings
-                            .filter { it.displayLine >= 0 && it.hasContent }
+                            .filter { it.displayLine >= 0 && it.hasContent && it !== rootHeading }
                             .forEach { heading ->
                                 val visualLine = foldLayout.getLineForOffset(
                                     projection.displayOffset(

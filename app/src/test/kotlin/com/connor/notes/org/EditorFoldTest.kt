@@ -212,6 +212,173 @@ class EditorFoldTest {
     }
 
     @Test
+    fun childrenHiddenUnchangedGradesRoundTrip() {
+        val doc = OrgParser.parse(src)
+        val byTitle = doc.allSections().associateBy { it.headline?.toPlainText()?.trim() }
+        byTitle["Warm-up"]!!.headline!!.visibility = Visibility.children
+        byTitle["Today's session"]!!.headline!!.visibility = Visibility.hidden
+        byTitle["Back squat"]!!.headline!!.visibility = Visibility.unchanged
+        byTitle["Reference"]!!.headline!!.visibility = Visibility.contents
+        val state = doc.editorFoldState()
+        assertEquals(setOf(idOf(src, "Warm-up")), state.children)
+        assertEquals(setOf(idOf(src, "Today's session")), state.hidden)
+        assertEquals(setOf(idOf(src, "Back squat")), state.unchanged)
+        assertEquals(setOf(idOf(src, "Reference")), state.bodyFolded)
+        // The encoding carries the fidelity grades too.
+        assertEquals(state, decodeFoldState(state.encodeFoldState()))
+        // Writing the state back onto a fresh parse restores every grade,
+        // in particular hidden stays hidden (never becomes a fold) and
+        // children stays children (never becomes contents or subtree).
+        val fresh = OrgParser.parse(src)
+        fresh.applyEditorFoldState(state)
+        val back = fresh.allSections().associateBy { it.headline?.toPlainText()?.trim() }
+        assertEquals(Visibility.children, back["Warm-up"]!!.headline!!.visibility)
+        assertEquals(Visibility.hidden, back["Today's session"]!!.headline!!.visibility)
+        assertEquals(Visibility.unchanged, back["Back squat"]!!.headline!!.visibility)
+        assertEquals(Visibility.contents, back["Reference"]!!.headline!!.visibility)
+        assertEquals(Visibility.subtree, back["Overhead press"]!!.headline!!.visibility)
+    }
+
+    @Test
+    fun childrenGradeDisplaysLikeBodyFold() {
+        val text = """
+            * Parent
+            parent body
+            ** Child
+            child body
+            * Next
+        """.trimIndent()
+        val state = EditorFoldState(children = setOf(idOf(text, "Parent")))
+        val p = buildEditorFoldProjection(text, state)
+        assertEquals(
+            listOf("* Parent ···", "** Child", "child body", "* Next"),
+            p.displayText.split("\n"),
+        )
+    }
+
+    @Test
+    fun guardInterceptsDeleteForwardAtFoldedHeadingEnd() {
+        // Defect simulation: caret at the end of the folded Reference
+        // heading line, delete-forward. One shape the field reports is
+        // the seam newline removed (heading line merged with the first
+        // hidden line); the other is a source range spanning the whole
+        // hidden section. Both must be intercepted, never applied.
+        val state = parseExpanded(src).editorFoldState()
+        val caret = src.indexOf("* Reference") + "* Reference".length
+        val merged = src.replace("* Reference\n:PROPERTIES:", "* Reference:PROPERTIES:")
+        val guard = guardFoldEdit(src, merged, caret, state)
+        assertTrue(guard != null)
+        assertEquals(caret, guard!!.caret)
+        assertTrue(guard.unfoldedState.folded.isEmpty())
+        val spanRemoved = src.substring(0, caret)
+        val guard2 = guardFoldEdit(src, spanRemoved, caret, state)
+        assertTrue(guard2 != null)
+        assertTrue(guard2!!.unfoldedState.folded.isEmpty())
+    }
+
+    @Test
+    fun guardInterceptsBackspaceAtStartOfLineAfterFold() {
+        // Defect simulation: caret at the start of "* After" (the first
+        // visible line after the folded section), backspace. The field
+        // reports the newline at the end of the last hidden line removed,
+        // merging it with the visible heading.
+        val text = """
+            * Folded
+            body one
+            body two
+            * After
+            after body
+        """.trimIndent()
+        val state = EditorFoldState(folded = setOf(idOf(text, "Folded")))
+        val caret = text.indexOf("* After")
+        val merged = text.replace("body two\n* After", "body two* After")
+        val guard = guardFoldEdit(text, merged, caret, state)
+        assertTrue(guard != null)
+        assertEquals(caret, guard!!.caret)
+        assertTrue(guard.unfoldedState.folded.isEmpty())
+    }
+
+    @Test
+    fun guardInterceptsSelectionAcrossFoldReplacement() {
+        // Select from a visible line across the folded Reference section
+        // to the end of the document and type over it: the hidden text is
+        // inside the replaced range, so the edit must be intercepted.
+        val state = parseExpanded(src).editorFoldState()
+        val selStart = src.indexOf("mobility work")
+        val replaced = src.substring(0, selStart) + "X"
+        val guard = guardFoldEdit(src, replaced, selStart, state)
+        assertTrue(guard != null)
+        assertEquals(selStart, guard!!.caret)
+        assertTrue(guard.unfoldedState.folded.isEmpty())
+    }
+
+    @Test
+    fun guardInterceptsSelectAllReplacement() {
+        // No Select All special case: replacing the whole document
+        // touches every fold, so it is intercepted and everything
+        // unfolds; a second attempt edits fully visible text.
+        val state = parseExpanded(src).editorFoldState()
+        val guard = guardFoldEdit(src, "X", 0, state)
+        assertTrue(guard != null)
+        assertTrue(guard!!.unfoldedState.folded.isEmpty())
+    }
+
+    @Test
+    fun guardLeavesVisibleEditsAlone() {
+        val state = parseExpanded(src).editorFoldState()
+        // Replacement confined to a visible line.
+        assertNull(guardFoldEdit(src, src.replace("mobility work", "mobility work!"), 0, state))
+        // Pure insertion at the end of the folded heading's own line.
+        val caret = src.indexOf("* Reference") + "* Reference".length
+        val inserted = src.substring(0, caret) + "x" + src.substring(caret)
+        assertNull(guardFoldEdit(src, inserted, caret, state))
+        // Deleting a character inside a visible line.
+        val del = src.replace("mobility", "mobilit")
+        assertNull(guardFoldEdit(src, del, 0, state))
+        // No folds at all: nothing is ever intercepted.
+        assertNull(guardFoldEdit(src, "X", 0, EditorFoldState.NONE))
+    }
+
+    @Test
+    fun revealLoopUnfoldsNestedHiders() {
+        // Parent and child both folded: the child's body is hidden by
+        // two headings. headingHiding alone returns only the outermost;
+        // the reveal loop must unfold both before the line is visible.
+        val state = EditorFoldState(
+            folded = setOf(idOf(src, "Today's session"), idOf(src, "Back squat")),
+        )
+        val p = buildEditorFoldProjection(src, state)
+        val childBodyLine = src.split("\n").indexOf("5x5")
+        assertEquals(idOf(src, "Today's session"), p.headingHiding(childBodyLine)?.id)
+        assertEquals(
+            listOf(idOf(src, "Today's session"), idOf(src, "Back squat")),
+            p.hidersOf(childBodyLine).map { it.id },
+        )
+        val revealed = revealFoldState(state, p, childBodyLine)
+        assertTrue(revealed.folded.isEmpty())
+        assertFalse(buildEditorFoldProjection(src, revealed).isHiddenLine(childBodyLine))
+    }
+
+    @Test
+    fun selectionInvariantUnfoldsWhatHidesTheSelection() {
+        // The undo/redo invariant at the level it is implemented: a
+        // restored selection inside hidden text unfolds its hiders, and
+        // the boundary carets (end of the heading line, start of the
+        // next visible line) count as visible and touch nothing.
+        val state = parseExpanded(src).editorFoldState()
+        val p = buildEditorFoldProjection(src, state)
+        val inside = src.indexOf("links")
+        assertTrue(p.rangeTouchesHidden(inside, inside))
+        val unfolded = unfoldForRange(state, p, inside, inside)
+        assertTrue(unfolded.folded.isEmpty())
+        val headingEnd = src.indexOf("* Reference") + "* Reference".length
+        assertFalse(p.rangeTouchesHidden(headingEnd, headingEnd))
+        // A selection spanning the fold touches it even with both
+        // endpoints visible.
+        assertTrue(p.rangeTouchesHidden(src.indexOf("mobility work"), src.length))
+    }
+
+    @Test
     fun editOnVisibleLineLeavesHiddenTextIntact() {
         // Simulate what the editor does: the field edits source text; the
         // projection of the edited text must keep the folded block's lines

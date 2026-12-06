@@ -141,6 +141,7 @@ fun NarrowScreen(
             title = state.title.ifBlank { "Edit section" },
             initialFoldState = editFoldState,
             onFoldStateChange = { latestEditFoldState = it },
+            foldRootHeading = false,
             textScale = prefs.textScale.toFloat(),
             toolbar = prefs.toolbar,
             initialScrollLine = editScrollLine,
