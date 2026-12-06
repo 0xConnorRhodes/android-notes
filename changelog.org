@@ -1,5 +1,19 @@
 #+title: notes changelog
 
+* Heading folding in edit mode
+<2026-12-06 Sun>
+
+Edit mode now folds headings like view mode does. A heading folded in
+view mode (including one that starts folded through its :VISIBILITY:
+property) is still folded when the note opens in the editor, and folds
+made in the editor are the folds view mode shows when you switch back.
+Each heading carries one small chevron at the right edge of its line:
+tap it to fold or unfold that section. The chevron reserves no text
+width, a folded section takes only its heading line (marked with an
+ellipsis), and the cursor and text selection can never land in hidden
+lines. Saving with sections folded writes the full text, hidden lines
+included, exactly as before.
+
 * A cold-started app syncs right away instead of sitting on stale notes (v136)
 <2026-12-03 Thu>
 
