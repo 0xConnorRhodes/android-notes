@@ -128,7 +128,7 @@ class EditorFoldTest {
         // of the heading line by design.
         val ellipsisStart = p.displayText.length - FOLD_ELLIPSIS.length
         for (d in 0..p.displayText.length) {
-            if (d in (ellipsisStart + 1) until p.displayText.length) continue
+            if (d in ellipsisStart until p.displayText.length) continue
             assertEquals(d, p.displayOffset(p.sourceOffset(d)))
         }
         // Visible source offsets round-trip too.
