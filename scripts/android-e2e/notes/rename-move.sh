@@ -10,8 +10,8 @@
 #      files byte-identical on disk.
 #
 # Link/reference updates are verified on-disk after each op (run-as cat —
-# deterministic): a dn/ daily linking down into t/ ([[file:../t/...]]), a
-# same-folder link in t/, and a root-relative plain-text mention in q/ must
+# deterministic): a dn/ daily linking down into tasks/ ([[file:../tasks/...]]), a
+# same-folder link in tasks/, and a root-relative plain-text mention in q/ must
 # all track the note through rename AND cross-folder move.
 #
 # Every seed stays on-device: the e2e_no_sync opt-out marker (SyncOptOut)
@@ -29,9 +29,9 @@ RENAMED=zzrm-renamed
 FINAL=zzrm-final
 
 DAILY_REL="dn/${DAILY}.org"
-TARGET_REL="t/${TARGET}.org"
-SIBLING_REL="t/${SIBLING}.org"
-CONFLICT_REL="t/${CONFLICT}.org"
+TARGET_REL="tasks/${TARGET}.org"
+SIBLING_REL="tasks/${SIBLING}.org"
+CONFLICT_REL="tasks/${CONFLICT}.org"
 
 write_note() { # RELATIVE_PATH CONTENTS
     local rel="$1" contents="$2" tmp b64 dir
@@ -45,10 +45,10 @@ write_note() { # RELATIVE_PATH CONTENTS
 }
 
 reset_seed() {
-    adb_e shell "run-as $PKG sh -c 'rm -rf files/notes/dn/zzrm-* files/notes/t/zzrm-* files/notes/q/zzrm-* files/notes/zzrm-*'" >/dev/null 2>&1 || true
+    adb_e shell "run-as $PKG sh -c 'rm -rf files/notes/dn/zzrm-* files/notes/tasks/zzrm-* files/notes/q/zzrm-* files/notes/zzrm-*'" >/dev/null 2>&1 || true
     write_note "$DAILY_REL" "#+title: zzrm daily
 * ZZRM-DAILY HEAD
-Down link [[file:../t/${TARGET}.org][the zzrm target]] and text ${TARGET_REL} mention.
+Down link [[file:../tasks/${TARGET}.org][the zzrm target]] and text ${TARGET_REL} mention.
 "
     write_note "$TARGET_REL" "#+title: zzrm target
 * ZZRM-TARGET HEAD
@@ -339,7 +339,7 @@ run_flow() { # TAG
     shot "${tag}-01-root-list"
 
     # ---- entry point (a): long-press in the file list -------------------
-    e2e_tap_text "t"
+    e2e_tap_text "tasks"
     e2e_wait_text "$TARGET" 15
     e2e_wait_text "$SIBLING" 15
     e2e_wait_text "$CONFLICT" 15
@@ -379,16 +379,16 @@ run_flow() { # TAG
     shot "${tag}-06-renamed-list"
 
     # Disk: name-only change, contents/title untouched, references updated.
-    assert_disk "t/${RENAMED}.org" "ZZRM-TARGET HEAD"
-    assert_disk "t/${RENAMED}.org" "target body stays"
-    [ -z "$(adb_e shell "run-as $PKG ls files/notes/t/${TARGET}.org" 2>/dev/null | tr -d '\r')" ] \
-        || { echo "e2e: FAIL — old file t/${TARGET}.org still exists" >&2; exit 1; }
-    assert_disk "$DAILY_REL" "[[file:../t/${RENAMED}.org][the zzrm target]]"
+    assert_disk "tasks/${RENAMED}.org" "ZZRM-TARGET HEAD"
+    assert_disk "tasks/${RENAMED}.org" "target body stays"
+    [ -z "$(adb_e shell "run-as $PKG ls files/notes/tasks/${TARGET}.org" 2>/dev/null | tr -d '\r')" ] \
+        || { echo "e2e: FAIL — old file tasks/${TARGET}.org still exists" >&2; exit 1; }
+    assert_disk "$DAILY_REL" "[[file:../tasks/${RENAMED}.org][the zzrm target]]"
     assert_absent_disk "$DAILY_REL" "${TARGET}.org"
-    assert_disk "$DAILY_REL" "and text t/${RENAMED}.org mention"
+    assert_disk "$DAILY_REL" "and text tasks/${RENAMED}.org mention"
     assert_disk "$SIBLING_REL" "[[file:${RENAMED}.org]]"
     assert_disk "$SIBLING_REL" "here."
-    assert_disk "q/zzrm-mentioner.org" "Plain mention of t/${RENAMED}.org here."
+    assert_disk "q/zzrm-mentioner.org" "Plain mention of tasks/${RENAMED}.org here."
 
     # ---- entry point (b): open note → overflow menu → Move --------------
     e2e_tap_text "$RENAMED"
@@ -406,7 +406,7 @@ run_flow() { # TAG
     e2e_assert_text "Root"
     e2e_assert_text "dn"
     e2e_assert_text "q"
-    e2e_assert_text "t"
+    e2e_assert_text "tasks"
     e2e_assert_text "(current folder)"
     e2e_assert_below_status_bar "Move note"
     assert_picker_autofocus "${tag}-09-move-picker"
@@ -418,8 +418,8 @@ run_flow() { # TAG
 
     # Disk: moved file, references recomputed from each linker's folder.
     assert_disk "q/${RENAMED}.org" "target body stays"
-    [ -z "$(adb_e shell "run-as $PKG ls files/notes/t/${RENAMED}.org" 2>/dev/null | tr -d '\r')" ] \
-        || { echo "e2e: FAIL — t/${RENAMED}.org still exists after move" >&2; exit 1; }
+    [ -z "$(adb_e shell "run-as $PKG ls files/notes/tasks/${RENAMED}.org" 2>/dev/null | tr -d '\r')" ] \
+        || { echo "e2e: FAIL — tasks/${RENAMED}.org still exists after move" >&2; exit 1; }
     assert_disk "$DAILY_REL" "[[file:../q/${RENAMED}.org][the zzrm target]]"
     assert_disk "$DAILY_REL" "and text q/${RENAMED}.org mention"
     assert_disk "$SIBLING_REL" "[[file:../q/${RENAMED}.org]]"
@@ -447,7 +447,7 @@ run_flow() { # TAG
     e2e_wait_text "Up one folder" 15
     press_back
     e2e_wait_text "Notes" 15
-    e2e_tap_text "t"
+    e2e_tap_text "tasks"
     e2e_wait_text "$SIBLING" 15
     long_press_row "$SIBLING"
     e2e_wait_text "Rename" 10
@@ -509,7 +509,7 @@ if [ -n "$STATE" ] && [[ "$AVD_NAME" == *fold* ]]; then
     # state bugs pass one static shot and drift on later cycles.
     launch_home
     e2e_wait_text "Notes" 20
-    e2e_tap_text "t"
+    e2e_tap_text "tasks"
     e2e_wait_text "$SIBLING" 15
     for i in 1 2; do
         adb_e emu unfold >/dev/null 2>&1
