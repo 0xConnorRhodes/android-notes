@@ -15,12 +15,12 @@ import java.io.File
  * Links and plain-text mentions of the moved note in OTHER notes are rewritten
  * by [execute] before the file itself moves:
  *
- *  - org file links (`[[file:t/x.org][label]]`, `[[./x.org]]`, bare relative
+ *  - org file links (`[[file:tasks/x.org][label]]`, `[[./x.org]]`, bare relative
  *    `[[x.org]]`) whose target RESOLVES (relative to the linking note's own
  *    folder, Emacs-style) to the old path get their target recomputed as the
  *    correct relative path from that same folder to the new path. Labels and
  *    `::*heading` search suffixes are preserved.
- *  - plain text mentions of the old path (root-relative, e.g. `t/x.org`, and
+ *  - plain text mentions of the old path (root-relative, e.g. `tasks/x.org`, and
  *    the bare file name when the folder did not change) are replaced with the
  *    new path — but only OUTSIDE link spans, so link labels are never touched.
  *
@@ -66,10 +66,10 @@ object NoteRenameMove {
         return if (out.isEmpty()) null else out.joinToString("/")
     }
 
-    /** Folder part of a relative path: `"t/x.org" → "t"`, `"x.org" → ""`. */
+    /** Folder part of a relative path: `"tasks/x.org" → "tasks"`, `"x.org" → ""`. */
     fun dirOf(path: String): String = path.substringBeforeLast('/', "")
 
-    /** File name part of a relative path: `"t/x.org" → "x.org"`. */
+    /** File name part of a relative path: `"tasks/x.org" → "x.org"`. */
     fun baseOf(path: String): String = path.substringAfterLast('/')
 
     /** Resolve a link TARGET the way Emacs/the original app do — relative to the linking
@@ -187,8 +187,8 @@ object NoteRenameMove {
 
     /** Replace [fullOld] (always) and [bareOld] (only when [alsoBare]) with
      *  their new forms, leaving mentions that are part of a longer path alone
-     *  (`xt/x.org` must not match `t/x.org`; `dn/t/x.org` must not match the
-     *  `t/x.org` inside it). */
+     *  (`xtasks/x.org` must not match `tasks/x.org`; `dn/tasks/x.org` must not match the
+     *  `tasks/x.org` inside it). */
     private fun rewritePlainText(
         segment: String,
         fullOld: String,
@@ -212,8 +212,8 @@ object NoteRenameMove {
         while (true) {
             val hit = text.indexOf(old, i)
             if (hit < 0) { out.append(text, i, text.length); break }
-            // A mention embedded in a longer path or word ("dn/t/x.org",
-            // "zzt/x.org") is a different path — leave it.
+            // A mention embedded in a longer path or word ("dn/tasks/x.org",
+            // "zztasks/x.org") is a different path — leave it.
             val prev = if (hit == 0) ' ' else text[hit - 1]
             val boundary = !prev.isLetterOrDigit() &&
                 prev != '.' && prev != '/' && prev != '_' && prev != '-'

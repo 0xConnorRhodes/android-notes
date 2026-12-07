@@ -1,5 +1,14 @@
 #+title: notes changelog
 
+* New task notes are created in the tasks folder
+<2026-12-07 Mon>
+
+The notes task folder on the server was renamed from t to tasks, and
+every other consumer of the notes tree already used the new name. The
+app still created new task notes under the old folder, so the t folder
+kept coming back. A task note created in the app now lands in tasks/,
+like everywhere else.
+
 * A cold-started app syncs right away instead of sitting on stale notes (v136)
 <2026-12-03 Thu>
 

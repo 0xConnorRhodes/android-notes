@@ -8,7 +8,7 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /** Task-note convention mirroring Emacs `me/new-task`: a new file under
- *  `$NOTES_DIR/t/<yymmdd>-<hhmmss>.org`, seeded with a level-1 TODO headline.
+ *  `$NOTES_DIR/tasks/<yymmdd>-<hhmmss>.org`, seeded with a level-1 TODO headline.
  *  The editor caret starts after `* TODO ` so the title is ready to type. */
 object TaskNote {
     private val STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyMMdd-HHmmss")
@@ -21,7 +21,7 @@ object TaskNote {
     val CARET: Int = SEED.length
 
     fun pathFor(now: LocalDateTime = LocalDateTime.now()): String =
-        "t/" + now.format(STAMP) + ".org"
+        "tasks/" + now.format(STAMP) + ".org"
 
     /** Create a seeded task note on disk and return its relative path. */
     suspend fun create(app: NotesApp): String {
