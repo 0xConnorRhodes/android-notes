@@ -20,10 +20,7 @@ import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.OrgTimestamp
 import com.connor.notes.org.Visibility
 import com.connor.notes.org.applyDefaultVisibility
-import com.connor.notes.org.EditorFoldState
-import com.connor.notes.org.applyEditorFoldState
 import com.connor.notes.org.carryFoldState
-import com.connor.notes.org.editorFoldState
 import com.connor.notes.org.expandAll
 import com.connor.notes.org.analyze
 import com.connor.notes.org.bibliographies
@@ -482,24 +479,13 @@ class DocumentViewModel(
         return result.moved
     }
 
-    /** The open document's fold state, for handing to the editor so a
-     *  heading folded in view mode starts folded in edit mode. */
-    fun editorFoldState(): EditorFoldState =
-        _state.value.doc?.editorFoldState() ?: EditorFoldState.NONE
-
-    fun applyEditText(newText: String, scrollLine: Int = -1, foldState: EditorFoldState? = null) {
+    fun applyEditText(newText: String, scrollLine: Int = -1) {
         // Update the rendered doc on the VM scope (UI only)…
         viewModelScope.launch {
             val previous = _state.value.doc
             val newDoc = withContext(Dispatchers.Default) {
                 OrgParser.parse(newText).also { applyDefaultVisibility(it); expandAll(it) }
-                    .also { fresh ->
-                        // An editor return carries the editor's own fold
-                        // state (it is the newer word); other re-parses
-                        // keep carrying the open document's state.
-                        if (foldState != null) fresh.applyEditorFoldState(foldState)
-                        else if (previous != null) carryFoldState(previous, fresh)
-                    }
+                    .also { fresh -> if (previous != null) carryFoldState(previous, fresh) }
             }
             // Same emission as the new doc, so the list scrolls against the
             // re-parsed tree (fresh source lines) rather than the one the

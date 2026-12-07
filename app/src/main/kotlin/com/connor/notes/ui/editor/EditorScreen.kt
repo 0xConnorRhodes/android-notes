@@ -11,10 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.connor.notes.NotesApp
 import com.connor.notes.data.WritableDataSource
-import com.connor.notes.org.EditorFoldState
-import com.connor.notes.org.editorFoldState
 import com.connor.notes.org.normalizeProjPrefix
-import com.connor.notes.org.parseExpanded
 import com.connor.notes.sendtoagent.NoteSendContext
 import com.connor.notes.sync.FileDataSource
 import com.connor.notes.ui.resolveSource
@@ -48,7 +45,7 @@ fun EditorScreen(
     app: NotesApp,
     sourceType: String,
     sourceArg: String,
-    onClose: (text: String, scrollLine: Int, foldState: EditorFoldState) -> Unit,
+    onClose: (text: String, scrollLine: Int) -> Unit,
     autoFocus: Boolean = false,
     caret: Int = -1,
     /** 0-based source line to show at the top. -1 opens at the top of the note. */
@@ -60,15 +57,10 @@ fun EditorScreen(
     /** Note-switcher search result: open [path] in view mode. [text] is the
      *  flushed buffer (already persisted) for the splice-back into the
      *  document below. Null disables the pull-to-search gesture. */
-    onOpenNote: ((path: String, text: String, foldState: EditorFoldState) -> Unit)? = null,
+    onOpenNote: ((path: String, text: String) -> Unit)? = null,
     /** Note-search create result: create opens [path] in the editor
      *  (document under it). [text] is the flushed buffer, as [onOpenNote]. */
-    onCreateNote: ((path: String, text: String, foldState: EditorFoldState) -> Unit)? = null,
-    /** Fold state carried from view mode (decoded by the NavHost from the
-     *  document entry's saved state). Null when the editor was opened
-     *  without a document behind it: the loaded text's own defaults
-     *  (`:VISIBILITY: folded`) then apply. */
-    initialFoldState: EditorFoldState? = null,
+    onCreateNote: ((path: String, text: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val prefs by app.preferences.flow.collectAsState(initial = com.connor.notes.data.PreferencesData())
@@ -99,10 +91,6 @@ fun EditorScreen(
     if (data != null) {
         val writer = src as? WritableDataSource
         var latestText by remember { mutableStateOf(data.second) }
-        val startFoldState = remember(data.second, initialFoldState) {
-            initialFoldState ?: parseExpanded(data.second).editorFoldState()
-        }
-        var latestFoldState by remember { mutableStateOf(startFoldState) }
         var saveJob by remember { mutableStateOf<Job?>(null) }
         fun persist(text: String, immediate: Boolean) {
             val w = writer ?: return
@@ -138,8 +126,6 @@ fun EditorScreen(
         OrgEditor(
             initialText = data.second,
             title = data.first,
-            initialFoldState = startFoldState,
-            onFoldStateChange = { latestFoldState = it },
             autoFocus = autoFocus,
             initialCaret = caret,
             initialScrollLine = scrollLine,
@@ -158,7 +144,7 @@ fun EditorScreen(
                 // the document view re-renders from this hand-back, so it
                 // must show the stored form, not the raw buffer. The
                 // buffer itself is never rewritten while editing.
-                onClose(normalizeProjPrefix(latestText), line, latestFoldState)
+                onClose(normalizeProjPrefix(latestText), line)
             },
             sendContext = { text, selStart, selEnd ->
                 NoteSendContext.forEditor(sourceArg, data.first, text, selStart, selEnd)
@@ -168,7 +154,7 @@ fun EditorScreen(
             onCreateNote = onCreateNote?.let { create ->
                 { path ->
                     persist(latestText, immediate = true)
-                    create(path, normalizeProjPrefix(latestText), latestFoldState)
+                    create(path, normalizeProjPrefix(latestText))
                 }
             },
             onOpenNote = onOpenNote?.let { open ->
@@ -176,7 +162,7 @@ fun EditorScreen(
                     // Leaving via note-switch: flush the autosave so the
                     // picked note (and any Back to this one) sees the edits.
                     persist(latestText, immediate = true)
-                    open(path, normalizeProjPrefix(latestText), latestFoldState)
+                    open(path, normalizeProjPrefix(latestText))
                 }
             },
         )

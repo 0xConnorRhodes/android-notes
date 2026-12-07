@@ -95,15 +95,6 @@ fun NarrowScreen(
     val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf(false) }
     var draft by remember { mutableStateOf("") }
-    // Fold state for the section editor: captured from the narrowed
-    // subtree when editing starts, updated by the editor's toggles, and
-    // applied back to the subtree on close.
-    var editFoldState by remember {
-        mutableStateOf(com.connor.notes.org.EditorFoldState.NONE)
-    }
-    var latestEditFoldState by remember {
-        mutableStateOf(com.connor.notes.org.EditorFoldState.NONE)
-    }
     var draftDirty by remember { mutableStateOf(false) }
     // Scroll survives the edit/view swap (the subtree leaves composition
     // while the editor is up). editScrollLine is relative to the section
@@ -139,9 +130,6 @@ fun NarrowScreen(
         OrgEditor(
             initialText = draft,
             title = state.title.ifBlank { "Edit section" },
-            initialFoldState = editFoldState,
-            onFoldStateChange = { latestEditFoldState = it },
-            foldRootHeading = false,
             textScale = prefs.textScale.toFloat(),
             toolbar = prefs.toolbar,
             initialScrollLine = editScrollLine,
@@ -155,7 +143,6 @@ fun NarrowScreen(
             onClose = { line ->
                 returnLine = line
                 editing = false
-                vm.applyEditorFoldState(latestEditFoldState)
                 if (draftDirty) vm.autosaveSectionEdit(draft, immediate = true) // flush so nothing is lost
             },
         )
@@ -244,8 +231,6 @@ fun NarrowScreen(
                         sectionBase = section.sourceLine.coerceAtLeast(0)
                         editScrollLine = (abs - sectionBase).coerceAtLeast(0)
                         draft = vm.sectionMarkup().orEmpty()
-                        editFoldState = vm.subtreeEditorFoldState()
-                        latestEditFoldState = editFoldState
                         editing = true
                         draftDirty = false
                     }) { Icon(Icons.Filled.Edit, "Edit section") }

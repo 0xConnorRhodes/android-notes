@@ -14,9 +14,7 @@ import com.connor.notes.org.OrgSection
 import com.connor.notes.org.OrgSerializer
 import com.connor.notes.org.applyDefaultVisibility
 import com.connor.notes.org.carryFoldState
-import com.connor.notes.org.applySubtreeEditorFoldState
 import com.connor.notes.org.cycleVisibilityOf
-import com.connor.notes.org.subtreeEditorFoldState
 import com.connor.notes.org.expandAll
 import com.connor.notes.org.headlineLineMap
 import com.connor.notes.org.pathTo
@@ -219,19 +217,6 @@ class NarrowViewModel(
     }
 
     // --- Visibility (transient, not persisted) ---------------------------
-
-    /** The narrowed subtree's fold state, for the section editor. */
-    fun subtreeEditorFoldState(): com.connor.notes.org.EditorFoldState =
-        state.value.section?.subtreeEditorFoldState()
-            ?: com.connor.notes.org.EditorFoldState.NONE
-
-    /** Apply the section editor's fold state back onto the narrowed
-     *  subtree (the root itself always stays expanded). */
-    fun applyEditorFoldState(fold: com.connor.notes.org.EditorFoldState) {
-        val section = _state.value.section ?: return
-        section.applySubtreeEditorFoldState(fold)
-        bump()
-    }
 
     /** Fold/unfold a sub-section inside the narrowed view. */
     fun toggleSection(section: OrgSection) {

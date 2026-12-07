@@ -2,7 +2,6 @@ package com.connor.notes.ui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -18,7 +17,6 @@ import com.connor.notes.note.TaskNote
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.capture.CaptureEditScreen
 import com.connor.notes.ui.capture.CaptureScreen
-import com.connor.notes.org.encodeFoldState
 import com.connor.notes.ui.editor.EditorScreen
 import com.connor.notes.ui.document.DocumentScreen
 import com.connor.notes.ui.narrow.NarrowScreen
@@ -201,13 +199,9 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 handle.getStateFlow<String?>("editedText", null).collect { t ->
                     if (t != null) {
                         val line = handle.get<Int>("scrollLine") ?: -1
-                        val fold = com.connor.notes.org.decodeFoldState(
-                            handle.get<String>("editedFoldState"),
-                        )
-                        vm.applyEditText(t, line, fold)
+                        vm.applyEditText(t, line)
                         handle.remove<String>("editedText")
                         handle.remove<Int>("scrollLine")
-                        handle.remove<String>("editedFoldState")
                     }
                 }
             }
@@ -215,11 +209,9 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 vm = vm,
                 prefs = prefs,
                 onEdit = { line ->
-                    handle.set("editorFoldState", vm.editorFoldState().encodeFoldState())
                     nav.navigate(Routes.editor(vm.sourceType, vm.sourceArg, scrollLine = line))
                 },
                 onDoubleTapEdit = { caret, line, anchorY ->
-                    handle.set("editorFoldState", vm.editorFoldState().encodeFoldState())
                     nav.navigate(
                         Routes.editor(
                             vm.sourceType, vm.sourceArg,
@@ -261,15 +253,6 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 navArgument("anchorY") { type = NavType.IntType; defaultValue = -1 },
             ),
         ) { entry ->
-            // Fold state stashed by the document entry we were opened from
-            // (absent for shortcut/quick-note entries: the editor then
-            // falls back to the text's own VISIBILITY defaults).
-            val foldIn = remember {
-                nav.previousBackStackEntry?.savedStateHandle?.get<String>("editorFoldState")
-            }
-            LaunchedEffect(Unit) {
-                nav.previousBackStackEntry?.savedStateHandle?.remove<String>("editorFoldState")
-            }
             EditorScreen(
                 app = app,
                 sourceType = entry.arguments?.getString("sourceType") ?: "asset",
@@ -278,22 +261,17 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 caret = entry.arguments?.getInt("caret") ?: -1,
                 scrollLine = entry.arguments?.getInt("scrollLine") ?: -1,
                 anchorY = entry.arguments?.getInt("anchorY") ?: -1,
-                initialFoldState = com.connor.notes.org.decodeFoldState(foldIn),
-                onClose = { text, line, fold ->
+                onClose = { text, line ->
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
                     nav.previousBackStackEntry?.savedStateHandle?.set("scrollLine", line)
-                    nav.previousBackStackEntry?.savedStateHandle
-                        ?.set("editedFoldState", fold.encodeFoldState())
                     nav.popBackStack()
                 },
                 // Pull-down search from the editor: the picked note opens in
                 // VIEW mode, replacing the editor entry (Back from it goes to
                 // the document the editor was opened from — with the edited
                 // text spliced back, same as closing the editor).
-                onOpenNote = { path, text, fold ->
+                onOpenNote = { path, text ->
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
-                    nav.previousBackStackEntry?.savedStateHandle
-                        ?.set("editedFoldState", fold.encodeFoldState())
                     nav.navigate(Routes.document("couch", path)) {
                         popUpTo(entry.destination.id) { inclusive = true }
                     }
@@ -301,10 +279,8 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 // Create from the editor's search overlay: flush/splice
                 // like onOpenNote, then document + editor autofocus for
                 // the new note, replacing the editor entry.
-                onCreateNote = { path, text, fold ->
+                onCreateNote = { path, text ->
                     nav.previousBackStackEntry?.savedStateHandle?.set("editedText", text)
-                    nav.previousBackStackEntry?.savedStateHandle
-                        ?.set("editedFoldState", fold.encodeFoldState())
                     nav.navigate(Routes.document("couch", path)) {
                         popUpTo(entry.destination.id) { inclusive = true }
                     }
