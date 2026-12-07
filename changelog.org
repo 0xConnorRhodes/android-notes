@@ -8,7 +8,6 @@ every other consumer of the notes tree already used the new name. The
 app still created new task notes under the old folder, so the t folder
 kept coming back. A task note created in the app now lands in tasks/,
 like everywhere else.
->>>>>>> origin/main
 
 * Heading folding in edit mode
 <2026-12-06 Sun>
