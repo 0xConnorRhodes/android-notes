@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* New task notes are created in the tasks folder
+* New task notes are created in the tasks folder (v137)
 <2026-12-07 Mon>
 
 The notes task folder on the server was renamed from t to tasks, and
