@@ -136,7 +136,7 @@ fun OrgDocument.todoEntries(sourcePath: String, rawText: String): List<TodoEntry
 // ===========================================================================
 
 /** The title an empty headline is known by, in entries and ids alike. */
-private fun OrgHeadline.identityTitle(): String = toPlainText().ifBlank { "(no title)" }
+internal fun OrgHeadline.identityTitle(): String = toPlainText().ifBlank { "(no title)" }
 
 /** Identity of one headline in its note, independent of its line: level,
  *  plain title, tags, and the 0-based ordinal among the note's headlines
