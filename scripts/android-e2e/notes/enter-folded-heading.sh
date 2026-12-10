@@ -172,7 +172,7 @@ print(best if best is not None else "")
 assert_field_is() { # TAG "line1" "line2"...
     local tag="$1"; shift
     local got want i
-    want="$(printf '%s\n' "$")"
+    want="$(printf '%s\n' "$@")"
     # Landscape Gboard's fullscreen-extract can flap the field node out
     # of a single dump, so retry until the lines match (a good dump
     # reliably follows within a few seconds).
