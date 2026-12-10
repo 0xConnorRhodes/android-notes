@@ -354,9 +354,12 @@ echo "e2e: unfolded heading enter OK"
 #    subtree, visibly, with the caret on it - asserted directly: the
 #    field's display text gains an empty line between the heading's
 #    ellipsis line and the next heading. Then type a sibling heading
-#    onto it (a `** ` heading the fold retracts from; plain text would
-#    legitimately re-join the last child's hidden body). The fold stays
-#    closed; child bodies never appear; the subtree is byte-identical.
+#    onto it: a level-1 heading - a sibling of the folded heading -
+#    which the fold retracts from, so it stays visible while typed
+#    (a `** ` heading would be a new child, org-correctly hidden inside
+#    the subtree; plain text re-joins the last child's hidden body).
+#    The fold stays closed; child bodies never appear; the subtree is
+#    byte-identical.
 caret_to_line_end 4 # title -> * Warm-up -> UNFOLDED-MARKER -> WARM-BODY -> * IDE Setup
 enter_key
 assert_field_is "04-folded-enter-blank" \
@@ -371,14 +374,14 @@ assert_field_is "04-folded-enter-blank" \
 shot "04-folded-enter-blank"
 echo "e2e: folded heading enter leaves the new line after the subtree OK"
 
-type_marker '**%sNEW-SIBLING-HEADING'
+type_marker '*%sNEW-SIBLING-HEADING' # a *sibling*: level 1, outside the fold
 assert_field_is "04-folded-enter-typed" \
     "#+title: zzenterfold" \
     "* Warm-up" \
     "UNFOLDED-MARKER" \
     "WARM-BODY" \
     "* IDE Setup ···" \
-    "** NEW-SIBLING-HEADING" \
+    "* NEW-SIBLING-HEADING" \
     "* Tail heading" \
     "TAIL-BODY"
 assert_absent "SETUP-BODY"
@@ -402,7 +405,7 @@ wait_server_hunk '* Warm-up
 UNFOLDED-MARKER
 WARM-BODY'
 wait_server_hunk 'CHILD-TWO-BODY
-** NEW-SIBLING-HEADING
+* NEW-SIBLING-HEADING
 * Tail heading
 TAIL-BODY'
 content="$(content_of)"
@@ -417,7 +420,7 @@ import sys
 c = sys.stdin.read()
 must = [
     "* Warm-up\nUNFOLDED-MARKER\nWARM-BODY\n* IDE Setup\n",
-    "CHILD-TWO-BODY\n** NEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY",
+    "CHILD-TWO-BODY\n* NEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY",
     ":VISIBILITY: folded",
 ]
 for m in must:
