@@ -187,10 +187,37 @@ assert_field_is() { # TAG "line1" "line2"...
     exit 1
 }
 
-# Focus the editor and park the caret at the very start of the buffer
-# (tap the first line's left edge, then MOVE_HOME), then move down N
-# visual lines and to the line's end. Every line in this note is far
-# shorter than the viewport width, so visual lines == source lines.
+# Focus the editor, park the caret at the very start of the buffer (tap
+# the first line's left edge, then MOVE_HOME), then move down N visual
+# lines and to the line's end. Every line in this note is far shorter
+# than the viewport width, so visual lines == source lines.
+#
+# Where a tap lands (first vs second visual line) differs between
+# devices, so the navigation self-calibrates: type a probe, find which
+# line it landed on, correct the line with UP/DOWN, remove the probe.
+probe_line() { # type QZXQ at the caret -> its 0-based line; removes it
+    adb_e shell input text "QZXQ"; sleep 0.5
+    hide_keyboard # reliable dumps; the field keeps focus for the DELs
+    local line="" i
+    for i in $(seq 1 8); do
+        line=$(field_lines | python3 -c '
+import sys
+for i, l in enumerate(sys.stdin.read().split("\n")):
+    if "QZXQ" in l:
+        print(i)
+        break
+else:
+    print(-1)
+')
+        [ -n "$line" ] && [ "$line" != "-1" ] && break
+        sleep 1
+    done
+    if [ -z "$line" ] || [ "$line" = "-1" ]; then
+        echo "e2e: FAIL - probe char never appeared in the field" >&2; exit 1
+    fi
+    adb_e shell input keyevent 67 67 67 67; sleep 0.4 # DEL x4: remove the probe
+    echo "$line"
+}
 caret_to_line_end() { # N
     hide_keyboard
     local b i
@@ -222,9 +249,20 @@ if best:
     sleep 0.5
     adb_e shell input keyevent 122 # MOVE_HOME: start of buffer
     sleep 0.3
-    local i
     for i in $(seq 1 "$1"); do adb_e shell input keyevent 20; sleep 0.15; done # DPAD_DOWN
     adb_e shell input keyevent 123 # MOVE_END
+    sleep 0.3
+    # Calibrate against the probe: the tap may have started the caret one
+    # line lower on this device.
+    local found delta k
+    found=$(probe_line)
+    delta=$((found - $1))
+    if [ $delta -gt 0 ]; then
+        for k in $(seq 1 "$delta"); do adb_e shell input keyevent 19; done # DPAD_UP
+    elif [ $delta -lt 0 ]; then
+        for k in $(seq 1 $((-delta))); do adb_e shell input keyevent 20; done # DPAD_DOWN
+    fi
+    adb_e shell input keyevent 123 # MOVE_END on the corrected line
     sleep 0.3
 }
 type_marker() { adb_e shell input text "$1"; sleep 0.5; hide_keyboard; }
