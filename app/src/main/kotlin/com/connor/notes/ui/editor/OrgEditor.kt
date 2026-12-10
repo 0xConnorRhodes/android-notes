@@ -1868,7 +1868,11 @@ internal fun foldedHeadingEnter(
     }
     val insertAt = afterFold - dropped
     val out = base.substring(0, insertAt) + "\n" + base.substring(insertAt)
-    val caret = insertAt + 1
+    // The caret sits ON the new empty line: the inserted `\n` terminates
+    // it, so the line's only position is insertAt itself (one past would
+    // be the start of the next line, and typing there would prefix that
+    // line's text).
+    val caret = insertAt
     return TextFieldValue(out, TextRange(caret, caret))
 }
 

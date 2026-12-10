@@ -71,7 +71,7 @@ class FoldedHeadingEnterTest {
             out.text,
         )
         // Caret on the new empty line: right after the inserted newline.
-        val blankLineStart = out.text.indexOf("CHILD-TWO-BODY\n") + "CHILD-TWO-BODY\n".length + 1
+        val blankLineStart = out.text.indexOf("CHILD-TWO-BODY\n") + "CHILD-TWO-BODY\n".length
         assertEquals(blankLineStart, out.selection.start)
         assertEquals(out.selection.start, out.selection.end)
         // The subtree's lines are byte-identical and the fold state that
@@ -97,7 +97,7 @@ class FoldedHeadingEnterTest {
         assertFalse(p2.isHiddenLine(blankLine))
         // The caret renders on the blank display line (right after the
         // folded heading's ellipsis line), not at the fold point itself.
-        val blankDisplayStart = p2.displayText.indexOf("\n\n* Tail heading") + 2
+        val blankDisplayStart = p2.displayText.indexOf("\n\n* Tail heading") + 1
         assertEquals(blankDisplayStart, p2.displayOffset(out.selection.start))
     }
 
@@ -220,7 +220,7 @@ class FoldedHeadingEnterTest {
             ),
             out.text,
         )
-        val blankLineStart = out.text.indexOf("CHILD-TWO-BODY\n") + "CHILD-TWO-BODY\n".length + 1
+        val blankLineStart = out.text.indexOf("CHILD-TWO-BODY\n") + "CHILD-TWO-BODY\n".length
         assertEquals(blankLineStart, out.selection.start)
     }
 
@@ -243,7 +243,7 @@ class FoldedHeadingEnterTest {
             t.replace("PARENT-BODY\n** Child", "PARENT-BODY\n\n** Child"),
             out.text,
         )
-        val blankLineStart = out.text.indexOf("PARENT-BODY\n") + "PARENT-BODY\n".length + 1
+        val blankLineStart = out.text.indexOf("PARENT-BODY\n") + "PARENT-BODY\n".length
         assertEquals(blankLineStart, out.selection.start)
     }
 
@@ -262,7 +262,7 @@ class FoldedHeadingEnterTest {
         val out = foldedHeadingEnter(prev, next, buildEditorFoldProjection(t, state))
             ?: error("redirect missing")
         assertEquals("$t\n", out.text)
-        assertEquals(out.text.length, out.selection.start)
+        assertEquals(out.text.length - 1, out.selection.start)
     }
 
     @Test
