@@ -405,14 +405,37 @@ echo "e2e: edits carried to view OK"
 
 # 6. Server file: markers on their own lines, the new line between the
 #    subtree and the next heading, every hidden line intact, drawer raw.
-wait_server_hunk '* Warm-up
-UNFOLDED-MARKER
-WARM-BODY'
 wait_server_hunk 'CHILD-TWO-BODY
 * NEW-SIBLING-HEADING
 * Tail heading
 TAIL-BODY'
-content="$(content_of)"
+
+# Settle: a late IME re-commit when the editor closes can briefly revert
+# the buffer (the echo guard's window is 1s; a commit seconds later goes
+# through), and the next pull/merge restores it. Wait until BOTH hunks
+# hold on two consecutive polls before judging the content.
+settle=0
+for i in $(seq 1 60); do
+    content="$(content_of)"
+    if printf '%s' "$content" | python3 -c '
+import sys
+c = sys.stdin.read()
+ok = ("* Warm-up\nUNFOLDED-MARKER\nWARM-BODY\n* IDE Setup\n" in c
+      and "CHILD-TWO-BODY\n* NEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY" in c)
+sys.exit(0 if ok else 1)
+'; then
+        settle=$((settle + 1))
+        [ "$settle" -ge 2 ] && break
+    else
+        settle=0
+    fi
+    sleep 5
+done
+[ "$settle" -ge 2 ] || {
+    echo "e2e: FAIL - server content never settled on the expected state" >&2
+    printf '%s\n' "$content" > "$E2E_OUT/unsettled-content.txt" || true
+    exit 1
+}
 for marker in "SETUP-BODY" "CHILD-ONE-BODY" "CHILD-TWO-BODY" ":VISIBILITY: folded"; do
     case "$content" in
         *"$marker"*) : ;;
