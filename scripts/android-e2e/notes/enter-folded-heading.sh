@@ -171,15 +171,20 @@ print(best if best is not None else "")
 }
 assert_field_is() { # TAG "line1" "line2"...
     local tag="$1"; shift
-    local got want joined
-    got="$(field_lines)"
-    want="$(printf '%s\n' "$@")"
-    if [ "$got" != "$want" ]; then
-        echo "e2e: FAIL - $tag: editor field lines differ" >&2
-        printf '%s\n' "WANT ---" "$want" "GOT ---" "$got" >&2
-        e2e_dump > "$E2E_OUT/$tag-field.xml" || true
-        exit 1
-    fi
+    local got want i
+    want="$(printf '%s\n' "$")"
+    # Landscape Gboard's fullscreen-extract can flap the field node out
+    # of a single dump, so retry until the lines match (a good dump
+    # reliably follows within a few seconds).
+    for i in $(seq 1 10); do
+        got="$(field_lines)"
+        [ "$got" = "$want" ] && return 0
+        sleep 1
+    done
+    echo "e2e: FAIL - $tag: editor field lines differ" >&2
+    printf '%s\n' "WANT ---" "$want" "GOT ---" "$got" >&2
+    e2e_dump > "$E2E_OUT/$tag-field.xml" || true
+    exit 1
 }
 
 # Focus the editor and park the caret at the very start of the buffer
@@ -188,24 +193,30 @@ assert_field_is() { # TAG "line1" "line2"...
 # shorter than the viewport width, so visual lines == source lines.
 caret_to_line_end() { # N
     hide_keyboard
-    local b
-    b=$(e2e_dump | python3 -c '
+    local b i
+    for i in $(seq 1 10); do
+        b=$(e2e_dump | python3 -c '
 import sys, xml.etree.ElementTree as ET
 best = None; bestlen = 0
-root = ET.fromstring(sys.stdin.read())
+try:
+    root = ET.fromstring(sys.stdin.read())
+except ET.ParseError:
+    print(""); sys.exit(0)
 for node in root.iter("node"):
     if node.get("class") != "android.widget.EditText":
         continue
     t = node.get("text") or ""
     if len(t) > bestlen:
         bestlen = len(t)
-        m = node.get("bounds")
-        best = m
+        best = node.get("bounds")
 if best:
     import re
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", best)[:4])
     print(x1 + 16, y1 + 16)
 ')
+        [ -n "$b" ] && break
+        sleep 1
+    done
     [ -z "$b" ] && { echo "e2e: FAIL - editor field not found" >&2; exit 1; }
     adb_e shell input tap $b
     sleep 0.5
