@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* Enter on a folded heading adds a line below the subtree
+* Enter on a folded heading adds a line below the subtree (v146)
 <2026-12-10 Thu>
 
 Pressing Enter with the cursor on a folded heading's line used to do
