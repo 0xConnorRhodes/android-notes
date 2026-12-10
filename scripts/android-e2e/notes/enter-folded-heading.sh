@@ -290,10 +290,12 @@ open_note() {
 
 wait_server_hunk() { # HUNK (literal text, may span lines) - wait for the sync push
     # The e2e app's push flushes lazily after the editor closes (longpoll
-    # reconnect cadence, not the 1s debounce), so give it minutes.
+    # reconnect cadence, not the 1s debounce), so give it minutes. Every
+    # poll is logged so a stall is diagnosable from the artifacts.
     local i content
     for i in $(seq 1 90); do
         content="$(content_of)"
+        printf '%s poll=%02d len=%s head=%s\n' "$(date +%H:%M:%S)" "$i" "${#content}" "$(printf '%s' "$content" | head -c 40)" >> "$E2E_OUT/server-poll.log"
         if printf '%s' "$content" | HUNK="$1" python3 -c '
 import os, sys
 c = sys.stdin.read()
