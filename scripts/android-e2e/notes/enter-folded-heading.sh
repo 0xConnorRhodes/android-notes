@@ -125,10 +125,12 @@ shot() {
 # EditText node while the soft keyboard is up, so every dump/assert in
 # this scenario hides the IME first. BACK dismisses only the IME while
 # it is shown; the field keeps focus, so later Enter/typing still work.
+# Only mInputShown is checked: mIsInputViewShown stays true across an
+# app force-stop, and a BACK then lands on the app and closes the view.
 hide_keyboard() {
-    if adb_e shell dumpsys input_method 2>/dev/null | grep -qE "mInputShown=true|mIsInputViewShown=true"; then
+    if adb_e shell dumpsys input_method 2>/dev/null | grep -q "mInputShown=true"; then
         adb_e shell input keyevent 4 # BACK: IME down, editor stays
-        sleep 0.5
+        sleep 0.6
     fi
 }
 
