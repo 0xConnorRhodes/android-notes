@@ -115,9 +115,21 @@ assert_absent() {
     fi
 }
 shot() {
+    hide_keyboard
     e2e_screenshot "$1"
     e2e_assert_status_bar_legible "$E2E_OUT/$1.png" "$1" || {
         echo "e2e: FAIL - status bar illegible in $1" >&2; exit 1; }
+}
+
+# On a real phone (Pixel 8a, API 37) uiautomator's dump omits the app's
+# EditText node while the soft keyboard is up, so every dump/assert in
+# this scenario hides the IME first. BACK dismisses only the IME while
+# it is shown; the field keeps focus, so later Enter/typing still work.
+hide_keyboard() {
+    if adb_e shell dumpsys input_method 2>/dev/null | grep -qE "mInputShown=true|mIsInputViewShown=true"; then
+        adb_e shell input keyevent 4 # BACK: IME down, editor stays
+        sleep 0.5
+    fi
 }
 
 # The editor field's text as a list of display lines: the largest EditText
@@ -157,6 +169,7 @@ assert_field_is() { # TAG "line1" "line2"...
 # visual lines and to the line's end. Every line in this note is far
 # shorter than the viewport width, so visual lines == source lines.
 caret_to_line_end() { # N
+    hide_keyboard
     local b
     b=$(e2e_dump | python3 -c '
 import sys, xml.etree.ElementTree as ET
@@ -185,7 +198,7 @@ if best:
     adb_e shell input keyevent 123 # MOVE_END
     sleep 0.3
 }
-type_marker() { adb_e shell input text "$1"; sleep 0.5; }
+type_marker() { adb_e shell input text "$1"; sleep 0.5; hide_keyboard; }
 enter_key() { adb_e shell input keyevent 66; sleep 0.7; } # KEYCODE_ENTER
 
 open_note() {
