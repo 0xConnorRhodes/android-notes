@@ -389,7 +389,95 @@ class EditorFoldTest {
         val p = buildEditorFoldProjection(edited, state)
         assertEquals(edited, p.sourceText)
         assertTrue(p.sourceText.contains(":VISIBILITY: folded"))
-        assertTrue(p.sourceText.contains("links"))
         assertFalse(p.displayText.contains("links"))
+    }
+
+    // --- Fold range clamps at the section's last non-blank line ----------
+
+    @Test
+    fun foldLeavesTrailingBlankLinesVisible() {
+        // Trailing blank separator lines between the subtree and the next
+        // heading are not part of what the fold hides: Enter appends its
+        // new line there and it must stay visible.
+        val text = """
+            * Folded
+            body one
+            body two
+
+            * After
+            after body
+        """.trimIndent()
+        val state = EditorFoldState(folded = setOf(idOf(text, "Folded")))
+        val p = buildEditorFoldProjection(text, state)
+        assertEquals(
+            listOf("* Folded ···", "", "* After", "after body"),
+            p.displayText.split("\n"),
+        )
+        val heading = p.headings.single { it.id == idOf(text, "Folded") }
+        assertEquals(text.split("\n").indexOf("body two"), heading.hideEndLine)
+        // The blank line is visible and belongs to no fold.
+        val blankLine = text.split("\n").indexOf("")
+        assertFalse(p.isHiddenLine(blankLine))
+        assertNull(p.headingHiding(blankLine))
+        // The hidden span stops at the blank line, so a caret on it (or a
+        // newline inserted at its start) touches no hidden text.
+        val blankStart = text.indexOf("\n* After") + 1
+        assertFalse(p.rangeTouchesHidden(blankStart, blankStart))
+    }
+
+    @Test
+    fun blankOnlySectionHidesNothing() {
+        val text = """
+            * Folded
+
+            * After
+        """.trimIndent()
+        val state = EditorFoldState(folded = setOf(idOf(text, "Folded")))
+        val p = buildEditorFoldProjection(text, state)
+        // The fold hides no lines, so no ellipsis is warranted and the
+        // blank line stays visible between the headings.
+        assertEquals(
+            listOf("* Folded", "", "* After"),
+            p.displayText.split("\n"),
+        )
+        val heading = p.headings.single { it.id == idOf(text, "Folded") }
+        assertEquals(heading.sourceLine, heading.hideEndLine)
+        assertFalse(heading.hasContent)
+        assertNull(p.hiddenSpan(heading))
+    }
+
+    @Test
+    fun blankLinesAboveTheFoldStillHide() {
+        // Only the trailing blanks are exempt: blank lines between the
+        // heading and its content are part of the hidden section.
+        val text = """
+            * Folded
+
+            body one
+            * After
+        """.trimIndent()
+        val state = EditorFoldState(folded = setOf(idOf(text, "Folded")))
+        val p = buildEditorFoldProjection(text, state)
+        assertEquals(
+            listOf("* Folded ···", "* After"),
+            p.displayText.split("\n"),
+        )
+    }
+
+    @Test
+    fun bodyFoldAlsoStopsAtLastNonBlankLine() {
+        val text = """
+            * Parent
+            parent body
+
+            ** Child
+            child body
+        """.trimIndent()
+        val state = EditorFoldState(bodyFolded = setOf(idOf(text, "Parent")))
+        val p = buildEditorFoldProjection(text, state)
+        assertEquals(
+            listOf("* Parent ···", "", "** Child", "child body"),
+            p.displayText.split("\n"),
+        )
     }
 }

@@ -1,5 +1,24 @@
 #+title: notes changelog
 
+* Enter on a folded heading adds a line below the subtree
+<2026-12-11 Thu>
+
+Pressing Enter with the cursor on a folded heading's line used to do
+nothing visible: the newline the keyboard inserted landed between the
+heading and its (hidden) subtree, where the fold re-hid it — every
+press quietly spliced an invisible blank line into the note. Now the
+folded heading stands for its whole subtree, the way org-mode treats
+it: Enter anywhere on that line (start, middle, or after the ellipsis)
+puts a new empty line after the subtree's last line, puts the cursor
+on it, and leaves the fold and its hidden text untouched — ready for
+a new sibling heading. Unfolded headings and ordinary body text keep
+their old Enter behavior. Two related fixes ride along: a fold now
+stops at its section's last non-blank line, so blank separator lines
+between a subtree and the next heading stay visible while folded (and
+a blank-only section no longer shows a lying fold marker); and Enter
+at the start of the line after a folded section keeps its new line
+visible instead of having it swallowed back into the fold.
+
 * New task notes are created in the tasks folder (v137)
 <2026-12-07 Mon>
 

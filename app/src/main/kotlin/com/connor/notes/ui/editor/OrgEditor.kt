@@ -93,6 +93,7 @@ import com.connor.notes.attach.AttachmentUploader
 import com.connor.notes.attach.attachEachInOrder
 import com.connor.notes.data.ToolbarButton
 import com.connor.notes.data.ToolbarConfig
+import com.connor.notes.org.EditorFoldProjection
 import com.connor.notes.org.EditorFoldState
 import com.connor.notes.org.FoldHeading
 import com.connor.notes.org.guardFoldEdit
@@ -373,13 +374,16 @@ fun OrgEditor(
                     echoGuard.disarm()
                     return
                 }
-            // List continuation: pressing Enter at the end of a list item
-            // carries the indentation + bullet (and checkbox, if any) onto
-            // the new line. Gboard / voice dictation often does not report
-            // Enter as a pure +1 `\n` at the caret — continueList handles
-            // those IME shapes; a miss still emits telemetry so the next
-            // failure is diagnosable.
-            val continued = continueList(fieldValue, tv)
+            // Enter on a folded heading's display line acts on the whole
+            // subtree: the new empty line lands after the subtree, caret
+            // on it. Without the redirect the IME's newline maps through
+            // the fold's offset mapping into the heading's source line,
+            // and the rebuilt projection re-hides the blank line it
+            // creates (it becomes the section's last line), so the
+            // keystroke visibly does nothing. A folded heading line is
+            // never a list line, so the two continuations never compete.
+            val continued = foldedHeadingEnter(fieldValue, tv, projection)
+                ?: continueList(fieldValue, tv)
             if (continued == null) {
                 listContinuationMissPayload(fieldValue, tv)?.let {
                     Telemetry.event("list_cont_miss", it)
@@ -599,14 +603,15 @@ fun OrgEditor(
      *  end rather than disappearing into the fold. */
     fun toggleFold(heading: FoldHeading) {
         val folding = !heading.folded && !heading.bodyFolded
-        if (folding && heading.sectionEndLine > heading.sourceLine) {
+        if (folding && heading.hideEndLine > heading.sourceLine) {
             val sel = fieldValue.selection
             // The span this fold will hide, in the post-fold projection:
-            // the heading's full section (a chevron fold is always a
-            // subtree fold, regardless of any previous body-only grade).
+            // the heading's full section through its last non-blank line
+            // (a chevron fold is always a subtree fold, regardless of any
+            // previous body-only grade).
             val spanStart = projection.sourceLineEnd(heading.sourceLine)
-            val spanEnd = if (heading.sectionEndLine + 1 < projection.lineCount) {
-                projection.sourceLineStart(heading.sectionEndLine + 1)
+            val spanEnd = if (heading.hideEndLine + 1 < projection.lineCount) {
+                projection.sourceLineStart(heading.hideEndLine + 1)
             } else {
                 fieldValue.text.length
             }
@@ -1807,6 +1812,64 @@ internal fun continueList(prev: TextFieldValue, next: TextFieldValue): TextField
             TextFieldValue(out, TextRange(caret, caret))
         }
     }
+}
+
+/** Enter pressed with the caret anywhere on a folded heading's display
+ *  line: the folded heading stands for its whole subtree, so the result is
+ *  a new empty line AFTER the subtree, caret on it, fold untouched. The
+ *  heading's own text is never split (a caret mid-title would otherwise
+ *  rewrite the hidden title into a fold); a selection confined to the
+ *  heading's line is replaced, as Enter replaces a selection anywhere.
+ *
+ *  Returns null when the edit is not an Enter on a folded heading's line
+ *  (list continuation and the plain insertion path take it from there) or
+ *  when the edit's removed range reaches outside the heading's own line —
+ *  anything touching hidden text is the fold guard's business.
+ *
+ *  Pure function over the pre-edit [projection]; unit-tested against the
+ *  IME shapes [detectNewlineInsert] reports. */
+internal fun foldedHeadingEnter(
+    prev: TextFieldValue,
+    next: TextFieldValue,
+    projection: EditorFoldProjection,
+): TextFieldValue? {
+    if (projection.headings.none { it.folded || it.bodyFolded }) return null
+    val insert = detectNewlineInsert(prev, next) ?: return null
+    // The caret's source line must be a folded heading's line: a caret
+    // anywhere on the heading's display line (start, mid-title, or after
+    // the ellipsis) maps into the heading's own source line.
+    val caretLine = projection.sourceLineOf(
+        maxOf(prev.selection.start, prev.selection.end).coerceIn(0, prev.text.length),
+    )
+    val heading = projection.headings.firstOrNull {
+        (it.folded || it.bodyFolded) && it.sourceLine == caretLine
+    } ?: return null
+    // The newline must have landed within the heading's own source line
+    // (at/inside its text). One mapping shape puts it at the start of the
+    // next visible line instead; there the plain insertion already lands
+    // visibly after the subtree, so no redirect is needed. And edits whose
+    // removed range reaches outside the line touch hidden text — the fold
+    // guard's business, never this redirect's.
+    val lineStart = projection.sourceLineStart(heading.sourceLine)
+    val lineEnd = projection.sourceLineEnd(heading.sourceLine)
+    if (insert.newlineAt < lineStart || insert.newlineAt > lineEnd) return null
+    if (insert.replacedEnd > lineEnd) return null
+    // Rebuild canonically from prev: drop the selection (if any) within
+    // the heading's line, then insert one newline after the fold's hidden
+    // span. The caret lands after the newline, on the new empty line.
+    val selMin = minOf(prev.selection.start, prev.selection.end).coerceIn(0, prev.text.length)
+    val selMax = maxOf(prev.selection.start, prev.selection.end).coerceIn(0, prev.text.length)
+    val dropped = if (selMax > selMin && selMin >= lineStart && selMax <= lineEnd) selMax - selMin else 0
+    val base = if (dropped > 0) prev.text.removeRange(selMin, selMax) else prev.text
+    val afterFold = if (heading.hideEndLine + 1 < projection.lineCount) {
+        projection.sourceLineStart(heading.hideEndLine + 1)
+    } else {
+        prev.text.length
+    }
+    val insertAt = afterFold - dropped
+    val out = base.substring(0, insertAt) + "\n" + base.substring(insertAt)
+    val caret = insertAt + 1
+    return TextFieldValue(out, TextRange(caret, caret))
 }
 
 /**

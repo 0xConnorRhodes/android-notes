@@ -239,7 +239,15 @@ fun decodeFoldState(s: String?): EditorFoldState? {
 
 /** One heading's place in a projection. [displayLine] is -1 when the
  *  heading itself is hidden by a folded ancestor. [sectionEndLine] is the
- *  last source line of the heading's subtree (inclusive). */
+ *  last source line of the heading's subtree (inclusive).
+ *
+ *  The fold itself hides only through the subtree's last non-blank line:
+ *  blank separator lines between the subtree and the next heading stay
+ *  visible ([hideEndLine]). A fold that hid them would re-swallow the
+ *  line Enter appends after a folded heading (the blank line would
+ *  always be the section's last line, so the keystroke would visibly do
+ *  nothing), and a blank-only section would show a fold that hides
+ *  nothing. */
 data class FoldHeading(
     val id: HeadlineId,
     val sourceLine: Int,
@@ -248,11 +256,13 @@ data class FoldHeading(
     val folded: Boolean,
     val bodyFolded: Boolean,
     val sectionEndLine: Int,
-    /** Last source line this heading's fold hides: the section end for a
-     *  full fold, the body end for a body-only fold, its own line when
-     *  unfolded. */
+    /** Last source line this heading's fold hides: the section's last
+     *  non-blank line for a full fold, the body's last non-blank line for
+     *  a body-only fold, its own line when unfolded (or when the fold has
+     *  only blank lines to hide). */
     val hideEndLine: Int,
-    /** The heading has at least one line under it to hide or reveal. */
+    /** The heading has at least one non-blank line under it to hide or
+     *  reveal. */
     val hasContent: Boolean,
 )
 
@@ -434,6 +444,23 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
         return lineCount - 1
     }
 
+    // A fold hides through the section's last NON-BLANK line; blank
+    // separator lines before the next heading stay visible. Without the
+    // clamp, the line Enter appends after a folded heading would itself
+    // become the section's last line and vanish into the fold again.
+    fun clampToContent(end: Int, headingLine: Int): Int {
+        var ln = end
+        while (ln > headingLine && sourceLines[ln].isBlank()) ln--
+        return ln
+    }
+
+    val clampedFull = IntArray(raw.size)
+    val clampedBody = IntArray(raw.size)
+    for (i in raw.indices) {
+        clampedFull[i] = clampToContent(sectionEnd(i), raw[i].line)
+        clampedBody[i] = clampToContent(bodyEnd(i), raw[i].line)
+    }
+
     // The children grade displays like a body fold (own body hidden,
     // children shown); only its write-back grade differs.
     val bodyFoldIds = state.bodyFolded + state.children
@@ -442,8 +469,8 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
     for (i in raw.indices) {
         val r = raw[i]
         val range: IntRange? = when {
-            r.id in state.folded -> (r.line + 1)..sectionEnd(i)
-            r.id in bodyFoldIds -> (r.line + 1)..bodyEnd(i)
+            r.id in state.folded -> (r.line + 1)..clampedFull[i]
+            r.id in bodyFoldIds -> (r.line + 1)..clampedBody[i]
             else -> null
         }
         if (range != null) {
@@ -464,8 +491,15 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
             displayLineSources += i
         }
     }
-    val foldedLines = raw.filter { it.id in state.folded || it.id in bodyFoldIds }
-        .map { it.line }.toSet()
+    val foldedLines = buildSet {
+        raw.forEachIndexed { i, r ->
+            if ((r.id in state.folded || r.id in bodyFoldIds) &&
+                (clampedFull[i] > r.line || clampedBody[i] > r.line)
+            ) {
+                add(r.line)
+            }
+        }
+    }
     val sb = StringBuilder()
     val displayLineStarts = IntArray(displayLineSources.size)
     displayLineSources.forEachIndexed { di, src ->
@@ -497,11 +531,11 @@ fun buildEditorFoldProjection(text: String, state: EditorFoldState): EditorFoldP
             bodyFolded = r.id in bodyFoldIds,
             sectionEndLine = sectionEnd(i),
             hideEndLine = when {
-                r.id in state.folded -> sectionEnd(i)
-                r.id in bodyFoldIds -> bodyEnd(i)
+                r.id in state.folded -> clampedFull[i]
+                r.id in bodyFoldIds -> clampedBody[i]
                 else -> r.line
             },
-            hasContent = sectionEnd(i) > r.line,
+            hasContent = clampedFull[i] > r.line,
         )
     }
     return EditorFoldProjection(
