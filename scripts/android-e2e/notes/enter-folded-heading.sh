@@ -17,8 +17,24 @@
 #      the next heading, every hidden line byte-for-byte, drawer raw.
 # Runs in one pass on whatever device the harness picked (AVD or real).
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+
+# Real-phone posture: pin portrait for the run. This device sits rotated
+# with auto-rotate on, and in landscape Gboard goes fullscreen-extract
+# (mFullscreenApplied=true), which REPLACES the editor's EditText in the
+# accessibility tree — dumps lose the field text entirely. Save and
+# restore what we touch (the device-mode trap rule).
+ACC_ROT=$(adb_e shell settings get system accelerometer_rotation | tr -d '\r')
+USR_ROT=$(adb_e shell settings get system user_rotation | tr -d '\r')
+restore_rotation() {
+    case "$ACC_ROT" in 0|1) adb_e shell settings put system accelerometer_rotation "$ACC_ROT" >/dev/null 2>&1 || true ;; esac
+    case "$USR_ROT" in 0|1) adb_e shell settings put system user_rotation "$USR_ROT" >/dev/null 2>&1 || true ;; esac
+}
+trap restore_rotation EXIT
 set -E
 trap 'rc=$?; echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND rc=$rc" >&2' ERR
+adb_e shell settings put system accelerometer_rotation 0
+adb_e shell settings put system user_rotation 0
+sleep 1
 
 PKG="${E2E_PKG:-com.connor.notes}"
 FORGE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
