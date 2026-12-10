@@ -289,8 +289,10 @@ open_note() {
 }
 
 wait_server_hunk() { # HUNK (literal text, may span lines) - wait for the sync push
+    # The e2e app's push flushes lazily after the editor closes (longpoll
+    # reconnect cadence, not the 1s debounce), so give it minutes.
     local i content
-    for i in $(seq 1 60); do
+    for i in $(seq 1 90); do
         content="$(content_of)"
         if printf '%s' "$content" | HUNK="$1" python3 -c '
 import os, sys
@@ -299,7 +301,7 @@ sys.exit(0 if os.environ["HUNK"] in c else 1)
 '; then
             return 0
         fi
-        sleep 3
+        sleep 4
     done
     echo "e2e: FAIL - server content never reached the expected hunk" >&2
     printf '%s\n' "$content" > "$E2E_OUT/final-server-content.txt" || true
