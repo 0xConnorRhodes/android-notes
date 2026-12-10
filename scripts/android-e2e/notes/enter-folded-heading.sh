@@ -288,28 +288,6 @@ open_note() {
     echo "e2e: FAIL - notes home never appeared" >&2; exit 1
 }
 
-wait_server_hunk() { # HUNK (literal text, may span lines) - wait for the sync push
-    # The e2e app's push flushes lazily after the editor closes (longpoll
-    # reconnect cadence, not the 1s debounce), so give it minutes. Every
-    # poll is logged so a stall is diagnosable from the artifacts.
-    local i content
-    for i in $(seq 1 90); do
-        content="$(content_of)"
-        printf '%s poll=%02d len=%s head=%s\n' "$(date +%H:%M:%S)" "$i" "${#content}" "$(printf '%s' "$content" | head -c 40)" >> "$E2E_OUT/server-poll.log"
-        if printf '%s' "$content" | HUNK="$1" python3 -c '
-import os, sys
-c = sys.stdin.read()
-sys.exit(0 if os.environ["HUNK"] in c else 1)
-'; then
-            return 0
-        fi
-        sleep 4
-    done
-    echo "e2e: FAIL - server content never reached the expected hunk" >&2
-    printf '%s\n' "$content" > "$E2E_OUT/final-server-content.txt" || true
-    exit 1
-}
-
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
 adb_e shell pm clear "$PKG" >/dev/null
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
@@ -405,37 +383,31 @@ echo "e2e: edits carried to view OK"
 
 # 6. Server file: markers on their own lines, the new line between the
 #    subtree and the next heading, every hidden line intact, drawer raw.
-wait_server_hunk '* Warm-up
-UNFOLDED-MARKER
-WARM-BODY'
-wait_server_hunk 'CHILD-TWO-BODY
-* NEW-SIBLING-HEADING
-* Tail heading
-TAIL-BODY'
-
-# Settle: a late IME re-commit when the editor closes can briefly revert
-# the buffer (the echo guard's window is 1s; a commit seconds later goes
-# through), and the next pull/merge restores it. Wait until BOTH hunks
-# hold on two consecutive polls before judging the content.
-settle=0
-for i in $(seq 1 60); do
+# 6. Server file: the app's push/merge pipeline interleaves late PUTs
+#    (reconcileLocal re-pushes + 409 merges can transiently land older
+#    states), so the doc can flip for a few seconds. Wait for the FINAL
+#    state to hold on three consecutive polls, then judge it.
+consec=0
+for i in $(seq 1 90); do
     content="$(content_of)"
     if printf '%s' "$content" | python3 -c '
 import sys
 c = sys.stdin.read()
 ok = ("* Warm-up\nUNFOLDED-MARKER\nWARM-BODY\n* IDE Setup\n" in c
-      and "CHILD-TWO-BODY\n* NEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY" in c)
+      and "CHILD-TWO-BODY\n* NEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY" in c
+      and ":VISIBILITY: folded" in c
+      and "SETUP-BODY" in c and "CHILD-ONE-BODY" in c and "CHILD-TWO-BODY" in c)
 sys.exit(0 if ok else 1)
 '; then
-        settle=$((settle + 1))
-        [ "$settle" -ge 2 ] && break
+        consec=$((consec + 1))
+        [ "$consec" -ge 3 ] && break
     else
-        settle=0
+        consec=0
     fi
-    sleep 5
+    sleep 4
 done
-[ "$settle" -ge 2 ] || {
-    echo "e2e: FAIL - server content never settled on the expected state" >&2
+[ "$consec" -ge 3 ] || {
+    echo "e2e: FAIL - server content never settled on the final state" >&2
     printf '%s\n' "$content" > "$E2E_OUT/unsettled-content.txt" || true
     exit 1
 }
@@ -445,18 +417,5 @@ for marker in "SETUP-BODY" "CHILD-ONE-BODY" "CHILD-TWO-BODY" ":VISIBILITY: folde
         *) echo "e2e: FAIL - server content lost: $marker" >&2; exit 1 ;;
     esac
 done
-printf '%s' "$content" | python3 - <<'PY' || exit 1
-import sys
-c = sys.stdin.read()
-must = [
-    "* Warm-up\nUNFOLDED-MARKER\nWARM-BODY\n* IDE Setup\n",
-    "CHILD-TWO-BODY\n* NEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY",
-    ":VISIBILITY: folded",
-]
-for m in must:
-    if m not in c:
-        print("e2e: FAIL - server content missing hunk: %r" % m, file=sys.stderr)
-        sys.exit(1)
-PY
 echo "e2e: server content intact OK"
 echo "notes enter-folded-heading: OK"
