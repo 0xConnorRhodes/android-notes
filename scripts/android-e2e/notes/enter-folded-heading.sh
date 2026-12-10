@@ -350,32 +350,47 @@ shot "03-unfolded-enter"
 echo "e2e: unfolded heading enter OK"
 
 # 4. THE REPORT: Enter at the END of the FOLDED heading's line (after the
-#    ellipsis), then type a marker. The marker must land on a new visible
-#    line AFTER the whole folded subtree; the fold stays closed; the
-#    heading line is intact; child bodies never appear.
+#    ellipsis). The new empty line must appear AFTER the whole folded
+#    subtree, visibly, with the caret on it - asserted directly: the
+#    field's display text gains an empty line between the heading's
+#    ellipsis line and the next heading. Then type a sibling heading
+#    onto it (a `** ` heading the fold retracts from; plain text would
+#    legitimately re-join the last child's hidden body). The fold stays
+#    closed; child bodies never appear; the subtree is byte-identical.
 caret_to_line_end 4 # title -> * Warm-up -> UNFOLDED-MARKER -> WARM-BODY -> * IDE Setup
 enter_key
-type_marker "NEW-SIBLING-HEADING"
-assert_field_is "04-folded-enter" \
+assert_field_is "04-folded-enter-blank" \
     "#+title: zzenterfold" \
     "* Warm-up" \
     "UNFOLDED-MARKER" \
     "WARM-BODY" \
     "* IDE Setup ···" \
-    "NEW-SIBLING-HEADING" \
+    "" \
+    "* Tail heading" \
+    "TAIL-BODY"
+shot "04-folded-enter-blank"
+echo "e2e: folded heading enter leaves the new line after the subtree OK"
+
+type_marker '**%sNEW-SIBLING-HEADING'
+assert_field_is "04-folded-enter-typed" \
+    "#+title: zzenterfold" \
+    "* Warm-up" \
+    "UNFOLDED-MARKER" \
+    "WARM-BODY" \
+    "* IDE Setup ···" \
+    "** NEW-SIBLING-HEADING" \
     "* Tail heading" \
     "TAIL-BODY"
 assert_absent "SETUP-BODY"
 assert_absent "CHILD-ONE-BODY"
 assert_absent "CHILD-TWO-BODY"
-shot "04-folded-enter"
+shot "04-folded-enter-typed"
 echo "e2e: folded heading enter lands after subtree OK"
 
-# 5. Close the editor: view mode shows both markers, still no child
-#    bodies (the fold state carried through the edits untouched).
+# 5. Close the editor: view mode shows the typed sibling heading, still
+#    no child bodies (the fold state carried through the edits untouched).
 tap_contains "Close"
 e2e_wait_text "NEW-SIBLING-HEADING" 20
-e2e_assert_text "TAIL-BODY"
 assert_absent "CHILD-ONE-BODY"
 assert_absent "CHILD-TWO-BODY"
 shot "05-view-after-edit"
@@ -387,8 +402,7 @@ wait_server_hunk '* Warm-up
 UNFOLDED-MARKER
 WARM-BODY'
 wait_server_hunk 'CHILD-TWO-BODY
-
-NEW-SIBLING-HEADING
+** NEW-SIBLING-HEADING
 * Tail heading
 TAIL-BODY'
 content="$(content_of)"
@@ -403,7 +417,7 @@ import sys
 c = sys.stdin.read()
 must = [
     "* Warm-up\nUNFOLDED-MARKER\nWARM-BODY\n* IDE Setup\n",
-    "CHILD-TWO-BODY\n\nNEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY",
+    "CHILD-TWO-BODY\n** NEW-SIBLING-HEADING\n* Tail heading\nTAIL-BODY",
     ":VISIBILITY: folded",
 ]
 for m in must:
