@@ -405,6 +405,9 @@ echo "e2e: edits carried to view OK"
 
 # 6. Server file: markers on their own lines, the new line between the
 #    subtree and the next heading, every hidden line intact, drawer raw.
+wait_server_hunk '* Warm-up
+UNFOLDED-MARKER
+WARM-BODY'
 wait_server_hunk 'CHILD-TWO-BODY
 * NEW-SIBLING-HEADING
 * Tail heading
