@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* The schedule sheet stays fully visible above the keyboard
+* The schedule sheet stays fully visible above the keyboard (v147)
 <2026-12-10 Thu>
 
 With the Time or Warning days field focused in the Schedule/deadline
