@@ -1,5 +1,27 @@
 #+title: notes changelog
 
+* The schedule sheet stays fully visible above the keyboard
+<2026-12-10 Thu>
+
+With the Time or Warning days field focused in the Schedule/deadline
+sheet, the soft keyboard used to sit on top of the sheet's lower
+half: the calendar grid, the other field, the Inserts preview and the
+Insert button were behind the keyboard and invisible while typing.
+The window ignores the IME by design (a pre-2026-12-10 pan fix), so
+the sheet simply gave the keyboard no room. The sheet now occupies
+the window's visible frame minus the keyboard itself: the dialog's
+content view hangs a little past its window frame, so the padding is
+the frame-relative IME inset plus that overhang, and the
+bottom-anchored sheet rides the keyboard up while typing and returns
+to the frame bottom when the keyboard closes. Both sides fit above
+it: the deadline side is one warning field and warning line taller,
+so the sheet's spacing tightened slightly (item gaps 5→4dp, day
+cells 30→28dp, month arrows 42→40dp, the warning-line and preview
+reservations 2dp smaller) — still no scrolling anywhere, nothing
+hidden, and the layout stays identical across picks. The new
+schedule-ime e2e asserts the keyboard-open geometry on both sides,
+typing included, with no scrolling performed.
+
 * Enter on a folded heading adds a line below the subtree (v146)
 <2026-12-10 Thu>
 

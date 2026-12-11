@@ -6,8 +6,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
@@ -86,19 +91,19 @@ import kotlinx.coroutines.launch
 
 /** Reserved height of the "Warning starts …" line: one bodySmall line. The
  *  reservation keeps the sheet's height identical before and after a pick. */
-private val WARNING_LINE_HEIGHT = 18.dp
+private val WARNING_LINE_HEIGHT = 16.dp
 
 /** Reserved height of the Inserts preview block: label + up to three
  *  monospace lines of preview (the realistic worst case on a phone-width
  *  sheet). Content beyond three lines still grows the block, but the
  *  common 0 → 1–2 line transition — the one that made the overlay jump —
  *  no longer changes the layout. */
-private val PREVIEW_BLOCK_HEIGHT = 38.dp
+private val PREVIEW_BLOCK_HEIGHT = 36.dp
 
 /** Height of one day-cell row. The grid always lays out [GRID_WEEKS] rows
  *  at this height, so the calendar (and everything below it in the sheet)
  *  never changes height between a 5-row and a 6-row month. */
-private val DAY_CELL_HEIGHT = 30.dp
+private val DAY_CELL_HEIGHT = 28.dp
 private const val GRID_WEEKS = 6
 private val CALENDAR_GRID_HEIGHT = DAY_CELL_HEIGHT * GRID_WEEKS
 
@@ -271,18 +276,32 @@ fun ScheduleOverlay(
         ),
     ) {
         // The Dialog window's frame is the screen minus the system
-        // bars (on the fold AVD: frame [0,152][1080,2365] of a
-        // 1080x2424 screen), while its content is measured at the
-        // full window height and placed at the frame's top. A sheet
-        // sized from the constraints or the configuration therefore
+        // bars, while its content is measured at the full window
+        // height. A sheet sized from the bare constraints therefore
         // overflows the frame's bottom by the status bar's height
-        // and its last element, the Insert button, lands off the
-        // screen (the v104 clipping Connor saw on his phone, in both
-        // postures). So the sheet sizes itself from the window's
-        // visible display frame, read off the decor view below.
-        // The window also has to be forced to fill its frame: left
-        // alone it keeps the size of its first composition.
+        // (the v104 clipping Connor saw on his phone, in both
+        // postures). So the sheet sizes itself inside the window's
+        // safe-drawing region (padded below, plus the IME bottom while
+        // the keyboard is up), which keeps it inside the visible frame
+        // — and, while a text field is focused, above the keyboard.
+        // The window also has
+        // to be forced to fill its frame: left alone it keeps the
+        // size of its first composition.
         val dialogView = LocalView.current
+        // The Dialog window's visible frame (the screen minus the system
+        // bars) is the region the sheet may occupy, but the window's
+        // content view is measured TALLER than that frame and placed at
+        // the frame's top — the content view hangs past the frame's
+        // bottom (fold AVD: content 2423px vs frame 2213px; phone AVD:
+        // 2340px vs 2208px). A sheet sized from the bare constraints
+        // therefore overflows the frame's bottom by that overhang and
+        // its last element lands off the screen (the v104 clipping
+        // Connor saw on his phone, in both postures). So the sheet is
+        // capped by the visible frame height, read off the decor view
+        // below, and the difference (content height - frame height) is
+        // padded back out at the bottom. The window also has to be
+        // forced to fill its frame: left alone it keeps the size of its
+        // first composition.
         var visibleFrameHeightPx by remember { mutableStateOf(0) }
         DisposableEffect(dialogView) {
             var node: android.view.View? = dialogView
@@ -291,13 +310,15 @@ fun ScheduleOverlay(
                 if (node is DialogWindowProvider) decor = node.window.decorView
                 node = node.parent as? android.view.View
             }
-            val listener = android.view.View.OnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            fun readFrame() {
                 val rect = android.graphics.Rect()
-                v.getWindowVisibleDisplayFrame(rect)
+                decor?.getWindowVisibleDisplayFrame(rect)
                 if (rect.height() > 0 && rect.height() != visibleFrameHeightPx) {
                     visibleFrameHeightPx = rect.height()
                 }
             }
+            readFrame()
+            val listener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> readFrame() }
             decor?.addOnLayoutChangeListener(listener)
             onDispose { decor?.removeOnLayoutChangeListener(listener) }
         }
@@ -320,31 +341,57 @@ fun ScheduleOverlay(
             // closing the keyboard after typing in the Time or Warning
             // field left the window translated, so the sheet (and the
             // Insert button) ended up hundreds of pixels above its
-            // resting place. The sheet is tall and the keyboard simply
-            // overlaps its bottom while typing; dismissing the
-            // keyboard reveals everything unmoved.
+            // resting place. The keyboard is handled by insets
+            // instead (below): the sheet pads itself by the IME inset
+            // while a field is focused and returns unmoved when the
+            // keyboard closes.
             window?.setSoftInputMode(
                 android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING,
             )
         }
+        // Keyboard handling: the window itself never pans or resizes
+        // (ADJUST_NOTHING above — the default pan left it translated
+        // after the keyboard closed, hundreds of pixels off its
+        // resting place). Instead the sheet occupies the visible
+        // frame minus the keyboard: with a field focused, the IME
+        // inset (frame-relative: the keyboard top is the frame's
+        // bottom minus this inset) plus the content-overhang (the
+        // content view hangs past the frame's bottom — the same
+        // overflow the frame cap above corrects) shrinks the region
+        // below, and the bottom-anchored surface rides up with it, so
+        // tabs, date line, calendar, fields and Insert all stay on
+        // screen while typing. The inset tracks the keyboard's
+        // animation, so the sheet moves with it and, with the keyboard
+        // down, lands exactly where the v105 frame cap put it.
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val sheetHeight =
+            // Content height minus visible-frame height: the pixels the
+            // content view hangs past the frame's bottom (0 until the
+            // first frame read lands; 0 where the decor matches the
+            // frame and no correction is needed).
+            val frameOverhang = with(LocalDensity.current) {
                 if (visibleFrameHeightPx > 0) {
-                    with(LocalDensity.current) { visibleFrameHeightPx.toDp() }
+                    (constraints.maxHeight - visibleFrameHeightPx).toDp()
                 } else {
-                    maxHeight
+                    0.dp
                 }
-            val sheetMaxHeight = sheetHeight - 8.dp
-            Box(Modifier.fillMaxWidth().height(sheetHeight)) {
-                // Scrim: at least the top 8dp stays scrim (the surface
-                // is height-capped below); tapping it dismisses.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.32f))
-                        .clickable { onDismiss() },
-                )
-                Surface(
+            }
+            BoxWithConstraints(
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.ime)
+                    .padding(bottom = frameOverhang),
+            ) {
+                val sheetMaxHeight = maxHeight - 8.dp
+                Box(Modifier.fillMaxSize()) {
+                    // Scrim: at least the top 8dp stays scrim (the surface
+                    // is height-capped below); tapping it dismisses.
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.32f))
+                            .clickable { onDismiss() },
+                    )
+                    Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -357,14 +404,14 @@ fun ScheduleOverlay(
                         // No drag handle (v105): the sheet does not drag,
                         // and the tallest state needs the vertical room
                         // more than it needs the affordance.
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(4.dp))
                         CompositionLocalProvider(LocalOverscrollConfiguration provides null) {
         Column(
             Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(WindowInsets.navigationBars)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 section.rawTitle ?: "Schedule",
@@ -487,12 +534,13 @@ fun ScheduleOverlay(
             ) {
                 Text("Insert")
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
         }
-                        }
                     }
                 }
             }
+            }
+        }
         }
     }
 }
@@ -518,7 +566,7 @@ private fun MonthCalendar(
 ) {
     Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onPrevMonth, modifier = Modifier.size(42.dp).semantics { contentDescription = "Previous month" }) {
+            IconButton(onClick = onPrevMonth, modifier = Modifier.size(40.dp).semantics { contentDescription = "Previous month" }) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = null)
             }
             Text(
@@ -527,7 +575,7 @@ private fun MonthCalendar(
                 textAlign = TextAlign.Center,
                 style = MaterialTheme.typography.titleSmall,
             )
-            IconButton(onClick = onNextMonth, modifier = Modifier.size(42.dp).semantics { contentDescription = "Next month" }) {
+            IconButton(onClick = onNextMonth, modifier = Modifier.size(40.dp).semantics { contentDescription = "Next month" }) {
                 Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
             }
         }

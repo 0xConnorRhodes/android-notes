@@ -767,7 +767,12 @@ DOW3=$(DOW_OF "$YEAR-$MONTH-$PICK3")
 PAST=""; DOWP=""
 if [ "$TODAY" -ge 2 ]; then
     PAST=$((TODAY - 1))
-    DOWP=$(DOW_OF "$YEAR-$MONTH-$PAST")
+    # ISO-8601 zero-padded: the day cells' contentDescription is
+    # LocalDate.toString(), so a single-digit PAST (today = the 10th
+    # -> yesterday = the 9th) must be padded or the desc never matches
+    # (found 2026-12-10: "could not pick date 2026-12-9").
+    PAST_ISO=$(printf '%04d-%02d-%02d' "$YEAR" "$MONTH" "$PAST")
+    DOWP=$(DOW_OF "$PAST_ISO")
 fi
 
 seed_note
@@ -998,10 +1003,10 @@ assert_line "SCHEDULED: <$YEAR-$MONTH-$PICK2 $DOW2>  DEADLINE: <$YEAR-$MONTH-$PI
 # insert — a past schedule is legitimate, and the calendar must not resist.
 if [ -n "$PAST" ]; then
     open_schedule_overlay "sd bare"
-    pick_date_iso "$YEAR-$MONTH-$PAST" "$DOWP"
+    pick_date_iso "$PAST_ISO" "$DOWP"
     insert_sheet
     sleep 2
-    assert_line "SCHEDULED: <$YEAR-$MONTH-$PAST $DOWP>  DEADLINE: <$YEAR-$MONTH-$PICK $DOW -5d>" \
+    assert_line "SCHEDULED: <$PAST_ISO $DOWP>  DEADLINE: <$YEAR-$MONTH-$PICK $DOW -5d>" \
         "past day picked and inserted" 1
 else
     echo "e2e: skipping past-day pick (1st of month)"
@@ -1011,7 +1016,7 @@ fi
 # Deadline, change nothing, switch back — scheduled still prefilled.
 open_schedule_overlay "sd bare"
 # The scheduled side is prefilled with the past date; the date row shows it.
-e2e_wait_text "$DOWP $YEAR-$MONTH-$PAST" 10
+e2e_wait_text "$DOWP $PAST_ISO" 10
 # Side switch: the date row flips to the deadline side's picked date.
 select_deadline_side "$DOW $YEAR-$MONTH-$PICK"
 calendar_auto_expanded "$YEAR-$MONTH-$PICK" "after the side switch (folded)" 3b
@@ -1101,9 +1106,9 @@ if [ "$POSTURE" = fold ]; then
         fast_fling_down_check $(( (cx1 + cx2) / 2 )) $(( (cy1 + cy2) / 2 )) "fast downward fling on calendar grid (unfolded)"
     }
     Y0=$(header_y)
-    pick_date_iso "$YEAR-$MONTH-$PAST" "$DOWP"
+    pick_date_iso "$PAST_ISO" "$DOWP"
     # Change: the calendar stays expanded after the pick (unfolded posture).
-    calendar_auto_expanded "$YEAR-$MONTH-$PAST" "after the pick (unfolded)" 10b
+    calendar_auto_expanded "$PAST_ISO" "after the pick (unfolded)" 10b
     assert_header_stable "$Y0" "the pick (unfolded)"
     # Log the pre-scroll position (v104 clipped the button at the bottom
     # edge unfolded), then prove it can be scrolled fully into view.
@@ -1111,7 +1116,7 @@ if [ "$POSTURE" = fold ]; then
     assert_insert_reachable "unfolded, after the pick"
     insert_sheet
     sleep 2
-    assert_line "SCHEDULED: <$YEAR-$MONTH-$PAST $DOWP 09:30 +1w>" "insert works unfolded (past day)" 1
+    assert_line "SCHEDULED: <$PAST_ISO $DOWP 09:30 +1w>" "insert works unfolded (past day)" 1
     shot_this_display 11-doc-unfolded-after-write
 
     # --- fold/unfold cycling (insets bugs are stateful; two full cycles) ------
