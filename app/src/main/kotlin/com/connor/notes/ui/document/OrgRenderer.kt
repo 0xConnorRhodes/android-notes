@@ -342,34 +342,35 @@ fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): 
  *  crashed every document open: `IllegalArgumentException: Type of the key …
  *  is not supported`).
  *
- *  Keys must NOT embed the row's list position OR the headline's fold state:
- *  a fold removes rows and shifts every later row's index, and re-keying rows
- *  in place (or while the count changes) trips Compose's lazy reuse — rendered
- *  lists came out misaligned (a folded heading's body row stayed visible under
- *  its `...` row while a sibling row vanished; rows removed by an earlier fold
- *  were resurrected as ghosts in neither key set). A key that never changes
- *  while the node is in the tree gives the diff pure adds/removes, which is
- *  well-defined. The fold MARKER is kept fresh by threading the visibility
- *  revision into the row composables instead (a same-key reused composition
- *  would otherwise skip re-rendering — all its parameters stay equal).
+ *  Keys must NOT embed the row's list position OR anything structural: a fold
+ *  removes rows (shifting indices) and mutates `visibility` in place —
+ *  OrgSection's data-class hashCode covers the headline, whose hash covers
+ *  `visibility`, so structural hashes re-keyed half the list on every fold
+ *  and Compose's lazy reuse misaligned the rendered list (a folded heading's
+ *  body row stayed visible under its `...` row while a sibling row vanished;
+ *  rows from earlier folds resurfaced as ghosts in no key set). Keys use
+ *  System.identityHashCode: stable for the AST node's lifetime, so a fold
+ *  changes only WHICH rows exist, never any key value. The fold MARKER is
+ *  kept fresh by subscribing rows to the visibility revision (see
+ *  [HeadlineComposable]).
  *
  *  [rowKeys] precomputes the whole list so the per-item key lambda is O(1);
  *  the occurrence counter dedupes rows with no node hash (rules, fixed-width
- *  lines) and any accidental hash collision. */
+ *  lines) and any accidental identity collision. */
 private fun rowKeys(rows: List<RenderRow>): List<String> {
     val seen = HashMap<String, Int>(rows.size)
     return rows.map { row ->
         val base = when (row) {
-            is HeadlineRow -> "h-${row.section.hashCode()}"
-            is ParagraphRow -> "p-${row.para.hashCode()}"
-            is BlockRow -> "b-${row.block.hashCode()}"
-            is TableRow -> "t-${row.table.hashCode()}"
-            is ListRow -> "l-${row.list.hashCode()}"
-            is FootnoteRow -> "f-${row.fn.hashCode()}"
-            is KeywordRow -> "k-${row.kw.hashCode()}"
-            is CommentRow -> "c-${row.comment.hashCode()}"
-            is PropertiesRow -> "props-${row.drawer.hashCode()}"
-            is LogbookRow -> "logbook-${row.section.hashCode()}"
+            is HeadlineRow -> "h-${System.identityHashCode(row.section)}"
+            is ParagraphRow -> "p-${System.identityHashCode(row.para)}"
+            is BlockRow -> "b-${System.identityHashCode(row.block)}"
+            is TableRow -> "t-${System.identityHashCode(row.table)}"
+            is ListRow -> "l-${System.identityHashCode(row.list)}"
+            is FootnoteRow -> "f-${System.identityHashCode(row.fn)}"
+            is KeywordRow -> "k-${System.identityHashCode(row.kw)}"
+            is CommentRow -> "c-${System.identityHashCode(row.comment)}"
+            is PropertiesRow -> "props-${System.identityHashCode(row.drawer)}"
+            is LogbookRow -> "logbook-${System.identityHashCode(row.section)}"
             is FixedWidthRow -> "w"
             is RuleRow -> "r"
         }
