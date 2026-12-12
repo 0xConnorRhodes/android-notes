@@ -342,14 +342,16 @@ fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): 
  *  crashed every document open: `IllegalArgumentException: Type of the key …
  *  is not supported`).
  *
- *  Keys must NOT embed the row's list position: a fold removes rows and
- *  shifts every later row's index, and with positional keys Compose's lazy
- *  reuse keeps the old item composition at the reused position while placing
- *  the moved row AFTER it — rendered lists come out misaligned (a folded
- *  heading's body row stayed visible under its `...` row; a sibling row
- *  vanished). Keys also carry the headline's fold state so a fold/unfold
- *  changes the key: the reused-with-same-key composition path otherwise
- *  never re-renders the row, leaving a stale fold marker.
+ *  Keys must NOT embed the row's list position OR the headline's fold state:
+ *  a fold removes rows and shifts every later row's index, and re-keying rows
+ *  in place (or while the count changes) trips Compose's lazy reuse — rendered
+ *  lists came out misaligned (a folded heading's body row stayed visible under
+ *  its `...` row while a sibling row vanished; rows removed by an earlier fold
+ *  were resurrected as ghosts in neither key set). A key that never changes
+ *  while the node is in the tree gives the diff pure adds/removes, which is
+ *  well-defined. The fold MARKER is kept fresh by threading the visibility
+ *  revision into the row composables instead (a same-key reused composition
+ *  would otherwise skip re-rendering — all its parameters stay equal).
  *
  *  [rowKeys] precomputes the whole list so the per-item key lambda is O(1);
  *  the occurrence counter dedupes rows with no node hash (rules, fixed-width
@@ -358,7 +360,7 @@ private fun rowKeys(rows: List<RenderRow>): List<String> {
     val seen = HashMap<String, Int>(rows.size)
     return rows.map { row ->
         val base = when (row) {
-            is HeadlineRow -> "h-${row.section.hashCode()}-${row.section.headline?.visibility}"
+            is HeadlineRow -> "h-${row.section.hashCode()}"
             is ParagraphRow -> "p-${row.para.hashCode()}"
             is BlockRow -> "b-${row.block.hashCode()}"
             is TableRow -> "t-${row.table.hashCode()}"
@@ -519,6 +521,11 @@ fun OrgDocumentView(
 ) {
     val rows = remember(doc, filter, revision) { flattenDocument(doc, filter) }
     val keys = remember(rows) { rowKeys(rows) }
+    // Snapshot mirror of [revision]: a same-key Lazy item composition survives
+    // provider swaps with nothing to observe a fold by, so each item reads this
+    // epoch to subscribe itself and re-render (fold marker) on the next bump.
+    val foldEpoch = remember { mutableStateOf(0) }
+    if (foldEpoch.value != revision) foldEpoch.value = revision
     val colors = orgColors()
     val ix = remember(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
@@ -567,7 +574,8 @@ fun OrgDocumentView(
                         )
                     }
                 } else null
-            RenderRowView(row, doc, settings, searchQuery, ix, colors, tapHandler, listTapHandler)
+            foldEpoch.value // subscribe: re-render this item on a fold bump
+            RenderRowView(row, doc, settings, searchQuery, ix, colors, revision, tapHandler, listTapHandler)
         }
         item {
             // Below the last row: a double tap here lands at the end of the
@@ -617,13 +625,17 @@ fun OrgSubtreeView(
 ) {
     val rows = remember(section, revision) { flattenSubtreeLive(section) }
     val keys = remember(rows) { rowKeys(rows) }
+    // Snapshot mirror of [revision] — see OrgDocumentView's foldEpoch.
+    val foldEpoch = remember { mutableStateOf(0) }
+    if (foldEpoch.value != revision) foldEpoch.value = revision
     val colors = orgColors()
     val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo) {
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, onClock = onClock, clockStateFor = clockStateFor, highlightedSection = highlightedSection, enableSwipeTodo = enableSwipeTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> keys[i] }) { i ->
-            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
+            foldEpoch.value // subscribe: re-render this item on a fold bump
+            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors, revision)
         }
         item { Spacer(Modifier.size(72.dp)) }
     }
@@ -637,12 +649,20 @@ private fun RenderRowView(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     colors: OrgColors,
+    /** The document visibility revision. Headline fold state is mutated in
+     *  place on the AST, so a fold changes NO headline parameter here — every
+     *  parameter of this call stays equal and (under the compose compiler's
+     *  strong skipping) the row would be skipped, leaving a stale fold marker
+     *  on a reused same-key row. The revision is threaded through to
+     *  [HeadlineComposable] so a fold defeats that skip exactly where it
+     *  matters (other row kinds don't render fold state and just skip). */
+    revision: Int = 0,
     onDoubleTapText: ((String, Int, Float) -> Unit)? = null,
     onListDoubleTap: ((List<String>, Int, String, Int, Float) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     when (row) {
-        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors, onDoubleTapText)
+        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors, revision, onDoubleTapText)
         is PropertiesRow -> PropertiesCardComposable(row.drawer, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
         is LogbookRow -> LogbookComposable(row.section, settings, row.depth)
         is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
@@ -815,6 +835,9 @@ private fun HeadlineComposable(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     colors: OrgColors,
+    /** Visibility revision — see [RenderRowView]; changed on every fold so
+     *  this row re-renders its fold marker even under a same-key reuse. */
+    revision: Int = 0,
     onDoubleTapText: ((String, Int, Float) -> Unit)? = null,
 ) {
     val headline = section.headline ?: return
