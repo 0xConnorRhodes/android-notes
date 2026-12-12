@@ -175,6 +175,35 @@ sys.exit(1)
 ') || fail "row-center-$1" "no row with text $1"
     echo "$c"
 }
+row_text_on_screen() { # EXACT-TEXT (including any trailing fold ellipsis)
+    e2e_dump | WANT="$1" python3 -c '
+import os, re, sys
+xml = sys.stdin.read()
+for node in re.finditer(r"<node [^>]*>", xml):
+    tm = re.search(r"text=\"([^\"]*)\"", node.group(0))
+    if tm and tm.group(1) == os.environ["WANT"]:
+        sys.exit(0)
+sys.exit(1)
+'
+}
+assert_row_folded() { # EXACT-TEXT — the row must render WITH the fold ellipsis
+    local i
+    for i in $(seq 1 8); do
+        row_text_on_screen "$1..." && return 0
+        sleep 1
+    done
+    e2e_dump > "$E2E_OUT/fail-foldmarker.xml" 2>/dev/null || true
+    fail "fold-marker-$1" "row '$1' never rendered its folded ... marker"
+}
+assert_row_unfolded() { # EXACT-TEXT — the row must render WITHOUT the ellipsis
+    local i
+    for i in $(seq 1 8); do
+        if row_text_on_screen "$1" && ! row_text_on_screen "$1..."; then return 0; fi
+        sleep 1
+    done
+    e2e_dump > "$E2E_OUT/fail-nofoldmarker.xml" 2>/dev/null || true
+    fail "unfold-marker-$1" "row '$1' kept its folded marker (or vanished)"
+}
 long_press_row() { # EXACT-TEXT
     local c; read -r x y <<< "$(row_center "$1")"
     adb_e shell input swipe "$x" "$y" "$x" "$y" 1200
@@ -240,22 +269,27 @@ run_flow() { # TAG
     assert_absent "Baptism"
     assert_absent "CHRISMATION-BODY"
     assert_absent "INFO-NEEDED-BODY"
+    assert_row_folded "*** Info needed"   # the fold marker must appear
     e2e_assert_text "Info needed"    # the tapped heading itself stays
     e2e_assert_text "INFO-FORMS-BODY" # root body unaffected
     shot "${tag}-03-narrow-child-folded"
     tap_row "*** Info needed"
     e2e_wait_text "Baptism" 10 || fail narrow-child "unfold did not re-show children"
     assert_absent "BAPTISM-BODY"
+    assert_row_unfolded "*** Info needed"  # marker gone in children posture
+    assert_row_folded "**** Baptism"       # children come back folded
     echo "e2e: $tag narrow fold (direct child) OK"
 
     # ---- 4. Fold a NESTED heading (level 4, grandchild of the root) --------
     tap_row "**** Baptism"
     sleep 1
     assert_absent "BAPTISM-BODY"
+    assert_row_folded "**** Baptism"
     e2e_assert_text "Baptism"
     shot "${tag}-04-narrow-grandchild-folded"
     tap_row "**** Baptism"
     e2e_wait_text "BAPTISM-BODY" 10 || fail narrow-grandchild "unfold did not re-show body"
+    assert_row_unfolded "**** Baptism"
     echo "e2e: $tag narrow fold (nested grandchild) OK"
 
     # ---- 5. Folding never touches the file ---------------------------------

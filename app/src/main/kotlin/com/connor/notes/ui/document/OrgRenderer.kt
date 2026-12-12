@@ -337,25 +337,44 @@ fun flattenSubtreeLive(section: OrgSection, filter: FilterData = FilterData()): 
 /** A LazyColumn item key that is (a) Bundle-saveable — Compose stores per-item
  *  saveable state (e.g. a block's horizontal scroll) keyed by this, and Bundle
  *  only holds primitives/Parcelable/Serializable, NOT arbitrary AST objects —
- *  and (b) unique + stable. Using the AST node itself as the key crashed every
- *  document open with `IllegalArgumentException: Type of the key … is not
- *  supported. On Android you can only use types which can be stored inside the
- *  Bundle.` (see telemetry). The node's identity hash is stable for the life of
- *  the parsed doc; appending the index guarantees uniqueness even if two nodes
- *  happen to share a hash code. */
-private fun rowKey(row: RenderRow, index: Int): String = when (row) {
-    is HeadlineRow -> "h-${row.section.hashCode()}-$index"
-    is ParagraphRow -> "p-${row.para.hashCode()}-$index"
-    is BlockRow -> "b-${row.block.hashCode()}-$index"
-    is TableRow -> "t-${row.table.hashCode()}-$index"
-    is ListRow -> "l-${row.list.hashCode()}-$index"
-    is FootnoteRow -> "f-${row.fn.hashCode()}-$index"
-    is KeywordRow -> "k-${row.kw.hashCode()}-$index"
-    is CommentRow -> "c-${row.comment.hashCode()}-$index"
-    is PropertiesRow -> "props-${row.drawer.hashCode()}-$index"
-    is LogbookRow -> "logbook-${row.section.hashCode()}-$index"
-    is FixedWidthRow -> "w-$index"
-    is RuleRow -> "r-$index"
+ *  and (b) unique + stable across fold/unfold. The node's identity hash is
+ *  stable for the life of the parsed doc (appending a hash-code suffix alone
+ *  crashed every document open: `IllegalArgumentException: Type of the key …
+ *  is not supported`).
+ *
+ *  Keys must NOT embed the row's list position: a fold removes rows and
+ *  shifts every later row's index, and with positional keys Compose's lazy
+ *  reuse keeps the old item composition at the reused position while placing
+ *  the moved row AFTER it — rendered lists come out misaligned (a folded
+ *  heading's body row stayed visible under its `...` row; a sibling row
+ *  vanished). Keys also carry the headline's fold state so a fold/unfold
+ *  changes the key: the reused-with-same-key composition path otherwise
+ *  never re-renders the row, leaving a stale fold marker.
+ *
+ *  [rowKeys] precomputes the whole list so the per-item key lambda is O(1);
+ *  the occurrence counter dedupes rows with no node hash (rules, fixed-width
+ *  lines) and any accidental hash collision. */
+private fun rowKeys(rows: List<RenderRow>): List<String> {
+    val seen = HashMap<String, Int>(rows.size)
+    return rows.map { row ->
+        val base = when (row) {
+            is HeadlineRow -> "h-${row.section.hashCode()}-${row.section.headline?.visibility}"
+            is ParagraphRow -> "p-${row.para.hashCode()}"
+            is BlockRow -> "b-${row.block.hashCode()}"
+            is TableRow -> "t-${row.table.hashCode()}"
+            is ListRow -> "l-${row.list.hashCode()}"
+            is FootnoteRow -> "f-${row.fn.hashCode()}"
+            is KeywordRow -> "k-${row.kw.hashCode()}"
+            is CommentRow -> "c-${row.comment.hashCode()}"
+            is PropertiesRow -> "props-${row.drawer.hashCode()}"
+            is LogbookRow -> "logbook-${row.section.hashCode()}"
+            is FixedWidthRow -> "w"
+            is RuleRow -> "r"
+        }
+        val n = seen[base] ?: 0
+        seen[base] = n + 1
+        "$base-$n"
+    }
 }
 
 private fun flattenSection(section: OrgSection, depth: Int, filter: FilterData, out: MutableList<RenderRow>) {
@@ -498,10 +517,8 @@ fun OrgDocumentView(
      *  was on screen instead of scrolling it to the top. */
     onDoubleTapEdit: ((Int, Int) -> Unit)? = null,
 ) {
-    // Screen Y of the LazyColumn's top edge, for double-tap anchors.
-    var listWindowTop by remember { mutableStateOf(-1) }
-    // Key flatten on revision: visibility is mutated in place on the AST.
     val rows = remember(doc, filter, revision) { flattenDocument(doc, filter) }
+    val keys = remember(rows) { rowKeys(rows) }
     val colors = orgColors()
     val ix = remember(
         onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle,
@@ -509,12 +526,14 @@ fun OrgDocumentView(
     ) {
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, onClock = onClock, clockStateFor = clockStateFor, highlightedSection = highlightedSection, enableSwipeTodo = enableSwipeTodo)
     }
+    // Screen Y of the LazyColumn's top edge, for double-tap anchors.
+    var listWindowTop by remember { mutableStateOf(-1) }
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)
             .onGloballyPositioned { listWindowTop = it.positionInWindow().y.toInt() },
     ) {
-        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
+        items(rows.size, key = { i -> keys[i] }) { i ->
             val row = rows[i]
             val startLine = row.sourceLine()
             val endLine = (i + 1 until rows.size).firstNotNullOfOrNull { j ->
@@ -597,12 +616,13 @@ fun OrgSubtreeView(
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val rows = remember(section, revision) { flattenSubtreeLive(section) }
+    val keys = remember(rows) { rowKeys(rows) }
     val colors = orgColors()
     val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo) {
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, onClock = onClock, clockStateFor = clockStateFor, highlightedSection = highlightedSection, enableSwipeTodo = enableSwipeTodo)
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-        items(rows.size, key = { i -> rowKey(rows[i], i) }) { i ->
+        items(rows.size, key = { i -> keys[i] }) { i ->
             RenderRowView(rows[i], doc, settings, searchQuery, ix, colors)
         }
         item { Spacer(Modifier.size(72.dp)) }
