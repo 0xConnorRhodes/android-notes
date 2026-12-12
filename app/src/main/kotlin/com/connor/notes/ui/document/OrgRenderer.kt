@@ -597,12 +597,6 @@ fun OrgSubtreeView(
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
 ) {
     val rows = remember(section, revision) { flattenSubtreeLive(section) }
-    android.util.Log.d("NarrowFoldDbg", "OrgSubtreeView rows=${rows.size} rev=$revision sec=${section.hashCode()} " +
-        rows.map { r -> when (r) {
-            is HeadlineRow -> "H(${r.section.hashCode()},${r.section.headline?.visibility})"
-            is ParagraphRow -> "P(${r.para.hashCode()})"
-            else -> "X"
-        } }.joinToString(" "))
     val colors = orgColors()
     val ix = remember(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, enableSwipeTodo) {
         RowInteractions(onToggleSection, onLongPressSection, onLinkTap, onCheckboxToggle, onTimestampTap, onCitationTap, onImageTap, onCycleTodo, onSchedule, onRefile, onClock = onClock, clockStateFor = clockStateFor, highlightedSection = highlightedSection, enableSwipeTodo = enableSwipeTodo)
@@ -807,7 +801,6 @@ private fun HeadlineComposable(
     val isArchive = headline.tags.any { it.equals("ARCHIVE", ignoreCase = false) }
     val levelColor = if (isArchive) colors.codeColor else colors.levelColor(headline.level)
     val showEllipsis = showEllipsis(section, headline.visibility)
-    android.util.Log.d("NarrowFoldDbg", "Headline render '${headline.toPlainText()}' vis=${headline.visibility} ellipsis=$showEllipsis sec=${section.hashCode()}")
 
     val annotated = remember(headline, settings, searchQuery, colors, showEllipsis) {
         buildHeadlineString(headline, settings, searchQuery, colors, levelColor, showEllipsis) { kw ->
