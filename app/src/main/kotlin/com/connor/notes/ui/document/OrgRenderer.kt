@@ -574,8 +574,7 @@ fun OrgDocumentView(
                         )
                     }
                 } else null
-            foldEpoch.value // subscribe: re-render this item on a fold bump
-            RenderRowView(row, doc, settings, searchQuery, ix, colors, revision, tapHandler, listTapHandler)
+            RenderRowView(row, doc, settings, searchQuery, ix, colors, foldEpoch, tapHandler, listTapHandler)
         }
         item {
             // Below the last row: a double tap here lands at the end of the
@@ -634,8 +633,7 @@ fun OrgSubtreeView(
     }
     LazyColumn(state = listState, modifier = modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
         items(rows.size, key = { i -> keys[i] }) { i ->
-            foldEpoch.value // subscribe: re-render this item on a fold bump
-            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors, revision)
+            RenderRowView(rows[i], doc, settings, searchQuery, ix, colors, foldEpoch)
         }
         item { Spacer(Modifier.size(72.dp)) }
     }
@@ -649,20 +647,16 @@ private fun RenderRowView(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     colors: OrgColors,
-    /** The document visibility revision. Headline fold state is mutated in
-     *  place on the AST, so a fold changes NO headline parameter here — every
-     *  parameter of this call stays equal and (under the compose compiler's
-     *  strong skipping) the row would be skipped, leaving a stale fold marker
-     *  on a reused same-key row. The revision is threaded through to
-     *  [HeadlineComposable] so a fold defeats that skip exactly where it
-     *  matters (other row kinds don't render fold state and just skip). */
-    revision: Int = 0,
+    /** Snapshot mirror of the document visibility revision — see
+     *  [OrgDocumentView.foldEpoch]. Passed through so [HeadlineComposable]
+     *  can subscribe to folds directly. */
+    foldEpoch: androidx.compose.runtime.State<Int>,
     onDoubleTapText: ((String, Int, Float) -> Unit)? = null,
     onListDoubleTap: ((List<String>, Int, String, Int, Float) -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     when (row) {
-        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors, revision, onDoubleTapText)
+        is HeadlineRow -> HeadlineComposable(row.section, doc, settings, searchQuery, ix, colors, foldEpoch, onDoubleTapText)
         is PropertiesRow -> PropertiesCardComposable(row.drawer, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
         is LogbookRow -> LogbookComposable(row.section, settings, row.depth)
         is ParagraphRow -> ParagraphComposable(row.para, settings, searchQuery, ix, row.depth, colors, onDoubleTapText)
@@ -835,11 +829,18 @@ private fun HeadlineComposable(
     searchQuery: SearchQuery?,
     ix: RowInteractions,
     colors: OrgColors,
-    /** Visibility revision — see [RenderRowView]; changed on every fold so
-     *  this row re-renders its fold marker even under a same-key reuse. */
-    revision: Int = 0,
+    /** Snapshot mirror of the document visibility revision. Fold state is
+     *  mutated in place on the AST, so a fold changes NO parameter of this
+     *  call — under the compose compiler's strong skipping every parameter
+     *  compares equal and a reused same-key Lazy row would skip re-rendering
+     *  its fold marker entirely. Reading the epoch here subscribes THIS
+     *  composable's restart scope to fold bumps, which re-executes the body
+     *  (state reads invalidate regardless of parameter equality) and
+     *  recomputes the `...` marker from the live visibility. */
+    foldEpoch: androidx.compose.runtime.State<Int>,
     onDoubleTapText: ((String, Int, Float) -> Unit)? = null,
 ) {
+    foldEpoch.value // subscribe: fold bumps must re-render the fold marker
     val headline = section.headline ?: return
     val isArchive = headline.tags.any { it.equals("ARCHIVE", ignoreCase = false) }
     val levelColor = if (isArchive) colors.codeColor else colors.levelColor(headline.level)
