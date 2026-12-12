@@ -134,7 +134,7 @@ set_posture() { # fold|unfold — no-op on a flat AVD; retries the flip
 # "..."). Matches the FULL text so the top-bar title ("Info needed") and
 # other rows never win, retries while the fold recomposition lands.
 tap_row() { # EXACT-TEXT [EXACT-TEXT-FOLDED]
-    local i c want folded="${2:-$1...}"
+    local i c want="$1" folded="${2:-$1...}"
     for i in $(seq 1 10); do
         if c=$(e2e_dump | WANT="$want" FOLDED="$folded" python3 -c '
 import os, re, sys
@@ -207,26 +207,26 @@ run_flow() { # TAG
 
     # ---- 1. Full-view control leg: fold toggles work here ------------------
     e2e_assert_text "BAPTISM-BODY"
-    tap_row "* Info needed"      # fully unfolded -> folds: body + children hide
+    tap_row "*** Info needed"      # fully unfolded -> folds: body + children hide
     sleep 1
     assert_absent "Baptism"
     assert_absent "BAPTISM-BODY"
     assert_absent "INFO-NEEDED-BODY"
     shot "${tag}-01-fullview-folded"
-    tap_row "* Info needed"      # folded -> children: own body + child headings
+    tap_row "*** Info needed"      # folded -> children: own body + child headings
     e2e_wait_text "Baptism" 10 || fail fullview "second tap did not re-show children"
     e2e_assert_text "INFO-NEEDED-BODY"
     assert_absent "BAPTISM-BODY"
-    tap_row "* Info needed"      # children -> subtree: everything visible
+    tap_row "*** Info needed"      # children -> subtree: everything visible
     e2e_wait_text "BAPTISM-BODY" 10 || fail fullview "third tap did not fully unfold"
-    tap_row "* Baptism"          # leaf: fully unfolded -> folds, body hides
+    tap_row "**** Baptism"          # leaf: fully unfolded -> folds, body hides
     assert_absent "BAPTISM-BODY"
-    tap_row "* Baptism"          # folded leaf -> unfolds, body shows
+    tap_row "**** Baptism"          # folded leaf -> unfolds, body shows
     e2e_wait_text "BAPTISM-BODY" 10 || fail fullview "leaf unfold failed"
     echo "e2e: $tag full-view fold toggles OK"
 
     # ---- 2. Narrow to the mid-level heading --------------------------------
-    long_press_row "* DONE example complete info :me:"
+    long_press_row "** DONE example complete info :me:"
     e2e_wait_text "INFO-FORMS-BODY" 15 || fail narrow "narrow view did not open"
     assert_absent "TOP-BODY"         # nothing outside the narrowed subtree
     assert_absent "SKETCH-BODY"
@@ -235,7 +235,7 @@ run_flow() { # TAG
     shot "${tag}-02-narrow-expanded"
 
     # ---- 3. Fold a DIRECT child of the narrowed root (level 3) -------------
-    tap_row "* Info needed"
+    tap_row "*** Info needed"
     sleep 1
     assert_absent "Baptism"
     assert_absent "CHRISMATION-BODY"
@@ -243,18 +243,18 @@ run_flow() { # TAG
     e2e_assert_text "Info needed"    # the tapped heading itself stays
     e2e_assert_text "INFO-FORMS-BODY" # root body unaffected
     shot "${tag}-03-narrow-child-folded"
-    tap_row "* Info needed"
+    tap_row "*** Info needed"
     e2e_wait_text "Baptism" 10 || fail narrow-child "unfold did not re-show children"
     assert_absent "BAPTISM-BODY"
     echo "e2e: $tag narrow fold (direct child) OK"
 
     # ---- 4. Fold a NESTED heading (level 4, grandchild of the root) --------
-    tap_row "* Baptism"
+    tap_row "**** Baptism"
     sleep 1
     assert_absent "BAPTISM-BODY"
     e2e_assert_text "Baptism"
     shot "${tag}-04-narrow-grandchild-folded"
-    tap_row "* Baptism"
+    tap_row "**** Baptism"
     e2e_wait_text "BAPTISM-BODY" 10 || fail narrow-grandchild "unfold did not re-show body"
     echo "e2e: $tag narrow fold (nested grandchild) OK"
 
