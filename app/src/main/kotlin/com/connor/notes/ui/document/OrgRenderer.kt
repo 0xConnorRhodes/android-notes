@@ -918,10 +918,7 @@ private fun HeadlineComposable(
                                 if (released) PressInteraction.Release(press) else PressInteraction.Cancel(press)
                             )
                         },
-                        onTap = {
-                            android.util.Log.d("NarrowFoldDbg", "headline tap '${headline.toPlainText()}' vis=${headline.visibility} sec=${section.hashCode()} doubleTap=$doubleTapEnabled")
-                            ix.onToggleSection(section)
-                        },
+                        onTap = { ix.onToggleSection(section) },
                         onLongPress = { ix.onLongPressSection(section) },
                         onDoubleTap = if (!doubleTapEnabled) null else { _ ->
                             val h = currentDoubleTapText.value

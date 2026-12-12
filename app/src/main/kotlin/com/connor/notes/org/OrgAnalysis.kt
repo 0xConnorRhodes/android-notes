@@ -369,7 +369,6 @@ fun OrgDocument.cycleVisibilityGlobal(to: Visibility? = null) {
  */
 fun OrgDocument.cycleVisibilityOf(section: OrgSection) {
     val h = section.headline ?: return
-    android.util.Log.d("NarrowFoldDbg", "cycleVisibilityOf '${h.toPlainText()}' ${h.visibility} sec=${section.hashCode()}")
     if (h.visibility == Visibility.hidden) return
     val newVis = when {
         h.visibility == Visibility.folded || h.visibility == Visibility.unchanged ->

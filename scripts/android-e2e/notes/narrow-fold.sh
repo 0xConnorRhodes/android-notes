@@ -15,11 +15,11 @@
 #      The narrowed view shows its subtree, fully expanded, and NOTHING
 #      outside it (no "* Top", no "Tasks").
 #   3. Tap "Info needed" (level 3, direct child of the narrowed root): its
-#      body and all level-4 children hide; tap again: children return,
-#      leaf bodies stay hidden.
-#   4. Tap "Baptism" (level 4, nested - NOT a direct child of the root):
-#      its body hides; tap again: body returns. Fold controls must work at
-#      every depth inside the narrowed tree.
+#      body and all level-4 children hide; tap again: children return folded
+#      (their own bodies stay hidden); tap a third time: everything shows.
+#   4. Tap "Baptism" (level 4, nested - NOT a direct child of the root) while
+#      fully unfolded: its body hides (fold); tap again: body returns. Fold
+#      controls must work at every depth inside the narrowed tree.
 #   5. The narrowed root's own body stays visible throughout (the root is
 #      always expanded), and folding never writes to the server file.
 # Screenshots each posture; checks logcat for FATAL EXCEPTION at the end.
@@ -281,12 +281,16 @@ run_flow() { # TAG
     echo "e2e: $tag narrow fold (direct child) OK"
 
     # ---- 4. Fold a NESTED heading (level 4, grandchild of the root) --------
+    # Third tap on Info needed: children -> subtree, everything visible.
+    tap_row "*** Info needed"
+    e2e_wait_text "BAPTISM-BODY" 10 || fail narrow-grandchild "subtree tap did not show leaf bodies"
+    # A fully-unfolded nested leaf folds on tap and its body hides.
     tap_row "**** Baptism"
     sleep 1
     assert_absent "BAPTISM-BODY"
     assert_row_folded "**** Baptism"
-    e2e_assert_text "Baptism"
     shot "${tag}-04-narrow-grandchild-folded"
+    # Folded leaf unfolds on tap: body returns, marker drops.
     tap_row "**** Baptism"
     e2e_wait_text "BAPTISM-BODY" 10 || fail narrow-grandchild "unfold did not re-show body"
     assert_row_unfolded "**** Baptism"
