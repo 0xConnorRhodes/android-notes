@@ -1,5 +1,31 @@
 #+title: notes changelog
 
+* Fold toggles work again inside the narrowed (sub-tree) view
+<2026-12-12 Sat>
+
+With a note narrowed to a sub-tree (long-press a heading), tapping a
+sub-heading's fold control did nothing: the sub-heading did not fold
+or unfold, while the same controls worked in the full document view.
+Two renderer defects compounded. Lazy item keys were built from the
+row's list position and the row node's STRUCTURAL hash — but
+OrgHeadline's structural hash covers its mutable ~visibility~ field,
+so every fold changed the keys of half the list at the same time the
+row count changed, and Compose's lazy reuse then misaligned the
+rendered rows (a folded heading's body row stayed visible under its
+own ~...~ row while a sibling row vanished; rows from earlier folds
+resurfaced as ghosts). On top of that, a reused same-key row compared
+fully equal under the compiler's strong skipping and was never
+re-rendered, so even a clean fold left a stale (or missing) fold
+marker. Item keys are now ~System.identityHashCode~ of the row's node
+(stable for the node's lifetime; a fold changes only which rows
+exist), and headline rows read a snapshot mirror of the document's
+visibility revision so a fold re-renders the ~...~ marker in place.
+The narrow-fold e2e exercises folds in the full view (control leg),
+then inside the narrowed tree at level 3 (direct child) and level 4
+(nested leaf): fold, unfold, fold-marker present/absent, bodies
+hiding/showing, the file never gaining fold state, and widen-back —
+in both postures on the fold AVD.
+
 * The schedule sheet stays fully visible above the keyboard (v147)
 <2026-12-10 Thu>
 
