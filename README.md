@@ -2,7 +2,8 @@
 
 A native org-mode notes app for Android: browse, read, and edit org
 files on device, with optional CouchDB sync. Kotlin and Jetpack
-Compose, with its own Org Mode parser and renderer.
+Compose, with its own Org Mode parser and renderer. Inspired by the
+orgro app; the parser and renderer are written from scratch.
 
 ## Functions
 

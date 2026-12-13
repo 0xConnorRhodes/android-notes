@@ -9,3 +9,11 @@ build/
 /captures
 .externalNativeBuild
 .cxx
+# never-track classes (audited by the home gate, checks/never-track/android-notes.txt)
+learnings/
+.env
+.env.*
+signing/
+*.jks
+*.keystore
+local.properties
