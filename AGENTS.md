@@ -49,84 +49,34 @@ app/src/main/kotlin/com/connor/notes/
 app/src/test/kotlin/   # JVM unit tests (parser, merge, note listing, engine robustness): ./gradlew :app:test
 ```
 
-## Sync credentials
+## Server settings
 
-Same as the other clients — baked into `BuildConfig` via
-`app/build.gradle.kts` (`COUCH_URL`, `COUCH_DB`, `COUCH_USER`,
-`COUCH_PASSWORD`, `COUCH_DEVICE`). `app/build.gradle.kts` is gitignored
-(secrets); rotate the password in lockstep with `apps/the desktop sync daemon` and
-`secrets.yaml` (`couchdb/adminPassword`). The device id is `phone-1`.
+Everything the app talks to is user-entered on device (Settings) and
+nothing is baked into the build:
+
+- **CouchDB sync** (Settings > Sync): server URL, database, username,
+  device name, and password (Keystore-encrypted at rest). Sync stays
+  off until every field is set; the engine reads the settings once per
+  process, so changes apply on next launch. The sync engine needs the
+  `_design/notes/_view/by_path` view installed in the database (the
+  desktop sync daemon installs it).
+- **Attachment upload** (Settings > Attachments): a full upload
+  endpoint URL plus a scoped key (Keystore-encrypted). The Attach
+  image button stays hidden until both are set. The upload POSTs
+  multipart/form-data (field "file") with an `x-api-key` header and
+  inserts the returned URL as an org image link.
+- **Send to Agent** (Settings > Send to Agent): a full endpoint URL
+  plus a scoped token (Keystore-encrypted). The button and overlay
+  stay hidden until both are set. Sends queue on disk
+  (`files/notes_send/`) and POST multipart with an `x-agent-token`
+  header; the queue worker drops queued sends quietly if the settings
+  are later emptied.
+- **Local diagnostics record** (Settings > Diagnostics): off by
+  default; when on, events and crash records append to
+  `files/telemetry/events.jsonl` locally. Nothing leaves the device.
+
+All settings persist across app updates (same applicationId + signing
+key). The device builds/CI need no secrets: assemble works with no
+local configuration at all.
 
 ## Building
-
-APKs are built on **the build host** (the toolchain is `modules/android-dev.nix`:
-JDK 17 Temurin, Gradle, Android SDK build-tools 35.0.0 + platform 35). From
-`apps/android/notes/`:
-
-```
-./gradlew :app:assembleRelease
-# → app/build/outputs/apk/release/app-release-unsigned.apk
-```
-
-Unit tests run on any JVM: `./gradlew :app:test`.
-
-The toolchain was previously disabled on the build host over OOM concerns; the
-gradle daemon is RAM-heavy on this 8 GB box, so watch memory (see
-`$home_repo/apps/android/learnings/oom-kill-on-release-build.md` in the audiobook_player for the
-related failure). Close other large processes before building.
-
-## Status / scope
-
-Faithful port of the architecture and the sync/conflict layer. **Implemented:**
-parsing + rendering of the full org construct set; the synced/document/editor/
-settings/agenda/narrow screens; full bidirectional CouchDB replication
-with 3-way merge; DataStore-backed preferences; in-document search (plain +
-regex, with match highlighting and prev/next navigation over a flattened
-LazyColumn); sparse-tree filtering (TODO/tag/priority/custom chips); narrow-to-
-section (with edit-back that splices the edited section into the parent doc);
-undo/redo; checkbox toggle **with `[/]`/`[%]`/`[N/M]` cookie recalculation**
-and save-back; remote image rendering (Coil) with a pinch-to-zoom viewer;
-local/relative image inlining; `#+INCLUDE` transclusion (recursive, re-leveled);
-`[cite:@key]` citation rendering **+ tap-to-resolve via a hand-rolled BibTeX
-reader against `#+BIBLIOGRAPHY:`**; timestamp tap-to-edit (date+time pickers);
-agenda computation (SCHEDULED/DEADLINE with repeater expansion); local agenda
-notifications (AlarmManager exact alarms — `setExactAndAllowWhileIdle`,
-chain-scheduled ≤8, re-registered on fire/save/pull/boot/time-change, with
-inexact fallback without the Android-12+ permission, an 08:00 default for
-date-only tasks, and the hourly worker demoted to a never-early catch-up
-sweep; test button); background CouchDB sync (periodic WorkManager);
-wakelock (FLAG_KEEP_SCREEN_ON); saveable scroll restoration; **org-protocol
-`capture` + Android share-sheet** (headless `CaptureActivity` appends to a
-configurable capture note); **launcher quick actions** (Capture / Quick Note /
-New Task / Daily Note / New note); **org mobile-capture flow** (launcher long-press → searchable
-list of notes tagged `mobile-capture` → empty `* ` buffer → exit appends a new
-headline section at the end of the chosen note);
-**create-from-search** (shared by the home list search and the
-note-search overlay opened from an open note, viewer, editor, or
-narrow view: a round accent "+" button inside the search field, before
-the clear button, creates a note named after the query with spaces
-replaced by hyphens + `.org` in the notes root and opens it in the
-editor; the no-results screen offers the same action as a
-`Create note "<query>"` row under the "No notes match" text; the results
-list is never modified; hidden when a note already has that exact
-filename, ignoring case, or the query has a path separator; see
-`ui/SearchCreate.kt`);
-**open `.org` files via VIEW intent** (file/content/http, with deep-link
-handling); **launcher-shortcut + intent-driven navigation**; `#+LINK:`
-abbreviation expansion; **grayscale-aware high-contrast theming** (while the
-phone's accessibility grayscale mode is on, the app switches to Modus
-Operandi/Vivendi, Emacs's WCAG-AAA themes, live via a Settings.Secure
-ContentObserver); reader mode (clean view); per-doc text scale + font
-family; first-run remote-image prompt; an About dialog; text selection within
-rows; an editor toolbar (bold/italic/underline/strike/code/link/date/list/
-indent) with Ctrl-S/Ctrl-W shortcuts and a discard-changes guard; and **image
-attachments via S2** (editor toolbar photo-picker → `api.example.com/
-upload` → `[[s2 url]]` inserted at the caret; see `attach/AttachmentUploader.kt`).
-
-**Still deferred (by request):** OpenPGP section encryption, in-app purchases
-(store monetization only). **Localization is intentionally absent — the app is
-English-only by design.** The Org parser is a read-oriented subset; it does
-not yet round-trip every org edge case losslessly, and LaTeX renders as raw
-monospace (no JVM math renderer). Relative `.org` file links open only for
-remote-http sources; SAF-relative resolution for `content://` files is not
-wired (native sources return an error from `resolveRelative`).

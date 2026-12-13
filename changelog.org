@@ -1,5 +1,30 @@
 #+title: notes changelog
 
+* Sync, attachments, Send to Agent, and diagnostics run on device settings
+<2026-12-12 Sat>
+
+The build no longer bakes any server settings. The CouchDB sync
+settings (server URL, database, username, password, device name) are
+entered once in Settings; the password is stored through the Android
+Keystore cipher and sync stays off until every field is filled in.
+Changing the settings takes effect on the next launch.
+
+Image attachments upload through a full upload-endpoint URL entered in
+Settings with a scoped key (Keystore-encrypted at rest); the feature
+stays hidden until both are set, and the endpoint is not fixed by the
+build. Send to Agent (the snowflake toolbar button, renamed from its
+old name) works the same way: a full endpoint URL plus a scoped token,
+entered once in Settings, hidden until configured.
+
+The diagnostics record is now a local file only (files/telemetry/
+events.jsonl), off by default behind a Settings toggle ("Local
+diagnostics record"); with the toggle off nothing is recorded at all,
+and nothing is ever sent anywhere.
+
+The Settings screen leads with these connection sections; appearance,
+editor, capture, notifications, and data management follow. All
+settings persist across app updates.
+
 * Fold toggles work again inside the narrowed (sub-tree) view
 <2026-12-12 Sat>
 

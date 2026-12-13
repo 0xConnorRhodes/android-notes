@@ -1,38 +1,53 @@
-# notes (Android, Kotlin)
+# notes (Android)
 
-The native Android `notes` client — a Kotlin / Jetpack Compose port of
-an Org Mode file viewer, an Org Mode file viewer, with CouchDB sync to the
-shared `notes` database.
+A native org-mode notes app for Android: browse, read, and edit org
+files on device, with optional CouchDB sync. Kotlin and Jetpack
+Compose, with its own Org Mode parser and renderer.
 
-This is a from-scratch reimplementation: it ships its own Org Mode parser and
-Compose renderer (no Kotlin equivalent of the Flutter `the upstream Flutter package` package
-exists) and a faithful port of the original's CouchDB replication engine, including
-the line-based 3-way merge for offline edits.
+## Functions
+
+- Org notes from a local folder: document view (headings, folding,
+  lists, tables, links, timestamps, logbook/clock lines, properties
+  drawers) and a plain-text editor with syntax highlight overlay.
+- Narrowing: long-press a heading to open just its sub-tree; fold and
+  unfold inside the narrowed view.
+- Agenda tab: TODO entries across the vault with a reader pane,
+  per-note scan cache, and tap-to-edit.
+- Scheduling and deadlines: a schedule/deadline overlay with calendar
+  and time pickers, exact-alarm notifications for due tasks, and a
+  date-only reminder hour setting.
+- CouchDB sync (optional): user-entered server settings, longpoll
+  pull, debounced push, line-based three-way merge for offline edits,
+  and tombstone deletes. Off until configured.
+- Daily note shortcut: opens today's note (`dn/<yymmdd>.org`), seeding
+  a templated placeholder if it has not synced yet.
+- Capture: shares and org-protocol captures land in a target note.
+- Search, tag picker, link picker, refile, and editor toolbar
+  customization.
+- Image attachments: uploads through a user-configured endpoint and
+  inserts the returned URL as an org image link (off until configured).
+- Send to Agent: sends the note (or a selected region, with voice) to
+  a user-configured endpoint with a scoped token (off until
+  configured).
+- Local diagnostics record (off by default): events and crash records
+  append to a file on the device only.
+
+## Server settings
+
+Sync, attachment upload, and Send to Agent are configured once in
+Settings; secrets are stored Keystore-encrypted and nothing is baked
+into the build. Sync requires the database to carry the
+`_design/notes/_view/by_path` view.
 
 ## Build
 
-Standard Android Gradle project. APKs are built on the build host
-(`./gradlew :app:assembleRelease` → `app/build/outputs/apk/release/
-app-release-unsigned.apk`). Unit tests for the parser and merge logic run on
-any JVM:
+Standard Android Gradle project (JDK 17, AGP 8.x, compileSdk 35):
 
 ```
+./gradlew :app:assembleDebug
 ./gradlew :app:test
 ```
 
-## Sync
-
-Replicates against the same `notes` CouchDB database used by the
-`the desktop sync daemon` daemon (`device: phone-1`). Telemetry/crash
-reports go to a separate `the_diagnostics_record` DB. Credentials are
-injected via `BuildConfig` (see `app/build.gradle.kts`, gitignored).
-
-### Deletes
-
-A deleted note stays in the database as a tombstone holding its last
-content. The app removes its local copy when a tombstone arrives and
-never re-uploads a stale local copy over one. If you edit a note on
-this device after it was deleted elsewhere, the delete wins and the
-note stays deleted, but your edit is preserved in the tombstone's
-content on the server instead of being lost. A note with a previously
-deleted name comes back only when you explicitly create it again.
+Unit tests cover the parser, the sync merge/tombstone engine, and UI
+transform logic on the JVM; the e2e scenarios under
+`scripts/android-e2e/` drive the built APK on an emulator.
