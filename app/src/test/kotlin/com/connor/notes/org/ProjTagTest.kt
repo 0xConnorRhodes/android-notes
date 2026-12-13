@@ -29,7 +29,7 @@ class ProjTagTest {
     @Test fun noTodoHeading() {
         assertEquals(
             "** podcast queue script :proj:\n",
-            normalizeProjPrefix("** example podcast queue script\n"),
+            normalizeProjPrefix("** proj podcast queue script\n"),
         )
     }
 

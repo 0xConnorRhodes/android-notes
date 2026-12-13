@@ -603,7 +603,7 @@ open on it), plus status-bar legibility on the overlay screenshot.
 
 After marking a task DONE in the Agenda, swiping the state of other rows
 often did nothing (Connor's recording, 2026-11-28 06:15, v115: 244
-tasks, one cycled to DONE, then several swipes on "***REMOVED***
+tasks, one cycled to DONE, then several swipes on "water the plants
 Buy more cutlery for the parish" never take while a later one removes a different task). Intermittent
 from the first state change on.
 
@@ -1958,7 +1958,7 @@ still rejected. Real telemetry hunks are pinned as tests in
 <2026-09-13 Sat>
 
 Session: =recover-conscience-note= (devsession mh8but). Root incident: the
-penance notes typed after ***REMOVED***
+checklist notes typed after the evening walk
 a 2026-09-12 evening (the assigned prayers + a scratch note) were typed into the narrow editor on
 =* next= and lost — 21 consecutive =note_narrow_save_refused= telemetry
 events, zero user-visible signal, buffer discarded on editor close.

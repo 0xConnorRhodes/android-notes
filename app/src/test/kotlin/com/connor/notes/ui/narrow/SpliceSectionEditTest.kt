@@ -91,21 +91,21 @@ class SpliceSectionEditTest {
     @Test
     fun extraTopLevelHeadlineSplicesInAsSibling() {
         val doc = OrgParser.parse("* Before\nb\n* Target\nbody\n* After\na\n")
-        // Typing an extra H1 in the narrowed buffer (the penance-notes bug):
+        // Typing an extra H1 in the narrowed buffer (the checklist-notes bug):
         // both sections land in the doc as siblings; nothing is dropped.
         val edited = spliceSectionEdit(
             doc, slotFor(doc, section(doc, "Target")),
-            "* Target\nbody\n***REMOVED***\n***REMOVED***\n* Penance\n",
+            "* Target\nbody\n- example one\n- example two\n* Follow-up\n",
         )!!
         val markup = OrgSerializer.serialize(edited.doc)
         assertTrue(markup.contains("* Target"))
-        assertTrue(markup.contains("***REMOVED***"))
-        assertTrue(markup.contains("prayer one"))
+        assertTrue(markup.contains("- example one"))
+        assertTrue(markup.contains("- example two"))
         assertTrue(markup.contains("* Before"))
         assertTrue(markup.contains("* After"))
         assertEquals("Target", edited.section!!.headline?.toPlainText())
         // And the sibling order is buffer order.
-        assertTrue(markup.indexOf("***REMOVED***") > markup.indexOf("* Target"))
+        assertTrue(markup.indexOf("- example one") > markup.indexOf("* Target"))
     }
 
     @Test
