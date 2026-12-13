@@ -19,30 +19,26 @@
 #   3. Relaunch, timed: the edited content must reach the phone's disk
 #      within LIMIT seconds (the measured latency is printed and kept
 #      in the run's artifacts), then be what the note shows on screen.
-#   4. Telemetry evidence: the telemetry database's changes across the
+#   4. Diagnostics evidence: the local diagnostics record across the
 #      relaunch window (app_open, the note's remote reload) are saved
 #      into the run's artifacts, the same attribution the real-device
 #      test used.
 #
 # Runs against the SCRATCH `notes-e2e` CouchDB database with
 # zz-prefixed paths; production `notes` is never touched. (Telemetry
-# always posts to the shared the_diagnostics_record database; the
+# toggle stays on from the Settings walk; the record is a local file,
 # scenario only reads its changes tail, filtered to this run's note.)
 # The e2e_no_sync marker is deliberately NOT created: this scenario is
 # ABOUT sync. The steps are plain adb + CouchDB, so the same
 # measurement can be repeated on a real device.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+trap notes_e2e_couch_down EXIT
 
 set -E
 trap 'rc=$?; echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND rc=$rc" >&2' ERR
 
 PKG="${E2E_PKG:-com.connor.notes}"
 FORGE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-COUCH_BASE="https://db.example.com/notes-e2e"
-TELEMETRY_BASE="https://db.example.com/the_diagnostics_record"
-export COUCH_PASS
-COUCH_PASS=$(sops -d --extract '["couchdb"]["adminPassword"]' "$FORGE_ROOT/secrets.yaml" 2>/dev/null) \
-    || { echo "e2e: FAIL — cannot decrypt couchdb/adminPassword" >&2; exit 1; }
 
 DIR=zzcsync
 TARGET="$DIR/target.org"
@@ -63,10 +59,10 @@ filler() { printf '#+title: csf%02d\n* filler %02d\nFILLER-%02d\n' "$1" "$1" "$1
 
 couch_at() { # BASE METHOD PATH [JSON_BODY] -> stdout body, rc via $? (2 = 404)
     local base="$1" method="$2" path="$3" body="${4:-}"
-    python3 - "$base" "$COUCH_PASS" "$method" "$path" "$body" <<'PY'
+    python3 - "$base" "$NOTES_E2E_PASS" "$NOTES_E2E_USER" "$method" "$path" "$body" <<'PY'
 import base64, sys, urllib.request, urllib.error
-base, password, method, path, body = sys.argv[1:6]
-auth = "Basic " + base64.b64encode(f"connor:{password}".encode()).decode()
+base, password, user, method, path, body = sys.argv[1:7]
+auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 req = urllib.request.Request(base + path, method=method,
                              headers={"Authorization": auth,
                                       "Content-Type": "application/json",
@@ -83,7 +79,7 @@ except urllib.error.HTTPError as e:
 PY
 }
 
-couch() { couch_at "$COUCH_BASE" "$@"; }
+couch() { notes_e2e_couch "$@"; }
 
 json_escape() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 sha() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$1"; }
@@ -105,31 +101,28 @@ server_set() { # DOC_ID PATH CONTENT — replace the server's copy (new revision
     couch PUT "/$1" "$(note_body "$1" "$2" "$3" "$rev")" >/dev/null
 }
 
+notes_e2e_couch_up
 reset_couch() {
     couch DELETE "" >/dev/null 2>&1 || true
     couch PUT "" >/dev/null
     couch PUT "/_design/notes" '{"views":{"by_path":{"map":"function(doc) { if (doc.type === \"note\") emit(doc.path, {_id: doc._id}); }"}}}' >/dev/null
 }
 
-telemetry_seq() { # -> the telemetry db's current update_seq
-    couch_at "$TELEMETRY_BASE" GET "" | python3 -c 'import json,sys; print(json.load(sys.stdin)["update_seq"])'
-}
-
-telemetry_since() { # SEQ OUTFILE — event docs since SEQ mentioning our note or an app_open
-    couch_at "$TELEMETRY_BASE" GET "/_changes?since=$1&include_docs=true" 2>/dev/null | \
-    python3 - "$TARGET" > "$2" <<'PY' || true
+telemetry_since() { # OUTFILE — the local diagnostics record's entries
+    # (telemetry is a local file now, opt-in; the configure step turned
+    # it on before the measured launch)
+    e2e_telemetry_dump "$1"
+    python3 - "$1" > "$2" <<'PY' || true
 import json, sys
-target = sys.argv[1]
 try:
-    feed = json.load(sys.stdin)
+    for line in open(sys.argv[1]):
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        print(d.get("ts", "?"), d.get("type", ""), line.strip()[:200])
 except Exception:
-    sys.exit(0)
-for row in feed.get("results", []):
-    doc = row.get("doc") or {}
-    t = doc.get("type", "")
-    payload = json.dumps(doc)
-    if t == "app_open" or target in payload:
-        print(doc.get("ts", "?"), t, payload[:300])
+    pass
 PY
 }
 
@@ -199,12 +192,7 @@ reset_couch
 seed_note zzcsync-target "$TARGET" "$V1"
 for i in 1 2 3 4 5 6; do seed_note "zzcsync-f$i" "zzfill/cs$i.org" "$(filler "$i")"; done
 
-for i in 1 2 3; do
-    dismiss_keyguard
-    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-    e2e_launch "$PKG"
-    if e2e_wait_text "New note" 40; then break; fi
-done
+NOTES_E2E_TELEMETRY=on e2e_sync_setup_and_relaunch notes-e2e
 e2e_wait_text "New note" 10
 e2e_dismiss_cling || true
 e2e_wait_text "$DIR" 60                    # bootstrap pull landed
@@ -218,7 +206,6 @@ echo "e2e: install established (watermark $SEQ_A)"
 adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
 sleep 1
 server_set zzcsync-target "$TARGET" "$V2"
-TEL_SEQ=$(telemetry_seq)
 
 # 3. Relaunch, timed: the edit must be on disk within LIMIT seconds.
 T0=$SECONDS
@@ -249,8 +236,8 @@ e2e_assert_status_bar_legible "$E2E_OUT/cold-start-sync-note.png" "cold-start-sy
 
 # 4. Telemetry evidence across the relaunch window (attribution, not an
 # assertion: delivery timing above is the measurement).
-sleep 3   # telemetry posts are batched; give the flush a moment
-telemetry_since "$TEL_SEQ" "$E2E_OUT/telemetry-cold-start.txt"
+sleep 2   # give the coalesced local append a moment
+telemetry_since "$E2E_OUT/telemetry-cold-start.txt"
 echo "e2e: telemetry across the relaunch:"
 cat "$E2E_OUT/telemetry-cold-start.txt" || true
 

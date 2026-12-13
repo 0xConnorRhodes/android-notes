@@ -26,6 +26,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         // marker appeared could still fire once — succeed quietly instead
         // of waiting for an engine that is disabled by design.
         if (SyncOptOut.optedOut(applicationContext.filesDir)) return Result.success()
+        // Sync not configured: the engine will never exist in this process.
+        // Succeed quietly instead of burning the retry budget every period;
+        // the user has not turned sync on yet.
+        val p = runCatching { NotesApp.get(applicationContext).preferences.load() }.getOrNull()
+        if (p == null || !NotesApp.get(applicationContext).preferences.syncConfigured(p)) {
+            return Result.success()
+        }
         // A WorkManager wake can be what starts this process, racing
         // NotesApp's asynchronous engine creation. Reading app.sync here
         // used to return Result.retry() whenever the wake won the race,

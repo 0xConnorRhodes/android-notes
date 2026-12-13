@@ -14,17 +14,13 @@
 # took ~60 s warm and ~190 s cold. Bootstrap now batches its state
 # writes into one flush and the state file is written atomically.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+trap notes_e2e_couch_down EXIT
 
 set -E
 trap 'rc=$?; echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND rc=$rc" >&2' ERR
 
 PKG="${E2E_PKG:-com.connor.notes}"
 FORGE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-COUCH_BASE="https://db.example.com/notes-e2e"
-TELEMETRY_BASE="https://db.example.com/the_diagnostics_record"
-export COUCH_PASS
-COUCH_PASS=$(sops -d --extract '["couchdb"]["adminPassword"]' "$FORGE_ROOT/secrets.yaml" 2>/dev/null) \
-    || { echo "e2e: FAIL — cannot decrypt couchdb/adminPassword" >&2; exit 1; }
 
 N=400
 BOOT_LIMIT=120   # seconds from launch to bootstrap complete
@@ -34,10 +30,10 @@ WARM_LIMIT=30    # seconds for each warm leg; expect ~2-5
 
 couch_at() { # BASE METHOD PATH [JSON_BODY] -> stdout body, rc via $? (2 = 404)
     local base="$1" method="$2" path="$3" body="${4:-}"
-    python3 - "$base" "$COUCH_PASS" "$method" "$path" "$body" <<'PY'
+    python3 - "$base" "$NOTES_E2E_PASS" "$NOTES_E2E_USER" "$method" "$path" "$body" <<'PY'
 import base64, sys, urllib.request, urllib.error
-base, password, method, path, body = sys.argv[1:6]
-auth = "Basic " + base64.b64encode(f"connor:{password}".encode()).decode()
+base, password, user, method, path, body = sys.argv[1:7]
+auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 req = urllib.request.Request(base + path, method=method,
                              headers={"Authorization": auth,
                                       "Content-Type": "application/json",
@@ -54,7 +50,7 @@ except urllib.error.HTTPError as e:
 PY
 }
 
-couch() { couch_at "$COUCH_BASE" "$@"; }
+couch() { notes_e2e_couch "$@"; }
 
 json_escape() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 sha() { python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest())' "$1"; }
@@ -83,10 +79,10 @@ reset_couch() {
 }
 
 seed_bulk() { # N — create zzfresh-0001..zzfresh-NNNN (~3.4 KB each)
-    python3 - "$COUCH_BASE" "$COUCH_PASS" "$1" <<'PY' || { echo "e2e: FAIL — bulk seed failed" >&2; exit 1; }
+    python3 - "$NOTES_E2E_COUCH_BASE" "$NOTES_E2E_PASS" "$NOTES_E2E_USER" "$1" <<'PY' || { echo "e2e: FAIL — bulk seed failed" >&2; exit 1; }
 import base64, hashlib, json, sys, urllib.request
-base, password, n = sys.argv[1], sys.argv[2], int(sys.argv[3])
-auth = "Basic " + base64.b64encode(f"connor:{password}".encode()).decode()
+base, password, user, n = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
+auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 filler = ("Lorem ipsum dolor sit amet, consectetur adipiscing elit. "
           "Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. ") * 24
 docs = []
@@ -115,10 +111,10 @@ PY
 }
 
 cleanup_bulk() { # delete every zzfresh-* doc and the leg docs again
-    python3 - "$COUCH_BASE" "$COUCH_PASS" <<'PY' || true
+    python3 - "$NOTES_E2E_COUCH_BASE" "$NOTES_E2E_PASS" "$NOTES_E2E_USER" <<'PY' || true
 import base64, json, sys, urllib.request
-base, password = sys.argv[1], sys.argv[2]
-auth = "Basic " + base64.b64encode(f"connor:{password}".encode()).decode()
+base, password, user = sys.argv[1], sys.argv[2], sys.argv[3]
+auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 def call(method, path, body=None):
     req = urllib.request.Request(base + path, method=method,
         headers={"Authorization": auth, "Content-Type": "application/json",
@@ -141,24 +137,23 @@ print(f"cleaned up {len(docs)} docs")
 PY
 }
 
-telemetry_seq() { # -> the telemetry db's current update_seq
-    couch_at "$TELEMETRY_BASE" GET "" | python3 -c 'import json,sys; print(json.load(sys.stdin)["update_seq"])'
-}
-
-telemetry_since() { # SEQ OUTFILE — bootstrap/app_open events since SEQ
-    couch_at "$TELEMETRY_BASE" GET "/_changes?since=$1&include_docs=true" \
-        > /tmp/fresh-telemetry-feed.json 2>/dev/null || true
-    python3 - /tmp/fresh-telemetry-feed.json > "$2" <<'PY' || true
+telemetry_since() { # OUTFILE — the local diagnostics record's app_open /
+    # sync_bootstrap entries (telemetry is a local file now, opt-in; the
+    # configure step turns it on before the measured launch)
+    e2e_telemetry_dump "$1"
+    python3 - "$1" <<'PY' || true
 import json, sys
 try:
-    feed = json.load(open(sys.argv[1]))
+    for line in open(sys.argv[1]):
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        t = d.get("type", "")
+        if t in ("app_open", "sync_bootstrap"):
+            print(d.get("ts", "?"), t, line.strip()[:300])
 except Exception:
-    sys.exit(0)
-for row in feed.get("results", []):
-    doc = row.get("doc") or {}
-    t = doc.get("type", "")
-    if t in ("app_open", "sync_bootstrap"):
-        print(doc.get("ts", "?"), t, json.dumps(doc)[:300])
+    pass
 PY
 }
 
@@ -199,6 +194,7 @@ dismiss_keyguard() {
 adb_e shell wm size reset >/dev/null 2>&1 || true
 adb_e shell wm density reset >/dev/null 2>&1 || true
 
+notes_e2e_couch_up
 reset_couch
 seed_bulk "$N"
 
@@ -206,15 +202,16 @@ adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
 adb_e shell pm clear "$PKG" >/dev/null
 adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
 
-TEL_SEQ=$(telemetry_seq)
+# First launch: walk the Settings UI once (sync fields + the diagnostics
+# toggle the telemetry leg reads), then relaunch so they apply. The
+# bootstrap clock starts at the post-configure relaunch: the measured
+# window is the engine's first pull from an already-configured install,
+# matching the benchmark's original semantics.
+NOTES_E2E_TELEMETRY=on e2e_sync_setup_and_relaunch notes-e2e
+adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
 T0=$SECONDS
-for i in 1 2 3; do
-    dismiss_keyguard
-    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-    e2e_launch "$PKG"
-    if e2e_wait_text "New note" 40; then break; fi
-done
-e2e_wait_text "New note" 10
+e2e_launch "$PKG"
+e2e_wait_text "New note" 40
 e2e_dismiss_cling || true
 
 BOOT=""
@@ -271,8 +268,8 @@ if [ -z "$LANDED" ]; then
 fi
 echo "e2e: warm leg 2 (edit) landed in ${LANDED}s (limit ${WARM_LIMIT}s)"
 
-sleep 3   # telemetry posts are batched; give the flush a moment
-telemetry_since "$TEL_SEQ" "$E2E_OUT/telemetry-fresh-install.txt"
+sleep 2   # give the coalesced append a moment
+telemetry_since "$E2E_OUT/telemetry-fresh-install.txt"
 echo "e2e: telemetry across the fresh install:"
 cat "$E2E_OUT/telemetry-fresh-install.txt" || true
 

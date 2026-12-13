@@ -17,7 +17,7 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 
-private val Context.notesDataStore by preferencesDataStore("the original app_prefs")
+private val Context.notesDataStore by preferencesDataStore("notes_prefs")
 
 private val lastOpenedSerializer = MapSerializer(String.serializer(), Long.serializer())
 
@@ -51,6 +51,20 @@ data class PreferencesData(
     val lastOpened: Map<String, Long> = emptyMap(),
     /** Editor toolbar customization (order, hidden buttons, whole-bar). */
     val toolbar: ToolbarConfig = ToolbarConfig(),
+
+    // --- user-entered service settings (nothing baked into the build;
+    // sync stays off and the upload/send features stay hidden until the
+    // user fills these in). Secrets are Keystore-encrypted at rest. */
+    val syncUrl: String = "",
+    val syncDb: String = "",
+    val syncUser: String = "",
+    val syncPassword: String = "",
+    val syncDevice: String = "",
+    val attachUrl: String = "",
+    val attachKey: String = "",
+    val agentUrl: String = "",
+    val agentToken: String = "",
+    val telemetryEnabled: Boolean = false,
 )
 
 enum class ThemeMode { System, Light, Dark }
@@ -94,6 +108,40 @@ class Preferences(private val context: Context) {
         update { it[Keys.toolbarHidden] = ToolbarButton.serializeHidden(hidden) }
 
     suspend fun setToolbarVisible(value: Boolean) = update { it[Keys.toolbarVisible] = value }
+
+    // --- user-entered service settings. Secrets go through the
+    // Keystore cipher before they touch disk.
+    private val cipher: SecretCipher = KeystoreCipher()
+
+    suspend fun setSyncServer(url: String, db: String, user: String, device: String) = update {
+        it[Keys.syncUrl] = url.trim()
+        it[Keys.syncDb] = db.trim()
+        it[Keys.syncUser] = user.trim()
+        it[Keys.syncDevice] = device.trim()
+    }
+
+    suspend fun setSyncPassword(value: String) = update {
+        it[Keys.syncPassword] = if (value.isBlank()) "" else cipher.encrypt(value)
+    }
+
+    suspend fun setAttachmentUpload(url: String, key: String) = update {
+        it[Keys.attachUrl] = url.trim()
+        it[Keys.attachKey] = if (key.isBlank()) "" else cipher.encrypt(key)
+    }
+
+    suspend fun setAgentSend(url: String, token: String) = update {
+        it[Keys.agentUrl] = url.trim()
+        it[Keys.agentToken] = if (token.isBlank()) "" else cipher.encrypt(token)
+    }
+
+    suspend fun setTelemetryEnabled(value: Boolean) = update { it[Keys.telemetryEnabled] = value }
+
+    /** The sync settings are complete enough to run: every field the
+     *  sync engine needs is non-blank. Sync stays off until then. */
+    fun syncConfigured(p: PreferencesData): Boolean =
+        p.syncUrl.isNotBlank() && p.syncDb.isNotBlank() &&
+            p.syncUser.isNotBlank() && p.syncPassword.isNotBlank() &&
+            p.syncDevice.isNotBlank()
 
     /** Factory reset of the toolbar customization only (order, visibility,
      *  whole-bar switch) — everything back to the shipped defaults. */
@@ -197,6 +245,16 @@ class Preferences(private val context: Context) {
         val toolbarOrder = stringPreferencesKey("toolbar_order")
         val toolbarHidden = stringPreferencesKey("toolbar_hidden")
         val toolbarVisible = booleanPreferencesKey("toolbar_visible")
+        val syncUrl = stringPreferencesKey("sync_url")
+        val syncDb = stringPreferencesKey("sync_db")
+        val syncUser = stringPreferencesKey("sync_user")
+        val syncPassword = stringPreferencesKey("sync_password_enc")
+        val syncDevice = stringPreferencesKey("sync_device")
+        val attachUrl = stringPreferencesKey("attach_url")
+        val attachKey = stringPreferencesKey("attach_key_enc")
+        val agentUrl = stringPreferencesKey("agent_url")
+        val agentToken = stringPreferencesKey("agent_token_enc")
+        val telemetryEnabled = booleanPreferencesKey("telemetry_enabled")
     }
 
     private fun Preferences.toData(): PreferencesData {
@@ -229,6 +287,18 @@ class Preferences(private val context: Context) {
                 order = ToolbarButton.parseOrder(this[Keys.toolbarOrder]),
                 hidden = ToolbarButton.parseHidden(this[Keys.toolbarHidden]),
             ),
+            syncUrl = this[Keys.syncUrl] ?: "",
+            syncDb = this[Keys.syncDb] ?: "",
+            syncUser = this[Keys.syncUser] ?: "",
+            // Decrypt lazily-checked: a corrupt blob decrypts to blank, which
+            // just reads as "not configured" (sync off) rather than crashing.
+            syncPassword = this[Keys.syncPassword]?.let { runCatching { cipher.decrypt(it) }.getOrNull() } ?: "",
+            syncDevice = this[Keys.syncDevice] ?: "",
+            attachUrl = this[Keys.attachUrl] ?: "",
+            attachKey = this[Keys.attachKey]?.let { runCatching { cipher.decrypt(it) }.getOrNull() } ?: "",
+            agentUrl = this[Keys.agentUrl] ?: "",
+            agentToken = this[Keys.agentToken]?.let { runCatching { cipher.decrypt(it) }.getOrNull() } ?: "",
+            telemetryEnabled = this[Keys.telemetryEnabled] == true,
         )
     }
 }

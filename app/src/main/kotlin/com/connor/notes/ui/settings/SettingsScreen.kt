@@ -31,7 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.connor.notes.BuildConfig
 import com.connor.notes.NotesApp
@@ -60,8 +64,39 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit, onOpenToolbarSettings: () 
         },
     ) { padding ->
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // Connection sections first: they gate the app's core behavior
+            // (sync is off without them), so they lead the list.
+            item { ListHeader("Sync") }
             item {
-                ThemeSelector(
+                SyncServerSection(app = app, p = p)
+            }
+            item { HorizontalDivider() }
+            item { ListHeader("Attachments") }
+            item {
+                AttachmentUploadSection(app = app, p = p)
+            }
+            item { HorizontalDivider() }
+            item { ListHeader("Send to Agent") }
+            item {
+                AgentSendSection(app = app, p = p)
+            }
+            item { HorizontalDivider() }
+            item { ListHeader("Diagnostics") }
+            item {
+                ToggleRow(
+                    title = "Local diagnostics record",
+                    checked = p.telemetryEnabled,
+                    onCheck = { scope.launch { app.preferences.setTelemetryEnabled(it) } },
+                )
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("Stored on this device only") },
+                    supportingContent = { Text("Appends usage events and crash records to a file on this device only. Off by default; nothing is sent anywhere.") },
+                )
+            }
+            item { HorizontalDivider() }
+            item { ThemeSelector(
                     current = p.themeMode,
                     onSelect = { scope.launch { app.preferences.setThemeMode(it) } },
                 )
@@ -244,7 +279,7 @@ private fun ToggleRow(title: String, checked: Boolean, onCheck: (Boolean) -> Uni
     ListItem(
         headlineContent = { Text(title) },
         trailingContent = { Switch(checked = checked, onCheckedChange = onCheck) },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().clickable { onCheck(!checked) },
     )
 }
 
@@ -324,14 +359,21 @@ private fun LineSpacingRow(current: Double, onSet: (Float) -> Unit) {
 @Composable
 private fun CaptureTargetRow(current: String, onSet: (String) -> Unit) {
     var value by remember(current) { mutableStateOf(current) }
+    var focused by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Capture target")
         OutlinedTextField(
             value = value,
             onValueChange = { value = it },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-            trailingIcon = { TextButton(onClick = { if (value.isNotBlank()) onSet(value) }) { Text("Save") } },
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged {
+                    if (focused && !it.isFocused && value.isNotBlank() && value != current) onSet(value)
+                    focused = it.isFocused
+                },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { if (value.isNotBlank()) onSet(value) }),
         )
     }
 }
@@ -392,4 +434,156 @@ private fun DateOnlyHourRow(current: Int, onSet: (Int) -> Unit) {
         },
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+// --- user-entered service settings -----------------------------------------
+//
+// All fields take effect on next launch (the sync engine, the upload
+// client, and the send queue read them once per process). Secrets are
+// Keystore-encrypted before they touch disk; the fields are shown as
+// configured/not-configured, never as the stored value.
+
+/** A settings text field that commits like the system does: on IME
+ *  done, on focus loss, no explicit save button. Automation and users
+ *  both type and press back. */
+@Composable
+private fun SettingsTextField(label: String, value: String, onCommit: (String) -> Unit) {
+    var text by remember(value) { mutableStateOf(value) }
+    var focused by remember { mutableStateOf(false) }
+    val commit: () -> Unit = {
+        if (text != value) onCommit(text.trim())
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { text = it },
+        label = { Text(label) },
+        singleLine = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged {
+                if (focused && !it.isFocused) commit()
+                focused = it.isFocused
+            },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { commit() }),
+    )
+}
+
+@Composable
+private fun SyncServerSection(app: NotesApp, p: PreferencesData) {
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            if (app.preferences.syncConfigured(p)) "Sync is configured. Changes apply on next launch."
+            else "Sync is off. Fill in every field to turn it on. Changes apply on next launch.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        SettingsTextField("Server URL", p.syncUrl) { v -> scope.launch { app.preferences.setSyncServer(v, p.syncDb, p.syncUser, p.syncDevice) } }
+        SettingsTextField("Database", p.syncDb) { v -> scope.launch { app.preferences.setSyncServer(p.syncUrl, v, p.syncUser, p.syncDevice) } }
+        SettingsTextField("Username", p.syncUser) { v -> scope.launch { app.preferences.setSyncServer(p.syncUrl, p.syncDb, v, p.syncDevice) } }
+        SettingsTextField("Device name", p.syncDevice) { v -> scope.launch { app.preferences.setSyncServer(p.syncUrl, p.syncDb, p.syncUser, v) } }
+        var pw by remember(p.syncPassword.isNotEmpty()) { mutableStateOf("") }
+        var pwFocused by remember { mutableStateOf(false) }
+        OutlinedTextField(
+            value = pw,
+            onValueChange = { pw = it },
+            label = { Text(if (p.syncPassword.isEmpty()) "Password (not set)" else "Password (set — type to replace)") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged {
+                    if (pwFocused && !it.isFocused && pw.isNotEmpty()) {
+                        val v = pw
+                        scope.launch { app.preferences.setSyncPassword(v) }
+                        pw = ""
+                    }
+                    pwFocused = it.isFocused
+                },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                val v = pw
+                if (v.isNotEmpty()) scope.launch { app.preferences.setSyncPassword(v) }
+                pw = ""
+            }),
+        )
+    }
+}
+
+@Composable
+private fun AttachmentUploadSection(app: NotesApp, p: PreferencesData) {
+    val scope = rememberCoroutineScope()
+    val configured = p.attachUrl.isNotBlank() && p.attachKey.isNotEmpty()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            if (configured) "Attach image uploads to the configured endpoint. Changes apply on next launch."
+            else "Attach image is off until an upload endpoint and key are set here.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        SettingsTextField("Upload endpoint URL", p.attachUrl) { v -> scope.launch { app.preferences.setAttachmentUpload(v, p.attachKey) } }
+        var key by remember(p.attachKey.isNotEmpty()) { mutableStateOf("") }
+        var keyFocused by remember { mutableStateOf(false) }
+        OutlinedTextField(
+            value = key,
+            onValueChange = { key = it },
+            label = { Text(if (p.attachKey.isEmpty()) "Upload key (not set)" else "Upload key (set — type to replace)") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged {
+                    if (keyFocused && !it.isFocused && key.isNotEmpty()) {
+                        val v = key
+                        scope.launch { app.preferences.setAttachmentUpload(p.attachUrl, v) }
+                        key = ""
+                    }
+                    keyFocused = it.isFocused
+                },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                val v = key
+                if (v.isNotEmpty()) scope.launch { app.preferences.setAttachmentUpload(p.attachUrl, v) }
+                key = ""
+            }),
+        )
+    }
+}
+
+@Composable
+private fun AgentSendSection(app: NotesApp, p: PreferencesData) {
+    val scope = rememberCoroutineScope()
+    val configured = p.agentUrl.isNotBlank() && p.agentToken.isNotEmpty()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text(
+            if (configured) "Send to Agent posts to the configured endpoint. Changes apply on next launch."
+            else "Send to Agent is off until an endpoint URL and token are set here.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        SettingsTextField("Agent endpoint URL", p.agentUrl) { v -> scope.launch { app.preferences.setAgentSend(v, p.agentToken) } }
+        var token by remember(p.agentToken.isNotEmpty()) { mutableStateOf("") }
+        var tokenFocused by remember { mutableStateOf(false) }
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it },
+            label = { Text(if (p.agentToken.isEmpty()) "Agent token (not set)" else "Agent token (set — type to replace)") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .onFocusChanged {
+                    if (tokenFocused && !it.isFocused && token.isNotEmpty()) {
+                        val v = token
+                        scope.launch { app.preferences.setAgentSend(p.agentUrl, v) }
+                        token = ""
+                    }
+                    tokenFocused = it.isFocused
+                },
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = {
+                val v = token
+                if (v.isNotEmpty()) scope.launch { app.preferences.setAgentSend(p.agentUrl, v) }
+                token = ""
+            }),
+        )
+    }
 }

@@ -45,9 +45,11 @@ class NotesApp : Application() {
     lateinit var notesTree: com.connor.notes.sync.NotesTree
         private set
 
-    /** The CouchDB sync engine. Created eagerly; starts its longpoll loop on
-     *  first foreground. Null in unit tests and when the e2e sync opt-out
-     *  marker is present (see [SyncOptOut]). */
+    /** The CouchDB sync engine. Created eagerly once the user-entered
+     *  sync settings are complete; starts its longpoll loop on first
+     *  foreground. Null in unit tests, when the e2e sync opt-out marker
+     *  is present (see [SyncOptOut]), and while sync is unconfigured —
+     *  sync stays off until the user fills in Settings. */
     var sync: CouchSync? = null
         private set
 
@@ -106,27 +108,49 @@ class NotesApp : Application() {
         )
         notesTree.loadAsync()
 
-        // Telemetry + crash capture first, so even an early crash is logged.
+        // Telemetry + crash capture first, so even an early crash is
+        // recorded (the record is a local file, written only when the
+        // user's telemetry toggle is on; default off).
         Telemetry.init(this)
-        Telemetry.flushPendingCrash()
         Telemetry.event("app_open")
         installCrashHandler()
 
         if (SyncOptOut.optedOut(filesDir)) {
             // E2E opt-out (see SyncOptOut): never create the sync engine, so
-            // seeded test notes cannot reach the production CouchDB database.
-            // Everything else (notes dir, quick actions) stays live for the UI
-            // tests. sync stays null; Safe-call readers (FileDataSource,
-            // SyncWorker) no-op on it.
+            // seeded test notes cannot reach a real sync database. Everything
+            // else (notes dir, quick actions) stays live for the UI tests.
+            // sync stays null; Safe-call readers (FileDataSource, SyncWorker)
+            // no-op on it.
             Log.i(TAG, "sync disabled by e2e opt-out marker")
         } else {
+            // Telemetry tracks the user's toggle (default off; local file
+            // only). Loaded here, kept current on changes; while it is on,
+            // abnormal process deaths found in the system's exit history
+            // are recorded too.
+            scope.launch {
+                Telemetry.enabled = preferences.load().telemetryEnabled
+                preferences.flow.collect {
+                    Telemetry.enabled = it.telemetryEnabled
+                    if (it.telemetryEnabled) {
+                        runCatching { com.connor.notes.telemetry.ProcessExitReporter.reportNew(this@NotesApp) }
+                    }
+                }
+            }
             // E2E hold marker (e2e builds only): the engine starts but pulls
             // nothing until the scenario releases it. See SyncHold.
             if (BuildConfig.E2E && com.connor.notes.sync.SyncHold.markerPresent(filesDir)) {
                 com.connor.notes.sync.SyncHold.engage()
             }
             scope.launch {
-                val s = createSyncWithRetry()
+                // Sync stays off until the user-entered settings are
+                // complete. When they are, the engine is created once per
+                // process (changing settings takes effect on next launch).
+                val p = preferences.load()
+                if (!preferences.syncConfigured(p)) {
+                    Log.i(TAG, "sync not configured; staying off")
+                    return@launch
+                }
+                val s = createSyncWithRetry(p)
                 sync = s
                 _syncReady.value = true
                 s.start()
@@ -162,11 +186,20 @@ class NotesApp : Application() {
      *  an engine that would never exist — until the process happened to be
      *  restarted. Retrying keeps the kick deterministic: the bootstrap
      *  runs as soon as the transient clears. */
-    private suspend fun createSyncWithRetry(): CouchSync {
+    private suspend fun createSyncWithRetry(p: com.connor.notes.data.PreferencesData): CouchSync {
         var failures = 0
         while (true) {
             try {
-                return CouchSync.create(notesDir, CouchSyncConfig.default)
+                return CouchSync.create(
+                    notesDir,
+                    CouchSyncConfig(
+                        url = p.syncUrl,
+                        db = p.syncDb,
+                        user = p.syncUser,
+                        password = p.syncPassword,
+                        device = p.syncDevice,
+                    ),
+                )
             } catch (e: Exception) {
                 failures++
                 Log.e(TAG, "Failed to create CouchSync (attempt $failures); retrying", e)
@@ -178,10 +211,9 @@ class NotesApp : Application() {
         }
     }
 
-    /** Capture every uncaught exception, ship the stack trace to the telemetry
-     *  DB, then defer to the platform's default handler (which terminates the
-     *  process). The report is persisted locally first so it survives even if
-     *  the network call fails mid-crash. */
+    /** Capture every uncaught exception into the local telemetry record
+     *  (written only when the telemetry toggle is on), then defer to the
+     *  platform's default handler (which terminates the process). */
     private fun installCrashHandler() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->

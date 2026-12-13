@@ -18,6 +18,7 @@
 # paths. Production `notes` is never touched. The e2e_no_sync marker is
 # deliberately NOT created: this scenario is ABOUT sync.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+trap notes_e2e_couch_down EXIT
 
 # Debug aid: lib.sh runs set -euo pipefail, which turns any unprotected
 # failing command into a silent exit. Keep the ERR trap (with -E so it fires
@@ -27,10 +28,6 @@ trap 'rc=$?; echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND rc=$rc" >&2; adb_e
 
 PKG="${E2E_PKG:-com.connor.notes}"
 FORGE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-COUCH_BASE="https://db.example.com/notes-e2e"
-export COUCH_PASS
-COUCH_PASS=$(sops -d --extract '["couchdb"]["adminPassword"]' "$FORGE_ROOT/secrets.yaml" 2>/dev/null) \
-    || { echo "e2e: FAIL — cannot decrypt couchdb/adminPassword" >&2; exit 1; }
 
 TOMB=zz-tomb
 RACE=zz-race
@@ -50,10 +47,10 @@ race body original
 
 couch() { # METHOD PATH [JSON_BODY] -> stdout body, rc via $? (2 = 404)
     local method="$1" path="$2" body="${3:-}"
-    python3 - "$COUCH_BASE" "$COUCH_PASS" "$method" "$path" "$body" <<'PY'
+    python3 - "$NOTES_E2E_COUCH_BASE" "$NOTES_E2E_PASS" "$NOTES_E2E_USER" "$method" "$path" "$body" <<'PY'
 import base64, sys, urllib.request, urllib.error
-base, password, method, path, body = sys.argv[1:6]
-auth = "Basic " + base64.b64encode(f"connor:{password}".encode()).decode()
+base, password, user, method, path, body = sys.argv[1:7]
+auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 req = urllib.request.Request(base + path, method=method,
                              headers={"Authorization": auth,
                                       "Content-Type": "application/json",
@@ -360,22 +357,13 @@ app_reset() { # fresh app + fresh scratch DB + seed
     adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
     adb_e shell pm clear "$PKG" >/dev/null
     adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    notes_e2e_couch_up
     reset_couch
 }
 
 launch_home() {
     local i
-    for i in 1 2 3; do
-        dismiss_keyguard
-        dismiss_system_anr
-        adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-        e2e_launch "$PKG"
-        if e2e_wait_text "New note" 25; then
-            dismiss_system_anr
-            return 0
-        fi
-        dismiss_system_anr
-    done
+e2e_sync_setup_and_relaunch notes-e2e
     echo "e2e: FAIL — notes home never appeared" >&2
     exit 1
 }

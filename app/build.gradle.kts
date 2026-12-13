@@ -7,19 +7,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// Version is read from version.properties (gitignored, bumped by
-// scripts/bin/android-release) so release bumps don't dirty the tracked
-// build.gradle.kts. See configs/agents/skills/android-build-files.
+// Version is read from version.properties (gitignored, bumped by the
+// release tooling) so release bumps don't dirty the tracked
+// build.gradle.kts.
 val versionProps = Properties().apply {
     val f = rootProject.file("version.properties")
     if (f.isFile) f.inputStream().use { load(it) }
 }
-
-
-apply(from = rootProject.file("../forge-secrets.gradle"))
-
-fun forgeSecret(property: String, extract: String): String =
-    (extra["forgeSecretLiteral"] as groovy.lang.Closure<*>).call(property, extract) as String
 
 
 android {
@@ -35,65 +29,24 @@ android {
         versionName = versionProps.getProperty("versionName") ?: "1.0"
         vectorDrawables { useSupportLibrary = true }
 
-        // CouchDB sync credentials — same `notes` database as the the desktop sync daemon
-        // daemon. Password is sops couchdb/adminPassword, baked in at build time.
-        buildConfigField("String", "COUCH_URL", "\"https://db.example.com\"")
-        // e2e builds (-Papp.e2e=true, set by scripts/android-e2e) point at the
-        // scratch `notes-e2e` database so scenarios can exercise real sync
-        // without touching production notes; -Papp.couchDb overrides. The
-        // release/default build stays on "notes". The same flag gates the
-        // debug-only test hooks + scroll trace (BuildConfig.E2E and the src/debug
-        // manifest's enabled placeholders: the insert-driver service, the
-        // agenda pass and the sync gate receivers): the phone-shipped build
-        // type IS the debug type, so "debug" alone doesn't keep e2e
-        // machinery out of the APK.
+        // All server settings (sync, attachment upload, send-to-agent) are
+        // user-entered on device and Keystore-encrypted at rest; sync stays
+        // off and both features stay hidden until the user fills them in.
+        // Nothing is baked into the build.
+        // E2E builds (-Papp.e2e=true, set by scripts/android-e2e) carry the
+        // debug-only test hooks + scroll trace (BuildConfig.E2E and the
+        // src/debug manifest's enabled placeholders: the insert-driver
+        // service, the agenda pass and the sync gate receivers): the
+        // phone-shipped build type IS the debug type, so "debug" alone
+        // doesn't keep e2e machinery out of the APK.
         val e2eBuild = providers.gradleProperty("app.e2e").isPresent
-        val couchDb = providers.gradleProperty("app.couchDb")
-            .orElse(providers.gradleProperty("app.e2e").map { "notes-e2e" })
-            .getOrElse("notes")
         buildConfigField("boolean", "E2E", "$e2eBuild")
         manifestPlaceholders["e2eInsertDriverEnabled"] = "$e2eBuild"
         manifestPlaceholders["e2eAgendaTestEnabled"] = "$e2eBuild"
-        buildConfigField("String", "COUCH_DB", "\"$couchDb\"")
-        buildConfigField("String", "COUCH_USER", "\"connor\"")
-        buildConfigField(
-            "String",
-            "COUCH_PASSWORD",
-            forgeSecret("couchPassword", """["couchdb"]["adminPassword"]""")
-        )
-        buildConfigField("String", "COUCH_DEVICE", "\"phone-1\"")
-        // S2 attachment uploads (editor "attach image" → files.example.com).
-        // ATTACH_KEY is the API master key (sops api/serverKey), not the
-        // low-privilege s2 token. The server names the file
-        // <yymmdd>-<slug>.<32-hex-token>.<ext> at the s2 root — the URL's
-        // token is the only secret on the file itself (no auth on s2).
-        buildConfigField(
-            "String",
-            "ATTACH_URL",
-            "\"https://the configured upload endpoint\""
-        )
-        buildConfigField(
-            "String",
-            "ATTACH_KEY",
-            forgeSecret("apiServerKey", """["api"]["serverKey"]""")
-        )
-        // Send to Agent (snowflake button): POST to the configured agent endpoint on the api
-        // app, dedicated low-privilege token (sops api/agentSendToken),
-        // same pattern as the example voice token in the proxy app.
-        buildConfigField(
-            "String",
-            "AGENT_SEND_URL",
-            "\"https://agent.example.com\""
-        )
-        buildConfigField(
-            "String",
-            "AGENT_SEND_TOKEN",
-            forgeSecret("agentSendToken", """["api"]["agentSendToken"]""")
-        )
-        // Content hash of the app source, passed by scripts/android-release as
-        // -Papp.sourceHash. Baked into the APK so the release script can verify
-        // the built APK matches the source it was invoked against (see
-        // read_apk_source_hash). Defaults to "dev" for normal local builds.
+        // Content hash of the app source, passed by the release tooling as
+        // -Papp.sourceHash. Baked into the APK so the release script can
+        // verify the built APK matches the source it was invoked against.
+        // Defaults to "dev" for normal local builds.
         buildConfigField(
             "String",
             "SOURCE_HASH",

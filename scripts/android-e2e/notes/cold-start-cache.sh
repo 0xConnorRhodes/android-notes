@@ -38,6 +38,7 @@
 # Both fold postures, status bar legibility on every screenshot, the app pid
 # watched across each release (no crash, no restart), FATAL/ANR grepped.
 . "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+trap notes_e2e_couch_down EXIT
 
 # Debug aid (zombie-tombstone.sh): lib.sh runs set -euo pipefail, which turns
 # an unprotected failing command into a silent exit. Name the line instead.
@@ -46,10 +47,6 @@ trap 'rc=$?; echo "e2e: ERR at line=$LINENO cmd=$BASH_COMMAND rc=$rc" >&2' ERR
 
 PKG="${E2E_PKG:-com.connor.notes}"
 FORGE_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)
-COUCH_BASE="https://db.example.com/notes-e2e"
-export COUCH_PASS
-COUCH_PASS=$(sops -d --extract '["couchdb"]["adminPassword"]' "$FORGE_ROOT/secrets.yaml" 2>/dev/null) \
-    || { echo "e2e: FAIL — cannot decrypt couchdb/adminPassword" >&2; exit 1; }
 
 DIR=zzcold
 A=csalpha
@@ -130,10 +127,10 @@ filler() { printf '#+title: cs%02d\n* filler %02d\nFILLER-%02d\n' "$1" "$1" "$1"
 
 couch() { # METHOD PATH [JSON_BODY] -> stdout body, rc via $? (2 = 404)
     local method="$1" path="$2" body="${3:-}"
-    python3 - "$COUCH_BASE" "$COUCH_PASS" "$method" "$path" "$body" <<'PY'
+    python3 - "$NOTES_E2E_COUCH_BASE" "$NOTES_E2E_PASS" "$NOTES_E2E_USER" "$method" "$path" "$body" <<'PY'
 import base64, sys, urllib.request, urllib.error
-base, password, method, path, body = sys.argv[1:6]
-auth = "Basic " + base64.b64encode(f"connor:{password}".encode()).decode()
+base, password, user, method, path, body = sys.argv[1:7]
+auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
 req = urllib.request.Request(base + path, method=method,
                              headers={"Authorization": auth,
                                       "Content-Type": "application/json",
@@ -401,6 +398,7 @@ run_flow() { # TAG
     adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
     adb_e shell pm clear "$PKG" >/dev/null
     adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    notes_e2e_couch_up
     reset_couch
     seed_note zzcs-top cstop.org "$TOP"
     seed_note zzcs-alpha "$DIR/$A.org" "$ALPHA_CACHED"
@@ -411,14 +409,7 @@ run_flow() { # TAG
 
     # The first launch after pm clear is slow on a cold pooled AVD (back-nav
     # sees >25s): retry instead of failing.
-    for i in 1 2 3; do
-        dismiss_keyguard
-        dismiss_system_anr
-        adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
-        e2e_launch "$PKG"
-        if e2e_wait_text "New note" 40; then break; fi
-        dismiss_system_anr
-    done
+e2e_sync_setup_and_relaunch notes-e2e
     e2e_wait_text "New note" 10
     e2e_dismiss_cling || true
     dismiss_system_anr

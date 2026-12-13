@@ -1310,3 +1310,225 @@ e2e_device_session_end() {
     adb_e shell settings put system accelerometer_rotation "${_E2E_DEV_AUTOROT:-1}" >/dev/null 2>&1 || true
     _E2E_DEV_PKG=""
 }
+
+# --- notes: throwaway CouchDB + on-device sync settings --------------------
+#
+# The sync settings are user-entered on device (nothing is baked into the
+# build), so the sync scenarios run a local throwaway CouchDB in a
+# container, reverse-forward a TCP port to the device, and drive the
+# Settings UI once per fresh install. The app talks to the container at
+# http://127.0.0.1:$NOTES_E2E_PORT through the adb reverse (cleartext to
+# loopback is permitted in debug builds only; see app/src/debug/res/xml/
+# e2e_cleartext.xml).
+
+NOTES_E2E_CDB="${NOTES_E2E_CDB:-couchdb-notes-e2e}"
+NOTES_E2E_PORT="${NOTES_E2E_PORT:-15984}"
+NOTES_E2E_USER=connor
+NOTES_E2E_PASS=e2e-notes-sync-pw
+NOTES_E2E_BASE="http://127.0.0.1:$NOTES_E2E_PORT"
+# The device-side URL the app's Server URL setting gets (loopback through
+# the adb reverse).
+NOTES_E2E_DEVICE_URL="$NOTES_E2E_BASE"
+# The user-entered device name the configure helper types.
+NOTES_E2E_DEVICE_NAME=e2e-device
+# The scratch database name inside the throwaway server, and the
+# doc-scoped base every scenario helper talks to.
+NOTES_E2E_DB="notes-e2e"
+NOTES_E2E_COUCH_BASE="$NOTES_E2E_BASE/$NOTES_E2E_DB"
+
+notes_e2e_couch_at() { # BASE METHOD PATH [JSON_BODY] -> stdout; rc 2 = 404
+    local base="$1" method="$2" path="$3" body="${4:-}"
+    python3 - "$base" "$NOTES_E2E_PASS" "$NOTES_E2E_USER" "$method" "$path" "$body" <<'PY'
+import base64, sys, urllib.request, urllib.error
+base, password, user, method, path, body = sys.argv[1:7]
+auth = "Basic " + base64.b64encode(f"{user}:{password}".encode()).decode()
+req = urllib.request.Request(base + path, method=method,
+                             headers={"Authorization": auth,
+                                      "Content-Type": "application/json",
+                                      "User-Agent": "notes-e2e-lib/1"},
+                             data=(body.encode() if body else None))
+try:
+    with urllib.request.urlopen(req, timeout=30) as r:
+        print(r.read().decode())
+except urllib.error.HTTPError as e:
+    if e.code == 404:
+        sys.exit(2)
+    print(e.read().decode(), file=sys.stderr)
+    sys.exit(1)
+PY
+}
+
+notes_e2e_couch() { # METHOD PATH [JSON_BODY] — doc-scoped to the scratch DB
+    notes_e2e_couch_at "$NOTES_E2E_COUCH_BASE" "$@"
+}
+
+notes_e2e_couch_up() { # [DB_NAME] — container up + adb reverse + DB + view
+    local db="${1:-$NOTES_E2E_DB}"
+    podman rm -f "$NOTES_E2E_CDB" >/dev/null 2>&1 || true
+    podman run -d --name "$NOTES_E2E_CDB" --userns=keep-id \
+        -p "127.0.0.1:$NOTES_E2E_PORT:5984" \
+        -e COUCHDB_USER="$NOTES_E2E_USER" -e COUCHDB_PASSWORD="$NOTES_E2E_PASS" \
+        docker.io/library/couchdb:3 >/dev/null \
+        || { echo "e2e: FAIL — couchdb container did not start" >&2; exit 1; }
+    local i
+    for i in $(seq 1 30); do
+        notes_e2e_couch_at "$NOTES_E2E_BASE" GET "/" 2>/dev/null | grep -q couchdb && break
+        [ "$i" = 30 ] && { echo "e2e: FAIL — couchdb never came up" >&2; exit 1; }
+        sleep 2
+    done
+    adb_e reverse "tcp:$NOTES_E2E_PORT" "tcp:$NOTES_E2E_PORT" >/dev/null
+    notes_e2e_couch_at "$NOTES_E2E_BASE/$db" PUT "" >/dev/null
+    notes_e2e_couch_at "$NOTES_E2E_BASE/$db" PUT "/_design/notes" \
+        '{"views":{"by_path":{"map":"function(doc) { if (doc.type === \"note\") emit(doc.path, {_id: doc._id}); }"}}}' >/dev/null 2>&1 || true
+}
+
+notes_e2e_couch_down() {
+    adb_e reverse --remove "tcp:$NOTES_E2E_PORT" >/dev/null 2>&1 || true
+    podman logs "$NOTES_E2E_CDB" > "$E2E_OUT/couchdb.log" 2>&1 || true
+    podman rm -f "$NOTES_E2E_CDB" >/dev/null 2>&1 || true
+}
+
+# Drive the Settings UI: the sync/upload/send fields commit on IME
+# done / focus loss; _e2e_type_field walks to the field, types, and
+# verifies the commit in the app's DataStore.
+_e2e_type_field() { # LABEL VALUE — tap label, type, back; the field
+# commits on IME done / focus loss (no save button to chase).
+    local i found=1 down=0
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+        if e2e_text_on_screen "$1"; then
+            found=0
+            break
+        fi
+        # Ping-pong: alternate small down- and up-steps. A one-direction
+        # walk overshoots between the gesture and the dump check; the
+        # alternation guarantees the field crosses the viewport again.
+        if [ $down = 0 ]; then
+            adb_e shell input swipe 540 1550 540 1100 600 >/dev/null 2>&1 || true
+            down=1
+        else
+            adb_e shell input swipe 540 1100 540 1550 600 >/dev/null 2>&1 || true
+            down=0
+        fi
+        sleep 1.5
+    done
+    [ "$found" = 0 ] || { echo "e2e: FAIL — field '$1' never scrolled into view" >&2; exit 1; }
+    e2e_tap_text_substring "$1"
+    sleep 1
+    # Clear any value left by an earlier run first: typed text appends
+    # to whatever the field holds (settings persist across runs, the
+    # scenario may not start from a fresh install).
+    adb_e shell input keyevent 123   # MOVE_END
+    for _ in $(seq 1 60); do adb_e shell input keyevent 67; done  # DEL
+    adb_e shell input text "$2"
+    sleep 1
+    # ENTER fires the field's Done action, which is what commits it;
+    # BACK alone would only close the IME and leave the commit to
+    # focus-loss, which never fires before the force-stop.
+    adb_e shell input keyevent 66
+    sleep 1
+    adb_e shell input keyevent KEYCODE_BACK
+    sleep 1
+    # Verify the commit landed in the prefs store: a secret field clears
+    # its text on commit (the label flips to "set"), so the UI dump can
+    # never show the value; the DataStore file gaining the key is the
+    # observable. Wait for the async commit to flush, then re-verify.
+    local try key
+    case "$1" in
+        "Server URL") key=sync_url ;;
+        "Database") key=sync_db ;;
+        "Username") key=sync_user ;;
+        "Device name") key=sync_device ;;
+        "Password") key=sync_password_enc ;;
+        "Upload endpoint URL") key=attach_url ;;
+        "Upload key") key=attach_key_enc ;;
+        "Agent endpoint URL") key=agent_url ;;
+        "Agent token") key=agent_token_enc ;;
+        *) echo "e2e: FAIL — no prefs key mapped for field '$1'" >&2; exit 1 ;;
+    esac
+    for try in 1 2 3 4 5 6 7 8; do
+        sleep 1
+        if adb_e shell "run-as $PKG cat files/datastore/notes_prefs.preferences_pb 2>/dev/null" \
+            | grep -qF -- "$key"; then
+            return 0
+        fi
+    done
+    echo "e2e: FAIL — field '$1' never stored a value ($key missing from the prefs store)" >&2
+    exit 1
+}
+
+e2e_configure_sync() { # DB_NAME — full sync settings through the UI
+    e2e_scroll_to_text "Server URL" 12 || { echo "e2e: FAIL — sync section never appeared" >&2; exit 1; }
+    _e2e_type_field "Server URL" "$NOTES_E2E_DEVICE_URL"
+    _e2e_type_field "Database" "$1"
+    _e2e_type_field "Username" "$NOTES_E2E_USER"
+    _e2e_type_field "Device name" "$NOTES_E2E_DEVICE_NAME"
+    _e2e_type_field "Password (not set)" "$NOTES_E2E_PASS"
+}
+
+e2e_set_telemetry() { # on|off — the Local diagnostics record toggle
+    e2e_scroll_to_text "Local diagnostics record" 12 || return 1
+    e2e_tap_text "Local diagnostics record"
+    sleep 1
+}
+
+e2e_telemetry_dump() { # OUTFILE — the local diagnostics record, if any
+    adb_e shell "run-as $PKG sh -c 'cat files/telemetry/events.jsonl 2>/dev/null'" > "$1" 2>/dev/null || true
+}
+
+# Launch once, walk the overflow menu into Settings, enter the sync
+# settings through the UI, then stop the app so the next launch picks
+# them up (the sync engine reads its settings once per process). Guard
+# helpers the scenarios define locally (keyguard/ANR dismissal) are
+# optional: use them when present.
+e2e_sync_setup_and_relaunch() { # DB_NAME
+    local db="$1" i
+    declare -F dismiss_keyguard >/dev/null && dismiss_keyguard
+    for i in 1 2 3 4; do
+        adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+        e2e_launch "$PKG"
+        if e2e_wait_text "New note" 40; then break; fi
+        declare -F dismiss_system_anr >/dev/null && dismiss_system_anr
+    done
+    e2e_wait_text "New note" 10
+    e2e_dismiss_cling || true
+    declare -F dismiss_system_anr >/dev/null && dismiss_system_anr
+    e2e_tap_text "Menu"
+    e2e_tap_text "Settings"
+    e2e_wait_text "Theme" 10 || { echo "e2e: FAIL — Settings never opened" >&2; exit 1; }
+    # A leftover open IME shrinks the visible frame the scroll checks
+    # against; drop it before walking the list.
+    if adb_e shell dumpsys input_method 2>/dev/null | grep -q 'mInputShown=true'; then
+        adb_e shell input keyevent KEYCODE_BACK >/dev/null 2>&1 || true
+        sleep 1
+    fi
+    # The Sync section sits mid-list. Fast flings coast unpredictably
+    # (they overshoot between dumps or don't register at all), so scroll
+    # in small, slow, center steps and stop at the bottom; then walk UP
+    # the same way to the Sync section.
+    local i
+    for i in $(seq 1 20); do
+        e2e_text_on_screen "Reset preferences" && break
+        adb_e shell input swipe 540 1550 540 950 500 >/dev/null 2>&1 || true
+        sleep 0.8
+    done
+    for i in $(seq 1 16); do
+        e2e_text_on_screen "Sync is off" && break
+        adb_e shell input swipe 540 1050 540 1500 500 >/dev/null 2>&1 || true
+        sleep 0.8
+    done
+    e2e_text_on_screen "Sync is off" || { echo "e2e: FAIL — the sync settings section never appeared" >&2; exit 1; }
+    e2e_configure_sync "$db"
+    if [ "${NOTES_E2E_TELEMETRY:-}" = on ]; then
+        e2e_set_telemetry on || { echo "e2e: FAIL — the diagnostics toggle never appeared" >&2; exit 1; }
+    fi
+    # Final relaunch: the sync engine reads its settings once per process,
+    # so the configured app only syncs from this launch on.
+    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+    sleep 1
+    declare -F dismiss_keyguard >/dev/null && dismiss_keyguard
+    for i in 1 2 3 4; do
+        e2e_launch "$PKG"
+        if e2e_wait_text "New note" 40; then break; fi
+        declare -F dismiss_system_anr >/dev/null && dismiss_system_anr
+    done
+}

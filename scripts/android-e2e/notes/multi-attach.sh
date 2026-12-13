@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # notes multi-attach - the editor's Attach image button opens the system
 # photo picker in MULTI-select: pick two seeded images, confirm with
-# Add (2), and both upload to S2 and land in the note as [[url]] links,
-# one after the other, through the same path a single attach uses.
+# Add (2), and both upload through the configured endpoint and land in
+# the note as [[url]] links, one after the other, through the same path a single attach uses.
 # A second leg reopens the picker and backs out: nothing new attaches.
 #
 # lib.sh runs scenarios under set -euo pipefail, so every command
@@ -22,6 +22,75 @@ fail() { # NAME MSG
 
 e2e_disable_app_sync "$PKG"
 adb_e logcat -c 2>/dev/null || true
+
+# --- local upload endpoint --------------------------------------------------
+# Attach image is hidden until an upload endpoint + key are configured.
+# A throwaway HTTP receiver on the host (port 15986, reached from the
+# device through the adb reverse) answers every POST with a synthetic
+# https image URL; the scenario enters it in Settings once.
+ATTACH_PORT=15986
+ATTACH_HIT_LIST="$E2E_OUT/attach-receiver-requests.txt"
+: > "$ATTACH_HIT_LIST"
+
+attach_receiver_up() {
+    adb_e reverse "tcp:$ATTACH_PORT" "tcp:$ATTACH_PORT" >/dev/null
+    python3 - "$ATTACH_PORT" "$ATTACH_HIT_LIST" <<'PY' &
+import sys, threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port, log = int(sys.argv[1]), sys.argv[2]
+counter = {"n": 0}
+lock = threading.Lock()
+
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(n) if n else b""
+        with lock:
+            counter["n"] += 1
+            i = counter["n"]
+        with open(log, "ab") as f:
+            f.write(f"--- request {i} ({n} bytes) ---\n".encode())
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(f'"https://files.example.com/e2e-attach-{i}.png"'.encode())
+    def log_message(self, *a):
+        pass
+
+HTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+    RECEIVER_PID=$!
+}
+
+attach_receiver_down() {
+    adb_e reverse --remove "tcp:$ATTACH_PORT" >/dev/null 2>&1 || true
+    [ -n "${RECEIVER_PID:-}" ] && kill "$RECEIVER_PID" 2>/dev/null || true
+}
+trap attach_receiver_down EXIT
+
+ATTACH_DEVICE_URL="http://127.0.0.1:$ATTACH_PORT/upload"
+
+configure_attach() {
+    local i
+    adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    for i in 1 2 3; do
+        adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+        e2e_launch "$PKG"
+        e2e_wait_text "New note" 40 && break
+    done
+    e2e_wait_text "New note" 10
+    e2e_dismiss_cling || true
+    e2e_tap_text "Menu"
+    e2e_tap_text "Settings"
+    e2e_wait_text "Sync is off" 10 || fail "config" "settings never opened"
+    # The connection sections lead the Settings list; the section
+    # header is stable across configured/not-configured states.
+    # The connection sections lead the Settings list. The fields commit
+    # on Done (ENTER); _e2e_type_field walks, types, and verifies.
+    _e2e_type_field "Upload endpoint URL" "$ATTACH_DEVICE_URL"
+    _e2e_type_field "Upload key" "e2e-attach-key"
+    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+    sleep 1
+}
 
 # ---------------------------------------------------------------- helpers
 notes_display() {
@@ -97,6 +166,9 @@ wait_links() { # N — poll until the note on disk holds at least N image links
         [ "$n" -ge "$want" ] && return 0
         sleep 2
     done
+    e2e_dump > "$E2E_OUT/fail-links-$want.xml" 2>/dev/null || true
+    e2e_screenshot "fail-links-$want" >/dev/null 2>&1 || true
+    adb_e shell "run-as $PKG sh -c 'ls -la files/agent_send files/cache 2>/dev/null'" > "$E2E_OUT/fail-links-dirs.txt" 2>&1 || true
     fail "links-$want" "note holds $n image link(s), expected $want"
 }
 
@@ -127,12 +199,21 @@ seed_images() {
     for i in $(seq 1 15); do
         n="$(adb_e shell content query --uri content://media/external/images/media --projection _display_name 2>/dev/null | { grep -o 'ma-[a-z]*\.jpg' || true; } | sort -u | wc -l)"
         [ "$n" = 2 ] && break
+        # The legacy MEDIA_SCANNER_SCAN_FILE broadcast inserts rows stuck
+        # is_pending=1 on API 35 (invisible to the photo picker forever);
+        # the content-provider scan_file call is the working scan path.
         for f in ma-red.jpg ma-blue.jpg; do
-            adb_e shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Pictures/$f" >/dev/null 2>&1 || true
+            adb_e shell content call --uri content://media/ --method scan_file \
+                --arg "/sdcard/Pictures/$f" >/dev/null 2>&1 || true
         done
         sleep 2
     done
     [ "$n" = 2 ] || fail "mediastore" "media store never indexed both seeded images (saw $n)"
+    for f in ma-red.jpg ma-blue.jpg; do
+        adb_e shell content call --uri content://media/ --method scan_file \
+            --arg "/sdcard/Pictures/$f" >/dev/null 2>&1 || true
+    done
+    sleep 1
 }
 open_editor() {
     adb_e shell am force-stop "$PKG" 2>/dev/null || true
@@ -227,11 +308,17 @@ open_picker() {
     if ! adb_e shell dumpsys activity activities 2>/dev/null | grep -qi "photopicker"; then
         fail "picker-open" "photo picker did not open"
     fi
+    # The picker can open on the Albums tab (it remembers the last tab);
+    # the grid of photo cells only exists on the Photos tab.
+    e2e_tap_text "Photos" >/dev/null 2>&1 || true
+    sleep 2
 }
 
 # ---------------------------------------------------------------- the pass
 seed_note
 seed_images
+attach_receiver_up
+configure_attach
 open_editor
 
 # Leg 1: pick two, both attach.

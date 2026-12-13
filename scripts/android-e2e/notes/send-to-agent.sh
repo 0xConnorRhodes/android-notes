@@ -42,6 +42,71 @@ PKG="${E2E_PKG:-com.connor.notes}"
 e2e_disable_app_sync "$PKG"
 NAME=zzsendagent
 
+# --- local agent endpoint -------------------------------------------------
+# The send feature reads its endpoint URL + token from Settings and is
+# hidden until both are set. This scenario runs a throwaway HTTP receiver
+# on the host (agent port 15985, reached from the device through the same
+# adb reverse trick as the sync scenarios' CouchDB), enters it in
+# Settings once, and asserts real delivery at the end.
+AGENT_PORT=15985
+AGENT_HIT_LIST="$E2E_OUT/agent-receiver-requests.txt"
+: > "$AGENT_HIT_LIST"
+
+agent_receiver_up() {
+    adb_e reverse "tcp:$AGENT_PORT" "tcp:$AGENT_PORT" >/dev/null
+    python3 - "$AGENT_PORT" "$AGENT_HIT_LIST" <<'PY' &
+import sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+port, log = int(sys.argv[1]), sys.argv[2]
+
+class H(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(n) if n else b""
+        with open(log, "ab") as f:
+            f.write(b"--- request ---\n")
+            f.write(body[:4000] + b"\n")
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'"ok"')
+    def log_message(self, *a):
+        pass
+
+HTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+    RECEIVER_PID=$!
+}
+
+agent_receiver_down() {
+    adb_e reverse --remove "tcp:$AGENT_PORT" >/dev/null 2>&1 || true
+    [ -n "${RECEIVER_PID:-}" ] && kill "$RECEIVER_PID" 2>/dev/null || true
+}
+trap agent_receiver_down EXIT
+
+AGENT_DEVICE_URL="http://127.0.0.1:$AGENT_PORT/send"
+AGENT_TEST_TOKEN=e2e-agent-token
+
+configure_agent() {
+    adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+    adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+    for i in 1 2 3; do
+        adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+        e2e_launch "$PKG"
+        e2e_wait_text "New note" 40 && break
+    done
+    e2e_wait_text "New note" 10
+    e2e_dismiss_cling || true
+    e2e_tap_text "Menu"
+    e2e_tap_text "Settings"
+    e2e_wait_text "Sync is off" 10 || fail "settings never opened"
+    # The connection sections lead the Settings list. The fields commit
+    # on Done (ENTER); _e2e_type_field walks, types, and verifies.
+    _e2e_type_field "Agent endpoint URL" "$AGENT_DEVICE_URL"
+    _e2e_type_field "Agent token" "$AGENT_TEST_TOKEN"
+    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+    sleep 1
+}
+
 fail() { echo "e2e: $1" >&2; exit 1; }
 
 posture() { adb_e shell cmd device_state print-state 2>/dev/null | head -1 | tr -dc '0-9'; }
@@ -409,6 +474,15 @@ else:
     echo "notes send-to-agent [$label]: OK"
 }
 
+# Fresh install per run: a previous run's stored endpoint would
+# otherwise be typed-over (typed text appends to the field's value).
+adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+adb_e shell pm clear "$PKG" >/dev/null
+adb_e shell pm grant "$PKG" android.permission.POST_NOTIFICATIONS >/dev/null 2>&1 || true
+adb_e shell pm grant "$PKG" android.permission.RECORD_AUDIO >/dev/null 2>&1 || true
+agent_receiver_up
+configure_agent
+
 AVD_NAME=$(adb_e emu avd name 2>/dev/null | head -1 | tr -d '\r')
 case "$AVD_NAME" in
     *fold*|*Fold*)
@@ -421,5 +495,15 @@ case "$AVD_NAME" in
         run_pass flat
         ;;
 esac
+
+# Delivery: the receiver must have seen the sends this pass enqueued
+# (step 5 enqueues a silent clip; the text-pane send in step 4 was
+# cancelled). Both runs' traffic lands in the same log.
+if grep -q -- "--- request ---" "$AGENT_HIT_LIST"; then
+    echo "agent receiver saw $(grep -c -- '--- request ---' "$AGENT_HIT_LIST") request(s)"
+else
+    echo "FAIL: agent endpoint never received a send" >&2
+    exit 1
+fi
 
 echo "notes send-to-agent: OK"

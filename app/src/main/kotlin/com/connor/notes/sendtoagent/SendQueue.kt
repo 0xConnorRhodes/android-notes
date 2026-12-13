@@ -12,7 +12,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
-import com.connor.notes.BuildConfig
+import com.connor.notes.NotesApp
 import com.connor.notes.R
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
@@ -98,14 +98,27 @@ object SendStore {
     }
 }
 
-/** Uploads one queued send to POST to the configured agent endpoint. Policy is
- *  [SendQueuePolicy.decide] (mirrors the the assistant proxy app
+/** Uploads one queued send to the user-configured agent endpoint (a
+ *  full URL entered in Settings; the queue is only fed while the
+ *  endpoint and token are set). Policy is
+ *  [SendQueuePolicy.decide] (mirrors the assistant proxy
  *  UploadWorker): 2xx deletes and stays silent, 4xx is permanent,
  *  5xx/network retries with backoff up to MAX_ATTEMPTS, and every
  *  terminal failure posts exactly one notification. */
 class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val sendId = inputData.getString(KEY_SEND_ID) ?: return Result.failure()
+        val p = try {
+            NotesApp.get(applicationContext).preferences.load()
+        } catch (e: Exception) {
+            return Result.failure()
+        }
+        if (p.agentUrl.isBlank() || p.agentToken.isBlank()) {
+            // Feature disabled by an empty configuration: nothing to
+            // upload to. Drop the queued send quietly.
+            runCatching { SendStore.delete(applicationContext, sendId) }
+            return Result.success()
+        }
         val (json, audio) = try {
             SendStore.load(applicationContext, sendId)
         } catch (e: Exception) {
@@ -130,8 +143,8 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             body.addFormDataPart("audio", "note.ogg", audio.asRequestBody("audio/ogg".toMediaType()))
         }
         val request = Request.Builder()
-            .url(BuildConfig.AGENT_SEND_URL)
-            .header("x-notes-token", BuildConfig.AGENT_SEND_TOKEN)
+            .url(p.agentUrl)
+            .header("x-agent-token", p.agentToken)
             .post(body.build())
             .build()
         val code: Int? = try {

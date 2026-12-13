@@ -272,6 +272,20 @@ anr_flow() {
 
 [ -f "$CORPUS" ] || fail "corpus tarball not found: $CORPUS (set E2E_NOTES_CORPUS)"
 e2e_disable_app_sync "$PKG"
+
+# The exit-reporter legs read the app's local diagnostics record (its
+# toggle is off by default): launch once, turn it on in Settings, relaunch.
+for i in 1 2 3; do
+    adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+    e2e_launch "$PKG"
+    e2e_wait_text "New note" 40 && break
+done
+e2e_dismiss_cling || true
+e2e_tap_text "Menu"
+e2e_tap_text "Settings"
+e2e_set_telemetry on || fail "diagnostics toggle never appeared"
+adb_e shell am force-stop "$PKG" >/dev/null 2>&1 || true
+sleep 1
 sleep 3
 run_flow
 sleep 1

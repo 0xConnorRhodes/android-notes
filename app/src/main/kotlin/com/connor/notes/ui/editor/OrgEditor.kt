@@ -43,6 +43,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.connor.notes.BuildConfig
+import com.connor.notes.NotesApp
 import com.connor.notes.attach.AttachmentUploader
 import com.connor.notes.attach.attachEachInOrder
 import com.connor.notes.data.ToolbarButton
@@ -493,26 +495,31 @@ fun OrgEditor(
         onCancelTime = { pickedCal?.let { finalizeDate(it, null, null) } },
     )
 
-    // --- Image attachments (upload to S2, insert [[url]]) ------------------
-    // Photo picker (multi-select) -> multipart POST
-    // the configured upload endpoint -> insert each returned capability URL
-    // (slug + random token, no auth on s2) as an org image link, in pick
-    // order, exactly as if the images had been attached one at a time.
-    // Runs on [attachScope] when given so closing the editor mid-upload
-    // can't drop the links: the late onChange still flows through the
-    // caller's app-scoped persist path.
+    // --- Image attachments (upload through the user-configured endpoint,
+    // insert [[url]]) -------------------------------------------------------
+    // Photo picker (multi-select) -> multipart POST to the Settings URL ->
+    // insert each returned URL as an org image link, in pick order, exactly
+    // as if the images had been attached one at a time. Hidden while no
+    // upload endpoint is configured (the feature is off until then). Runs
+    // on [attachScope] when given so closing the editor mid-upload can't
+    // drop the links: the late onChange still flows through the caller's
+    // app-scoped persist path.
+    val app = remember { NotesApp.get(context) }
+    val prefsState by app.preferences.flow.collectAsState(initial = null)
+    val uploadConfigured = prefsState?.let { AttachmentUploader.configured(it) } == true
     val uploadScope = attachScope ?: rememberCoroutineScope()
     var uploading by remember { mutableStateOf(false) }
     var uploadError by remember { mutableStateOf<String?>(null) }
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.PickMultipleVisualMedia(),
     ) { uris: List<Uri> ->
-        if (uris.isNotEmpty()) {
+        val p = prefsState
+        if (uris.isNotEmpty() && p != null && AttachmentUploader.configured(p)) {
             uploading = true
             uploadError = null
             uploadScope.launch {
                 val result = attachEachInOrder(uris) { uri ->
-                    val url = AttachmentUploader.upload(context, uri)
+                    val url = AttachmentUploader.upload(context, p, uri)
                     // appScope is IO-dispatched; mutate editor state on main
                     // so the transform never races concurrent typing.
                     withContext(Dispatchers.Main) {
@@ -539,6 +546,10 @@ fun OrgEditor(
 
     // Status line: caller banner takes precedence, then upload state.
     val statusLine = banner ?: uploadError ?: if (uploading) "Uploading image…" else null
+
+    // Send to Agent is hidden until the user has configured its endpoint
+    // and token in Settings (feature off until then).
+    val agentConfigured = prefsState?.let { it.agentUrl.isNotBlank() && it.agentToken.isNotBlank() } == true
 
     // Send to Agent controller, shared by the integrated toolbar pill
     // (toolbar visible), the floating fallback button (toolbar hidden),
@@ -993,7 +1004,7 @@ fun OrgEditor(
             // voice button is the toolbar's pinned pill.
             if (toolbar.visible) EditorToolbar(
                 config = toolbar,
-                voiceButton = if (sendContext != null) {
+                voiceButton = if (sendContext != null && agentConfigured) {
                     { SendToAgentToolbarButton(sendController) }
                 } else {
                     null
@@ -1004,11 +1015,13 @@ fun OrgEditor(
                 onRedo = ::redo,
                 onTransform = ::transform,
                 onInsertDate = { active -> dateActive = active },
-                onAttachImage = {
-                    pickImage.launch(
-                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                    )
-                },
+                onAttachImage = if (uploadConfigured) {
+                    {
+                        pickImage.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    }
+                } else null,
                 attachBusy = uploading,
                 onSpecialKey = { specialKeyOpen = true },
                 onChecklistDialog = { checklistOpen = true },
@@ -1028,11 +1041,13 @@ fun OrgEditor(
     // toolbar the button is the pinned pill inside the toolbar, at
     // full opacity, and no floating button is rendered).
     sendContext?.let {
-        SendToAgentOverlay(
-            controller = sendController,
-            faded = true,
-            showFloatingButton = !toolbar.visible,
-        )
+        if (agentConfigured) {
+            SendToAgentOverlay(
+                controller = sendController,
+                faded = true,
+                showFloatingButton = !toolbar.visible,
+            )
+        }
     }
     }
 
