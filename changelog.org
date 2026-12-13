@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* Sync, attachments, Send to Agent, and diagnostics run on device settings
+* Sync, attachments, Send to Agent, and diagnostics run on device settings (v152)
 <2026-12-12 Sat>
 
 The build no longer bakes any server settings. The CouchDB sync
