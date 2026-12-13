@@ -336,7 +336,8 @@ class MergeTest {
 
     @Test
     fun truncatedInsertionTakesSupersetOursLonger() {
-        // The q/200101-120000 incident: both sides inserted the same line into
+        // The q/example-261122-shaped incident (a real sync conflict; the
+        // timestamped path is the app's own convention): both sides inserted the same line into
         // a region the base did not have; ours finished the word, theirs was
         // cut off mid-word by streaming dictation. Superset wins, no markers.
         val base = "list for the team\n\n* intro choir and readings\n* confirm if the hall booking is good\n"
