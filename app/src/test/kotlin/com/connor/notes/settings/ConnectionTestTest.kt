@@ -51,11 +51,10 @@ class ConnectionTestTest {
                         }
                         synchronized(requests) { requests.add(sb.toString()) }
                         val bytes = body.toByteArray()
-                        it.getOutputStream().write(
-                            "HTTP/1.1 $status X\r\nContent-Type: application/json\r\n" +
-                                "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
-                                    .toByteArray() + bytes
-                        )
+                        val head = ("HTTP/1.1 $status X\r\nContent-Type: application/json\r\n" +
+                            "Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n")
+                            .toByteArray()
+                        it.getOutputStream().write(head + bytes)
                         it.getOutputStream().flush()
                     }
                 }
@@ -117,6 +116,19 @@ class ConnectionTestTest {
         assertTrue(result, result.startsWith("Failed:"))
         assertTrue(result, result.contains("server URL"))
         assertTrue(result, result.contains("No request was sent."))
+    }
+
+    @Test
+    fun invalidUrlShowsRawExceptionInsteadOfThrowing() = runBlocking {
+        // No scheme: OkHttp's Request.Builder.url throws
+        // IllegalArgumentException before any request is made. The
+        // probe must return it as the raw result, not throw.
+        val result = ConnectionTest.couch("example.invalid", "notes", "alice", "s3cret")
+        assertTrue(result, result.startsWith("Failed: java.lang.IllegalArgumentException"))
+        val upload = ConnectionTest.attachmentUpload("not a url", "key-123")
+        assertTrue(upload, upload.startsWith("Failed: java.lang.IllegalArgumentException"))
+        val send = ConnectionTest.agentSend("not a url", "token-123")
+        assertTrue(send, send.startsWith("Failed: java.lang.IllegalArgumentException"))
     }
 
     @Test

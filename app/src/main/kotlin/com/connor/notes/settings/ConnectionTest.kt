@@ -38,13 +38,14 @@ object ConnectionTest {
             "server URL" to url, "database" to db,
             "username" to user, "password" to password,
         )?.let { return it }
-        val req = Request.Builder()
-            .url("${url.trim().trimEnd('/')}/${db.trim()}")
-            .header("Authorization", Credentials.basic(user.trim(), password))
-            .header("Accept", "application/json")
-            .get()
-            .build()
-        return execute(req)
+        return execute {
+            Request.Builder()
+                .url("${url.trim().trimEnd('/')}/${db.trim()}")
+                .header("Authorization", Credentials.basic(user.trim(), password))
+                .header("Accept", "application/json")
+                .get()
+                .build()
+        }
     }
 
     /** POST a small labeled test file through the upload endpoint,
@@ -60,12 +61,13 @@ object ConnectionTest {
                     .toRequestBody("text/plain".toMediaType()),
             )
             .build()
-        val req = Request.Builder()
-            .url(url.trim())
-            .header("x-api-key", key)
-            .post(body)
-            .build()
-        return execute(req)
+        return execute {
+            Request.Builder()
+                .url(url.trim())
+                .header("x-api-key", key)
+                .post(body)
+                .build()
+        }
     }
 
     /** POST a labeled test message through the agent endpoint with the
@@ -86,12 +88,13 @@ object ConnectionTest {
                 "E2E test: connection test from Notes Settings. No action needed.",
             )
             .build()
-        val req = Request.Builder()
-            .url(url.trim())
-            .header("x-agent-token", token)
-            .post(body)
-            .build()
-        return execute(req)
+        return execute {
+            Request.Builder()
+                .url(url.trim())
+                .header("x-agent-token", token)
+                .post(body)
+                .build()
+        }
     }
 
     private fun blankFailure(vararg fields: Pair<String, String>): String? {
@@ -100,9 +103,12 @@ object ConnectionTest {
         return "Failed: ${missing.joinToString(", ")} is blank. No request was sent."
     }
 
-    private suspend fun execute(req: Request): String = withContext(Dispatchers.IO) {
+    /** [build] runs inside the try: building the request can itself
+     *  throw (a URL with no scheme, an illegal header value), and that
+     *  exception is the raw result the user needs to see. */
+    private suspend fun execute(build: () -> Request): String = withContext(Dispatchers.IO) {
         try {
-            httpClient.newCall(req).execute().use { resp ->
+            httpClient.newCall(build()).execute().use { resp ->
                 val body = resp.body?.string().orEmpty()
                 val shown = if (body.length > MAX_BODY_CHARS) {
                     body.take(MAX_BODY_CHARS) + "\n[body truncated at $MAX_BODY_CHARS chars]"
