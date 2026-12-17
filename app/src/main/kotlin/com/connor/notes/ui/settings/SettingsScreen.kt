@@ -35,6 +35,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.connor.notes.BuildConfig
@@ -445,44 +447,89 @@ private fun DateOnlyHourRow(current: Int, onSet: (Int) -> Unit) {
 
 /** A settings text field that commits like the system does: on IME
  *  done, on focus loss, no explicit save button. Automation and users
- *  both type and press back. */
+ *  both type and press back. The entered text is owned by the section
+ *  so Test connection can use values that have not committed yet. */
 @Composable
-private fun SettingsTextField(label: String, value: String, onCommit: (String) -> Unit) {
-    var text by remember(value) { mutableStateOf(value) }
+private fun SettingsTextField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    onCommit: (String) -> Unit,
+) {
     var focused by remember { mutableStateOf(false) }
-    val commit: () -> Unit = {
-        if (text != value) onCommit(text.trim())
-    }
     OutlinedTextField(
-        value = text,
-        onValueChange = { text = it },
+        value = value,
+        onValueChange = onValueChange,
         label = { Text(label) },
         singleLine = true,
         modifier = Modifier
             .fillMaxWidth()
             .onFocusChanged {
-                if (focused && !it.isFocused) commit()
+                if (focused && !it.isFocused) onCommit(value.trim())
                 focused = it.isFocused
             },
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { commit() }),
+        keyboardActions = KeyboardActions(onDone = { onCommit(value.trim()) }),
     )
+}
+
+/** Test connection button plus its raw result. [test] runs with the
+ *  values currently entered in the section, saved or not, and returns
+ *  the plain-text result (raw HTTP status and body, or the raw
+ *  exception) shown under the button. */
+@Composable
+private fun TestConnectionRow(test: suspend () -> String) {
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    TextButton(
+        onClick = {
+            running = true
+            result = null
+            scope.launch {
+                result = test()
+                running = false
+            }
+        },
+        enabled = !running,
+    ) { Text(if (running) "Testing..." else "Test connection") }
+    result?.let {
+        SelectionContainer {
+            Text(
+                it,
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
 }
 
 @Composable
 private fun SyncServerSection(app: NotesApp, p: PreferencesData) {
     val scope = rememberCoroutineScope()
+    var url by remember(p.syncUrl) { mutableStateOf(p.syncUrl) }
+    var db by remember(p.syncDb) { mutableStateOf(p.syncDb) }
+    var user by remember(p.syncUser) { mutableStateOf(p.syncUser) }
+    var device by remember(p.syncDevice) { mutableStateOf(p.syncDevice) }
+    fun commitServer() {
+        if (url == p.syncUrl && db == p.syncDb && user == p.syncUser && device == p.syncDevice) return
+        scope.launch { app.preferences.setSyncServer(url, db, user, device) }
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(
             if (app.preferences.syncConfigured(p)) "Sync is configured. Changes apply on next launch."
             else "Sync is off. Fill in every field to turn it on. Changes apply on next launch.",
             style = MaterialTheme.typography.bodySmall,
         )
-        SettingsTextField("Server URL", p.syncUrl) { v -> scope.launch { app.preferences.setSyncServer(v, p.syncDb, p.syncUser, p.syncDevice) } }
-        SettingsTextField("Database", p.syncDb) { v -> scope.launch { app.preferences.setSyncServer(p.syncUrl, v, p.syncUser, p.syncDevice) } }
-        SettingsTextField("Username", p.syncUser) { v -> scope.launch { app.preferences.setSyncServer(p.syncUrl, p.syncDb, v, p.syncDevice) } }
-        SettingsTextField("Device name", p.syncDevice) { v -> scope.launch { app.preferences.setSyncServer(p.syncUrl, p.syncDb, p.syncUser, v) } }
+        SettingsTextField("Server URL", url, { url = it }) { url = it; commitServer() }
+        SettingsTextField("Database", db, { db = it }) { db = it; commitServer() }
+        SettingsTextField("Username", user, { user = it }) { user = it; commitServer() }
+        SettingsTextField("Device name", device, { device = it }) { device = it; commitServer() }
         var pw by remember(p.syncPassword.isNotEmpty()) { mutableStateOf("") }
+        // The last typed password, kept after the field clears on commit:
+        // tapping Test connection blurs the field first, and the test must
+        // still use the password that was just typed, not a stale saved one.
+        var typedPw by remember { mutableStateOf("") }
         var pwFocused by remember { mutableStateOf(false) }
         OutlinedTextField(
             value = pw,
@@ -494,19 +541,27 @@ private fun SyncServerSection(app: NotesApp, p: PreferencesData) {
                 .fillMaxWidth()
                 .onFocusChanged {
                     if (pwFocused && !it.isFocused && pw.isNotEmpty()) {
-                        val v = pw
-                        scope.launch { app.preferences.setSyncPassword(v) }
+                        typedPw = pw
+                        scope.launch { app.preferences.setSyncPassword(pw) }
                         pw = ""
                     }
                     pwFocused = it.isFocused
                 },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {
-                val v = pw
-                if (v.isNotEmpty()) scope.launch { app.preferences.setSyncPassword(v) }
+                if (pw.isNotEmpty()) {
+                    typedPw = pw
+                    scope.launch { app.preferences.setSyncPassword(pw) }
+                }
                 pw = ""
             }),
         )
+        TestConnectionRow {
+            com.connor.notes.settings.ConnectionTest.couch(
+                url, db, user,
+                pw.ifEmpty { typedPw }.ifEmpty { p.syncPassword },
+            )
+        }
     }
 }
 
@@ -514,14 +569,19 @@ private fun SyncServerSection(app: NotesApp, p: PreferencesData) {
 private fun AttachmentUploadSection(app: NotesApp, p: PreferencesData) {
     val scope = rememberCoroutineScope()
     val configured = p.attachUrl.isNotBlank() && p.attachKey.isNotEmpty()
+    var url by remember(p.attachUrl) { mutableStateOf(p.attachUrl) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(
             if (configured) "Attach image uploads to the configured endpoint. Changes apply on next launch."
             else "Attach image is off until an upload endpoint and key are set here.",
             style = MaterialTheme.typography.bodySmall,
         )
-        SettingsTextField("Upload endpoint URL", p.attachUrl) { v -> scope.launch { app.preferences.setAttachmentUpload(v, p.attachKey) } }
+        SettingsTextField("Upload endpoint URL", url, { url = it }) { v ->
+            url = v
+            if (v != p.attachUrl) scope.launch { app.preferences.setAttachmentUpload(v, p.attachKey) }
+        }
         var key by remember(p.attachKey.isNotEmpty()) { mutableStateOf("") }
+        var typedKey by remember { mutableStateOf("") }
         var keyFocused by remember { mutableStateOf(false) }
         OutlinedTextField(
             value = key,
@@ -533,19 +593,27 @@ private fun AttachmentUploadSection(app: NotesApp, p: PreferencesData) {
                 .fillMaxWidth()
                 .onFocusChanged {
                     if (keyFocused && !it.isFocused && key.isNotEmpty()) {
-                        val v = key
-                        scope.launch { app.preferences.setAttachmentUpload(p.attachUrl, v) }
+                        typedKey = key
+                        scope.launch { app.preferences.setAttachmentUpload(url, key) }
                         key = ""
                     }
                     keyFocused = it.isFocused
                 },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {
-                val v = key
-                if (v.isNotEmpty()) scope.launch { app.preferences.setAttachmentUpload(p.attachUrl, v) }
+                if (key.isNotEmpty()) {
+                    typedKey = key
+                    scope.launch { app.preferences.setAttachmentUpload(url, key) }
+                }
                 key = ""
             }),
         )
+        TestConnectionRow {
+            com.connor.notes.settings.ConnectionTest.attachmentUpload(
+                url,
+                key.ifEmpty { typedKey }.ifEmpty { p.attachKey },
+            )
+        }
     }
 }
 
@@ -553,14 +621,19 @@ private fun AttachmentUploadSection(app: NotesApp, p: PreferencesData) {
 private fun AgentSendSection(app: NotesApp, p: PreferencesData) {
     val scope = rememberCoroutineScope()
     val configured = p.agentUrl.isNotBlank() && p.agentToken.isNotEmpty()
+    var url by remember(p.agentUrl) { mutableStateOf(p.agentUrl) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(
             if (configured) "Send to Agent posts to the configured endpoint. Changes apply on next launch."
             else "Send to Agent is off until an endpoint URL and token are set here.",
             style = MaterialTheme.typography.bodySmall,
         )
-        SettingsTextField("Agent endpoint URL", p.agentUrl) { v -> scope.launch { app.preferences.setAgentSend(v, p.agentToken) } }
+        SettingsTextField("Agent endpoint URL", url, { url = it }) { v ->
+            url = v
+            if (v != p.agentUrl) scope.launch { app.preferences.setAgentSend(v, p.agentToken) }
+        }
         var token by remember(p.agentToken.isNotEmpty()) { mutableStateOf("") }
+        var typedToken by remember { mutableStateOf("") }
         var tokenFocused by remember { mutableStateOf(false) }
         OutlinedTextField(
             value = token,
@@ -572,18 +645,26 @@ private fun AgentSendSection(app: NotesApp, p: PreferencesData) {
                 .fillMaxWidth()
                 .onFocusChanged {
                     if (tokenFocused && !it.isFocused && token.isNotEmpty()) {
-                        val v = token
-                        scope.launch { app.preferences.setAgentSend(p.agentUrl, v) }
+                        typedToken = token
+                        scope.launch { app.preferences.setAgentSend(url, token) }
                         token = ""
                     }
                     tokenFocused = it.isFocused
                 },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {
-                val v = token
-                if (v.isNotEmpty()) scope.launch { app.preferences.setAgentSend(p.agentUrl, v) }
+                if (token.isNotEmpty()) {
+                    typedToken = token
+                    scope.launch { app.preferences.setAgentSend(url, token) }
+                }
                 token = ""
             }),
         )
+        TestConnectionRow {
+            com.connor.notes.settings.ConnectionTest.agentSend(
+                url,
+                token.ifEmpty { typedToken }.ifEmpty { p.agentToken },
+            )
+        }
     }
 }

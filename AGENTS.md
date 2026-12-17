@@ -71,6 +71,12 @@ nothing is baked into the build:
   (`files/notes_send/`) and POST multipart with an `x-agent-token`
   header; the queue worker drops queued sends quietly if the settings
   are later emptied.
+- Each of the three connection sections has a **Test connection**
+  button (`settings/ConnectionTest.kt`): a real request with the
+  currently entered (possibly unsaved) values, showing the raw HTTP
+  status and body or the raw exception. Sync GETs the database info;
+  Attachments uploads a labeled test file; Send to Agent posts a
+  labeled test message.
 - **Local diagnostics record** (Settings > Diagnostics): off by
   default; when on, events and crash records append to
   `files/telemetry/events.jsonl` locally. Nothing leaves the device.

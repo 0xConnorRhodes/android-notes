@@ -1,5 +1,22 @@
 #+title: notes changelog
 
+* Test connection buttons in Settings
+<2026-12-17 Thu>
+
+Each connection section in Settings (Sync, Attachments, Send to
+Agent) now has a Test connection button. It makes a real request with
+the values currently entered in the form, including a just-typed
+password, key, or token that has not been saved yet, and shows the
+raw result under the button: the HTTP status and response body, or
+the exception when the server cannot be reached.
+
+Sync tests with a GET of the database info using the entered server
+URL, database, username, and password. Attachments uploads a small
+test file (connection-test.txt, labeled as a test in its contents)
+through the entered endpoint and key. Send to Agent posts a test
+message, labeled as a test in the message text, through the entered
+endpoint and token.
+
 * Sync, attachments, Send to Agent, and diagnostics run on device settings (v152)
 <2026-12-12 Sat>
 
