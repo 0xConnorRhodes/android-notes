@@ -1,7 +1,6 @@
 #+title: notes changelog
 
 * Test connection buttons in Settings (v153)
-<2026-12-17 Thu>
 
 Each connection section in Settings (Sync, Attachments, Send to
 Agent) now has a Test connection button. It makes a real request with
@@ -18,7 +17,6 @@ message, labeled as a test in the message text, through the entered
 endpoint and token.
 
 * Sync, attachments, Send to Agent, and diagnostics run on device settings (v152)
-<2026-12-12 Sat>
 
 The build no longer bakes any server settings. The CouchDB sync
 settings (server URL, database, username, password, device name) are
@@ -43,7 +41,6 @@ editor, capture, notifications, and data management follow. All
 settings persist across app updates.
 
 * Fold toggles work again inside the narrowed (sub-tree) view
-<2026-12-12 Sat>
 
 With a note narrowed to a sub-tree (long-press a heading), tapping a
 sub-heading's fold control did nothing: the sub-heading did not fold
@@ -69,7 +66,6 @@ hiding/showing, the file never gaining fold state, and widen-back —
 in both postures on the fold AVD.
 
 * The schedule sheet stays fully visible above the keyboard (v147)
-<2026-12-10 Thu>
 
 With the Time or Warning days field focused in the Schedule/deadline
 sheet, the soft keyboard used to sit on top of the sheet's lower
@@ -91,7 +87,6 @@ schedule-ime e2e asserts the keyboard-open geometry on both sides,
 typing included, with no scrolling performed.
 
 * Enter on a folded heading adds a line below the subtree (v146)
-<2026-12-10 Thu>
 
 Pressing Enter with the cursor on a folded heading's line used to do
 nothing visible: the newline the keyboard inserted landed between the
@@ -110,7 +105,6 @@ at the start of the line after a folded section keeps its new line
 visible instead of having it swallowed back into the fold.
 
 * New task notes are created in the tasks folder (v137)
-<2026-12-07 Mon>
 
 The notes task folder on the server was renamed from t to tasks, and
 every other consumer of the notes tree already used the new name. The
@@ -119,7 +113,6 @@ kept coming back. A task note created in the app now lands in tasks/,
 like everywhere else.
 
 * Heading folding in edit mode
-<2026-12-06 Sun>
 
 Edit mode now folds headings like view mode does. A heading folded in
 view mode (including one that starts folded through its :VISIBILITY:
@@ -133,7 +126,6 @@ lines. Saving with sections folded writes the full text, hidden lines
 included, exactly as before.
 
 * A cold-started app syncs right away instead of sitting on stale notes (v136)
-<2026-12-03 Thu>
 
 After the app's process was killed (by the system under memory
 pressure, or by a force-stop), the first sync could be delayed for
@@ -146,7 +138,6 @@ retries until it lands, so a relaunched app pulls the server's latest
 changes within seconds. The first sync after a fresh install is no longer slowed by the bootstrap writing its whole sync-state file once per note: those writes are batched into one, and the state file is replaced atomically, so an interrupted first sync no longer restarts from scratch.
 
 * Inbound sync verified after a staleness report; the established-install sync path is now covered by a regression test (v135)
-<2026-12-03 Thu>
 
 A report that edits made on the computer stopped reaching the phone on
 the cold-start version was investigated end to end: the sync engine,
@@ -161,7 +152,6 @@ delivered through the changes feed) is now pinned by a regression
 test so it stays covered.
 
 * Attach multiple images at once
-<2026-12-03 Thu>
 
 The editor's Attach image button used to open the photo picker in
 single-select mode, so attaching several images meant opening the
@@ -172,7 +162,6 @@ image fails to upload, the failure is reported the same way a single
 failed attach is, and the rest of the batch still attaches.
 
 * Cold start shows the cached folders and notes at once; a sync landing updates the open note in place (v134)
-<2026-12-02 Wed>
 
 The Notes list used to compose empty on a cold start and show "No synced
 notes yet." until the directory of about 1.8k notes had been walked. It
@@ -256,7 +245,6 @@ view, held pull stays off disk, stale change skipped, source built
 before the engine pushes once it attaches, adjacent edit lands as
 markers), ViewModeToggleMergeTest, HomeTreeTest, DocumentReloadStateTest.
 * Send to Agent toolbar button 30% narrower (v133)
-<2026-12-01 Tue>
 
 The Send to Agent pill at the right end of the editor
 toolbar is 100.8dp wide, 70% of its former 144dp (2.1x a
@@ -270,7 +258,6 @@ normal toolbar button in both, with the status bar
 legibility check passing.
 
 * Send to Agent voice button integrated into the editor toolbar (v132)
-<2026-12-01 Mon>
 
 In edit mode the Send to Agent button is no longer a
 floating circle above the toolbar. It is now the right end
@@ -291,7 +278,6 @@ Rendered and narrow views keep the floating circular button
 unchanged.
 
 * Tag picker: add tags to a heading from the editor toolbar (v131)
-<2026-11-30 Mon>
 
 The editor toolbar gains a # button that opens a tag picker
 for the heading the cursor is in. The picker lists every tag
@@ -311,7 +297,6 @@ cursor is before the first heading, the picker reports that
 there is no heading above the cursor and inserts nothing.
 
 * Search opened from a note: one back closes keyboard and overlay (v130)
-<2026-11-30 Mon>
 
 Opening the note search overlay from a note took two back
 gestures to get back to the note. The first back only hid the
@@ -330,7 +315,6 @@ unfolded), and pull-down-search now asserts the one-back
 behavior on its final leg.
 
 * Send to Agent: haptic feedback for the button gestures (v129)
-<2026-11-30 Mon>
 
 The snowflake button now talks back. Starting a recording
 fires one haptic tick, and tapping again to stop and send
@@ -348,7 +332,6 @@ CancelArmTracker) and covered by unit tests. The haptic
 output itself cannot be asserted in e2e.
 
 * Send to Agent: long press while recording cancels the recording (v128)
-<2026-11-29 Sun>
 
 The snowflake button's long press is now state dependent. While
 idle it still opens the text pane, as before. While a recording
@@ -362,7 +345,6 @@ minute cap still auto-stops and sends, and a cancelling long
 press never also fires the tap action on release.
 
 * VISIBILITY property: a heading with :VISIBILITY: folded starts folded (v127)
-<2026-11-29 Sun>
 
 Org's per-heading visibility property is now honored on open. A
 heading whose PROPERTIES drawer carries :VISIBILITY: folded
@@ -379,7 +361,6 @@ rendered view and the narrow view. Fold state is never written
 back to the file, and the PROPERTIES drawer itself is untouched.
 
 * Clock strip on the Notes tab, taller strip, readable Clock out button
-<2026-11-29 Sun>
 
 Three clock display fixes. The bottom clock strip now also shows
 on the Notes tab (the folder/note list), pinned above the bottom
@@ -392,7 +373,6 @@ around it so it reads as a button; before, it rendered in dark
 teal on the green bar and was hard to read.
 
 * Send to Agent: editor button offset measured from the toolbar's top edge (v125)
-<2026-11-29 Sun>
 
 Refinement of the v124 fix. The height-based offset left almost
 no gap in the unfolded posture: the e2e hierarchy check measured
@@ -407,7 +387,6 @@ or down. The 0.6 editor fade is unchanged, and the rendered
 and narrow views keep the original bottom-right position.
 
 * Send to Agent: editor button sits above the toolbar (v124)
-<2026-11-29 Sun>
 
 In edit mode the floating snowflake button sat on top of the
 editor's bottom toolbar, covering its right-end buttons (Connor's
@@ -427,7 +406,6 @@ uncovered, and that a real tap on it does not hit the snowflake
 (no recording starts).
 
 * Send to Agent: no recording timer (v123)
-<2026-11-29 Sun>
 
 Correction to the v122 entry below: the recording state showed an
 elapsed timer, which the design never called for. Removed. The
@@ -437,7 +415,6 @@ and no other recording animation. (The button's accessibility
 description still changes while recording; nothing is displayed.)
 
 * Send to Agent: snowflake button on every note view (v122)
-<2026-11-29 Sun>
 
 One floating snowflake button, bottom-right, in all three views of
 a note (rendered view, narrow view, editor). Voice first: a tap
@@ -464,7 +441,6 @@ light to text pane, recording state) on the fold AVD. Unit tests:
 context capture + queue policy.
 
 * Double-tap to edit inside the Agenda reader pane (v121)
-<2026-11-29 Sun>
 
 The Agenda split view's reader pane now takes the same
 double-tap-to-edit as view mode. AgendaViewModel keeps the pane's
@@ -490,7 +466,6 @@ heading swipes) and double-tap-edit (view mode) still pass.
 Unit tests: 468, all passing.
 
 * Double-tap to edit on headlines restored (v120)
-<2026-11-29 Sun>
 
 Regression from v113 (6296f712c, Agenda headings take view-mode
 swipes): headlines were the only view-mode row whose taps went
@@ -512,7 +487,6 @@ folded and unfolded; agenda-tab-swipe, refile-heading and
 agenda-tap-after-done still pass. Unit tests: 468, all passing.
 
 * Org clock: clock in / clock out, Emacs org-clock format
-<2026-11-28 Sat>
 
 Org-mode clocking in the app, interoperable with Emacs on the same
 files. The org files are the source of truth: an open CLOCK line in a
@@ -549,7 +523,6 @@ bar, and the Narrow top-bar menu showing Clock out; screenshots in
 both postures.
 
 * Notes editor: separate Insert hyperlink toolbar button (globe)
-<2026-11-28 Sat>
 
 The editor toolbar gains a dedicated button for web hyperlinks beside
 the existing note-link button, so the two link kinds no longer share
@@ -583,7 +556,6 @@ asserted on every screenshot. The toolbar-settings scenario's
 button lists and counts were updated 22 -> 23 for the new button.
 
 * Notes: create a note from the search box anywhere, spaces hyphenated in the file name
-<2026-11-28 Sat>
 
 Create-from-search only existed in the home list search. The search
 overlay opened from an open note (viewer, editor, narrow view) had no
@@ -616,7 +588,6 @@ create, zz-overlay-note.org exists on disk, no spaced file, editor
 open on it), plus status-bar legibility on the overlay screenshot.
 
 * Agenda: taps keep applying right after a state change; tasks are found by what they are, not by a line the last edit moved (v116)
-<2026-11-28 Sat>
 
 After marking a task DONE in the Agenda, swiping the state of other rows
 often did nothing (Connor's recording, 2026-11-28 06:15, v115: 244
@@ -707,7 +678,6 @@ with `sops -d --extract`, the path forge-secrets.gradle uses (its text
 scan for `  adminPassword:` broke when secrets.yaml's nesting changed).
 
 * Link picker fuzzy search treats separators as interchangeable (v114)
-<2026-11-27 Fri>
 
 The editor link picker's fuzzy matcher (NoteLink.fuzzyIndices,
 used for note names and paths in stage 1 and heading text in
@@ -735,7 +705,6 @@ hyphenated query ("spaced-heading") finds the spaced heading
 bar legibility assertion passes on every screenshot.
 
 * Tap-only home tabs; Agenda headings take the view-mode swipes (v113)
-<2026-11-27 Fri>
 
 The Notes and Agenda tabs no longer switch on a horizontal
 swipe: the home pager has userScrollEnabled off, so a swipe
@@ -774,7 +743,6 @@ schedule-deadline, back-nav and headline-cycle also pass
 a three-suite host overload and passed on a solo re-run).
 
 * Properties drawer renders as a metadata card in view mode (v112)
-<2026-11-27 Fri>
 
 In view mode, an org :PROPERTIES: drawer no longer renders as raw
 drawer text. At the drawer's position under its heading, the
@@ -806,7 +774,6 @@ on every screenshot. Existing scenarios back-nav,
 double-tap-edit and proj-tag-normalize also pass.
 
 * Link picker in the editor: insert note and heading links (v111)
-<2026-11-27 Fri>
 
 The editor toolbar Link button now opens a bottom-sheet link
 picker (design Option A) instead of wrapping a typed URL. Stage 1
@@ -828,7 +795,6 @@ keep the old URL-wrap Link behavior. Covered by NoteLinkTest unit
 tests and the link-picker e2e scenario (folded and unfolded).
 
 * Notification icon: asterisk instead of bell (v110)
-<2026-11-27 Fri>
 
 Agenda notifications now use a new asterisk small icon
 (res/drawable/ic_notification_asterisk.xml) instead of the system
@@ -853,7 +819,6 @@ as the small icon in the status bar and on the notification card
 header, next to "Notes".
 
 * View mode: double-tap edit no longer scrolls (v109)
-<2026-11-26 Thu>
 
 v108's double-tap entry pinned the tapped line to the top of the
 editor, so the note visibly jumped on every double tap. Now the tap
@@ -884,7 +849,6 @@ in both modes for the headline tap. Caret assertions unchanged
 0 failures. edit-view-scroll e2e still passes.
 
 * View mode: double-tap a note to edit at that spot (v108)
-<2026-11-26 Thu>
 
 Double-tapping the note body in view mode now opens the editor with
 the caret at the text offset nearest the second tap, ready to type
@@ -926,7 +890,6 @@ scenario injects both presses with the MT.java MotionEvent injector
 press), which is a true double tap to the app's gesture detector.
 
 * Editor: IME echo-revert fight during hand typing fixed (v107)
-<2026-11-26 Thu>
 
 Hand typing in "weekly groceries.org" (v106, 2026-11-26 evening)
 produced visible lag and nine ime_echo_revert_rejected telemetry
@@ -973,7 +936,6 @@ for the hand-typing path is the state-machine tests plus the
 telemetry shape.
 
 * Create a note from search: in-field "+" button and no-results row (v106)
-<2026-11-25 Wed>
 
 The create-from-search FAB is gone. While searching, a round accent
 "+" button now sits inside the search field at its right end, before
@@ -1006,7 +968,6 @@ pooled AVD has no pre-seeded notes (it waits for a CouchDB bootstrap
 that yields 0 notes), unrelated to this change.
 
 * Schedule sheet: Insert button fully visible, no scrolling anywhere (v105)
-<2026-11-25 Wed>
 
 v104 left the Insert button clipped to a sliver at the bottom edge
 of the overlay on the phone, in both folded and unfolded postures,
@@ -1043,7 +1004,6 @@ or fling moves the sheet, a diagonal month swipe changes the
 month, and only the scrim tap and the system back dismiss it.
 
 * Schedule sheet: downward drag removed entirely, not just its dismissal (v104)
-<2026-11-25 Wed>
 
 v103 only vetoed the dismissal after a downward drag, so the sheet
 still followed the finger down and bounced back, and a fast fling
@@ -1081,7 +1041,6 @@ the app at launch on three straight runs before any app code ran.
 Full unit test suite passes.
 
 * Schedule sheet: swipe down no longer dismisses it
-<2026-11-24 Tue>
 
 Dragging or swiping the Scheduled/Deadline date picker sheet downward
 used to dismiss it, losing an in-progress pick. That gesture is now
@@ -1096,7 +1055,6 @@ constant-height 6-row month grid, swipe left/right month navigation,
 header arrows, and pick behavior.
 
 * Schedule sheet: constant-height month calendar with swipe navigation
-<2026-11-24 Tue>
 
 The Scheduled/Deadline date picker sheet bounced when switching months:
 months render different numbers of week rows (November 2026 needs 6,
@@ -1131,7 +1089,6 @@ isn't responding" dialog at launch before any app code ran; the rerun
 passed end to end.
 
 * Agenda reminders fire on time: hourly poll replaced by exact alarms
-<2026-11-24 Tue>
 
 Scheduled/deadline reminders arrived up to an hour early, late, or never —
 delivery was a 1-hour inexact WorkManager poll (and date-only tasks, due at
@@ -1178,8 +1135,7 @@ and fold pools. Known pre-existing (also on origin/main, not this
 change): schedule-deadline's warning-days step times out on the pooled
 phone AVD — sheet-scroll/dump race.
 
-* 2026-11-23 Indent/outdent crash in lists fixed (caret on the line's own newline)
-<2026-11-23 Sun>
+* Indent/outdent crash in lists fixed (caret on the line's own newline)
 
 The toolbar Indent button crashed the app on the first tap whenever the
 caret sat at the END of a line — the normal spot after tapping a
@@ -1200,8 +1156,7 @@ first/last/nested/blank lines, selections, empty doc); the
 the caret onto a line's trailing newline in both fold postures, and its
 screenshots now all get the status-bar legibility assert.
 
-* 2026-11-23 Tapping an agenda notification opens its note
-<2026-11-23 Sun>
+* Tapping an agenda notification opens its note
 
 Scheduled/deadline reminders arrived but tapping one did nothing: the
 notification had no contentIntent. Each agenda card now carries a
@@ -1229,8 +1184,7 @@ its own note), decoy replacement via onNewIntent, and auto-cancel; the
 fold run covers folded + unfolded postures with status-bar legibility
 asserts on every opened-note shot.
 
-* 2026-11-23 Truncated-vs-extended line races merge silently instead of writing conflict markers
-<2026-11-23 Sun>
+* Truncated-vs-extended line races merge silently instead of writing conflict markers
 
 When two devices raced the same insertion during quick-capture dictation
 (q/200101-120000.org, 2026-11-22), one side's line was a strict prefix of
@@ -1246,8 +1200,7 @@ Merge.kt and its declared port org_web/static/js/merge.js, with incident
 replay and edge-case tests on both. Root cause and evidence write-up:
 apps/the desktop sync daemon/learnings/superset-line-conflict-markers-dictation-race.md.
 
-* 2026-11-21 Schedule overlay no longer jumps when a day is picked
-<2026-11-21 Fri>
+* Schedule overlay no longer jumps when a day is picked
 
 Picking a day in the Schedule overlay used to shift the whole sheet up:
 the Inserts preview and the deadline's Warning-start line only appeared
@@ -1264,8 +1217,7 @@ move across the first pick, the second pick and the deadline pick
 (folded), and across the past-day pick (unfolded) — measured 0px movement
 in all four, in both postures.
 
-* 2026-11-21 Line-marker toolbar buttons no longer select the line
-<2026-11-21 Fri>
+* Line-marker toolbar buttons no longer select the line
 
 Check list, Unordered list and Ordered list used to leave the whole
 line selected after acting — the next character typed replaced the line
@@ -1302,8 +1254,7 @@ recursion — bash died with SIGSEGV on the first tap) and its focus_end
 ended on the `[ -z ] &&` guard that kills the caller under set -e; both
 copies now use the safe forms.
 
-* 2026-11-21 Insert headline keeps the caret on the heading text; toolbar settings rows tick when they lift
-<2026-11-21 Fri>
+* Insert headline keeps the caret on the heading text; toolbar settings rows tick when they lift
 
 Follow-up to yesterday's toolbar work, from Connor using v93 on the
 phone. Pressing Insert headline left the caret at the very start of the
@@ -1328,8 +1279,7 @@ long-press haptic tick at the moment the row lifts, so the drag feels
 confirmed before the finger moves. One tick on activation only; no
 continuous vibration during the drag.
 
-* 2026-11-20 Schedule calendar never folds away
-<2026-11-20 Fri>
+* Schedule calendar never folds away
 
 The Schedule overlay's month calendar is now a permanent part of the
 overlay: tapping a date no longer folds the calendar away. Repeated taps
@@ -1341,8 +1291,7 @@ every pick the calendar must still be expanded, with a second pick on a
 different date showing the calendar up and the picked date changed —
 checked in folded and unfolded postures.
 
-* 2026-11-20 Insert headline cycles the caret line's level in place; toolbar settings rows drag anywhere
-<2026-11-20 Fri>
+* Insert headline cycles the caret line's level in place; toolbar settings rows drag anywhere
 
 The editor toolbar's Insert headline button no longer inserts a line.
 It acts on the line the cursor is on: a plain line becomes a heading at
@@ -1375,8 +1324,7 @@ and live on the editor bar, re-verifies the handle and arrow methods,
 and re-verifies the per-button hide/show switch removing a button from
 the bar and returning it to its slot. Logcat clean in both runs.
 
-* 2026-11-19 Dictation no longer throws the editor viewport to the end of the note and back
-<2026-11-19 Wed>
+* Dictation no longer throws the editor viewport to the end of the note and back
 
 Dictating into a long note (the dictation driver's ACTION_SET_TEXT insertion)
 landed the text at the right caret but moved the viewport twice: the
@@ -1394,8 +1342,7 @@ type, so plain "debug" gating would have shipped them to the phone);
 typing, tapping, gesture scrolling and the v86 echo-revert guard are
 unchanged.
 
-* 2026-11-19 Editor toolbar rework: 22 buttons, toolbar settings screen, undo/redo autosave fix
-<2026-11-19 Wed>
+* Editor toolbar rework: 22 buttons, toolbar settings screen, undo/redo autosave fix
 
 The edit toolbar grew from 18 to 22 buttons. Cut: subscript, superscript
 and encrypt-section (the last only ever added a :crypt: tag). Kept: the
@@ -1438,8 +1385,7 @@ hide/show with position return, whole-bar off/on, the factory reset, and
 the undo/redo autosave fix — folded and unfolded on the fold AVD, with 39
 new JVM tests for the transforms and config round trip.
 
-* 2026-11-18 Schedule calendar shows where today is
-<2026-11-18 Tue>
+* Schedule calendar shows where today is
 
 The Schedule overlay's month calendar now marks today: today's cell gets
 a teal ring, days before today are dimmed, and days after today render
@@ -1458,8 +1404,7 @@ rule. While testing, a compareTo trap surfaced: matching the comparison
 result against exactly -1 silently misclassifies days more than one step
 away (compareTo returns the delta); fixed with isBefore/==.
 
-* 2026-11-18 Schedule overlay: calendar is always open; time accepts bare digits
-<2026-11-18 Tue>
+* Schedule overlay: calendar is always open; time accepts bare digits
 
 The Schedule overlay's month calendar now starts expanded and stays
 expanded through side switches: opening the overlay puts a tappable
@@ -1479,8 +1424,7 @@ entries and out-of-range digits (9999) carry no time instead of crashing
 Calendar auto-expansion asserted in the e2e scenario on overlay open
 (folded and unfolded postures) and after a side switch (folded).
 
-* 2026-11-17 Schedule and deadline on every heading
-<2026-11-17 Tue>
+* Schedule and deadline on every heading
 
 The swipe-left heading menu gained a Schedule entry next to Refile. It
 opens an overlay that sets a heading's SCHEDULED and/or DEADLINE without
@@ -1508,8 +1452,7 @@ times, and warnings through the real UI in folded and unfolded states,
 cycles fold→unfold→fold twice, reads the file back off disk after every
 Insert, and checks status-bar legibility on all sixteen screenshots.
 
-* 2026-11-16 Dictated text can no longer be reverted mid-insert by the keyboard
-<2026-11-16 Sun>
+* Dictated text can no longer be reverted mid-insert by the keyboard
 
 Dictation apps that insert text all at once through the accessibility
 set-text action (the dictation driver, and other inserters built the same way)
@@ -1537,8 +1480,7 @@ after, 26 consecutive dictations across the phone AVD (fullscreen and
 freeform floating window) and the fold AVD (folded and unfolded) every
 one landed exactly at the caret, consecutive, no text mangled.
 
-* 2026-11-16 Move picker opens with the search field focused and the keyboard up
-<2026-11-16 Sun>
+* Move picker opens with the search field focused and the keyboard up
 
 The move destination picker now autofocuses its search field and raises
 the soft keyboard the moment it opens, so typing to filter the folder
@@ -1563,8 +1505,7 @@ Green on the pooled fold AVD (unfolded inner 2076x2152, folded cover
 + near-square override), all existing rename/move disk assertions
 unchanged and passing.
 
-* 2026-11-15 Zombie-note fix: tombstones win on every sync path
-<2026-11-15 Sat>
+* Zombie-note fix: tombstones win on every sync path
 
 Fixed the class of bug behind the 2026-11-15 =example-note.org= zombie: a
 server-side deletion (or a rename's delete + create) that reached the
@@ -1590,8 +1531,7 @@ them. =deletePush= stores the note's last synced content in the tombstone
 (same schema as notes-syncd), so peers can compare. A one-pass reconcile
 bump (version 2) mops up any zombie copy already sitting on a phone.
 
-* 2026-11-15 Rename and move for note files, with store-wide reference updates
-<2026-11-15 Sat>
+* Rename and move for note files, with store-wide reference updates
 
 Notes can now be renamed and moved as FILES, from two entry points:
 a long-press context menu on a note row in the files list (Rename /
@@ -1633,8 +1573,7 @@ soft-delete schema the daemon uses; if that push fails while offline,
 =reconcileLocal= now tombstones tracked paths whose local file is gone,
 so the tombstone retries until it lands instead of forking the note.
 
-* 2026-11-13 Back from a note returns to the list that opened it
-<2026-11-13 Fri>
+* Back from a note returns to the list that opened it
 
 Opening a note and pressing back landed on the root Notes list even
 when the note was opened from a folder or from search results. The
@@ -1648,8 +1587,7 @@ Covered by =scripts/bin/android-e2e notes back-nav= (seeded folder,
 nested folder, root note, and a search whose hit lives in a folder;
 folded and unfolded on the fold AVD, under the =e2e_no_sync= marker).
 
-* 2026-11-11 PROJ heading shorthand is stored as a :proj: tag on save
-<2026-11-11 Wed>
+* PROJ heading shorthand is stored as a :proj: tag on save
 
 A heading captured on the phone as =* TODO proj <title>= (the =proj=
 token is far easier to type or dictate than a trailing tag) is now
@@ -1676,8 +1614,7 @@ editor open/close flush, on-disk and rendered assertions, under the
 =e2e_no_sync= opt-out marker). Headings appended by CaptureHandler
 bypass =FileDataSource= and are not normalized; that path is unchanged.
 
-* 2026-11-11 Create-from-search FAB: turn a search query into a new note
-<2026-11-11 Tue>
+* Create-from-search FAB: turn a search query into a new note
 
 While searching the notes home, a circular FAB (accent teal, white plus, no
 label) sits at the bottom-right above the keyboard, outside the results
@@ -1708,8 +1645,7 @@ quoting when a text value contains a literal double quote — the search
 empty state embeds the query in quotes), so assertions on quoted UI text
 work again.
 
-* 2026-11-10 Heading refile: swipe left → menu → move a heading anywhere in the note
-<2026-11-10 Tue>
+* Heading refile: swipe left → menu → move a heading anywhere in the note
 
 Refile a heading (its whole subtree: body, nested subheadings, tags, TODO
 keyword, planning lines, property drawer) under another heading, or to the
@@ -1754,8 +1690,7 @@ current-parent reorder, destination-index shift after the cut, metadata
 travel, picker data) and =scripts/bin/android-e2e notes refile-heading=
 (menu anchoring, picker validity, both narrow paths, disk verification).
 
-* 2026-11-08 E2E sync opt-out marker: tests can no longer write to prod CouchDB
-<2026-11-08 Sun>
+* E2E sync opt-out marker: tests can no longer write to prod CouchDB
 
 An android-e2e run on Nov 7 seeded a fake daily note
 (=dn/261107.org= = "E2E Daily" / E2E-DAILY-MARKER) into the app's private
@@ -1775,8 +1710,7 @@ run-as/root, so a real phone can never opt out by accident. Covered by
 (=e2e_disable_app_sync= in lib.sh, called by every notes scenario; the
 airplane-mode hack is gone).
 
-* 2026-10-30 Daily Note shortcut opens today's note from recents
-<2026-10-30 Fri>
+* Daily Note shortcut opens today's note from recents
 
 Tapping Daily Note (launcher long-press or a pinned shortcut) while the
 app was already in recents usually brought back whatever note was last on
@@ -1793,8 +1727,7 @@ Intent it was pinned with, so =publish()= also =updateShortcuts= by id
 on the next open after install. Covered by =QuickActionsTest= and
 =scripts/bin/android-e2e notes daily-note-shortcut=.
 
-* 2026-10-24 Grayscale mode switches to Modus high-contrast themes
-<2026-10-24 Fri>
+* Grayscale mode switches to Modus high-contrast themes
 
 While the phone's grayscale accessibility option (Settings → Accessibility →
 Color and motion → Color correction → Grayscale) is on, the app now renders
@@ -1810,16 +1743,14 @@ near-black — no per-level hue differentiation, ≥9:1 luminance contrast
 throughout, pinned by unit tests. Covered by
 =scripts/bin/android-e2e notes grayscale-high-contrast=.
 
-* 2026-10-21 View-mode checkbox toggles no longer toast "Saved"
-<2026-10-21 Wed>
+* View-mode checkbox toggles no longer toast "Saved"
 
 The checkbox itself is the confirmation. Once the write happens on the
 tap, a "Saved" snackbar over the note was just noise. Checkbox toggles
 still persist immediately and still emit =note_save=; they no longer set
 the document snackbar. Other saves (editor close, TODO, undo) still toast.
 
-* 2026-10-21 View-mode checkbox toggles save immediately
-<2026-10-21 Wed>
+* View-mode checkbox toggles save immediately
 
 Tapping a checkbox in view mode updated the rendered box, then waited 3
 seconds before writing the file. The "Saved" toast is posted from that
@@ -1833,8 +1764,7 @@ reload see the new state at once. Other structural edits (TODO swipe,
 undo) still coalesce. Covered by
 =scripts/bin/android-e2e notes checkbox-instant-save=.
 
-* 2026-10-20 Edit and view keep the same place in a long note
-<2026-10-20 Tue>
+* Edit and view keep the same place in a long note
 
 Toggling between the plain-text editor and the rendered note used to jump
 back to the top: each screen owned its own scroll state, and closing the
@@ -1848,8 +1778,7 @@ off until you tap or type, so it cannot yank a restored scroll back to
 offset 0. Covered by =SourceAnchorTest= and
 =scripts/bin/android-e2e notes edit-view-scroll=.
 
-* 2026-10-20 Pull-to-search works in the note editor; results open in view mode
-<2026-10-20 Mon>
+* Pull-to-search works in the note editor; results open in view mode
 
 The full-note editor gets the same note-switcher triggers as the viewer:
 pull down at the top of the text, or drag down the title bar (from any
@@ -1863,8 +1792,7 @@ capture editors pass nothing and keep the old gesture-free behaviour.
 Covered by =scripts/bin/android-e2e notes editor-pull-search= (both
 triggers + view-mode open + back to the edited note's view).
 
-* 2026-10-20 Pull down on the note title opens the note-switcher search
-<2026-10-20 Mon>
+* Pull down on the note title opens the note-switcher search
 
 New trigger for the note-switcher search: drag down anywhere on the top bar
 (title included) while viewing a note or a narrowed subtree — works from any
@@ -1881,8 +1809,7 @@ the files/note list) unchanged — regression-covered by
 =title-pull-search= (opens the longest note, scrolls deep, asserts the
 top line moved, pulls on the bar, and that the scroll position survives).
 
-* 2026-10-17 Files screen pull-to-search gets the same pill + content offset
-<2026-10-17 Sat>
+* Files screen pull-to-search gets the same pill + content offset
 
 The main notes list's pull-down-to-search now shows the same search-pill
 affordance and 64dp content-follows-pull offset as the note views — one
@@ -1891,8 +1818,7 @@ material3's =PullToRefreshBox= with a blank indicator (which also carried
 the stranded-distanceFraction latent bug). e2e scenario extended to cover
 the files-screen pull (pill screenshot + search opens + close).
 
-* 2026-10-17 Pull down at the top of a note opens the note-switcher search
-<2026-10-17 Sat>
+* Pull down at the top of a note opens the note-switcher search
 
 Viewing a note (or a narrowed subtree) and pulling down past the threshold
 while already scrolled to the top now opens a full-screen search overlay —
@@ -1910,8 +1836,7 @@ there is no per-frame recomposition. Verified end-to-end on the tp emulator:
 =scripts/bin/android-e2e notes pull-down-search= (open → pull → search →
 switch → recency → dismiss) + vision pass.
 
-* 2026-10-06 s2 URLs are capability names (token in the filename)
-<2026-10-06 Tue>
+* s2 URLs are capability names (token in the filename)
 
 Server-side change: =POST /upload= now names files
 ==<yymmdd>-<slug>.<32-hex-token>.<ext>== with a 128-bit CSPRNG token,
@@ -1926,8 +1851,7 @@ upload URL and flow are unchanged; the KDoc in =attach/AttachmentUploader.kt=, t
 fixture now describe the new URL shape. Version bump lands with the next
 =android-release= build.
 
-* 2026-10-06 Image attachments upload to s2 root, not agent/
-<2026-10-06 Tue>
+* Image attachments upload to s2 root, not agent/
 
 "Attach image" now POSTs to =the configured upload endpoint= (new root
 route on the api app) instead of =/agent/upload=. Returned URLs are
@@ -1938,8 +1862,7 @@ the upload URL changed (=build.gradle.kts=); =attach/AttachmentUploader.kt= beha
 otherwise identical. Existing notes with =/agent/= URLs keep rendering —
 that route and folder are unchanged.
 
-* 2026-10-06 Attach images to notes via S2 uploads
-<2026-10-06 Tue>
+* Attach images to notes via S2 uploads
 
 The editor toolbar gained an "Attach image" button (image icon, next to
 Link). It opens the Android photo picker, uploads the picked file to S2
@@ -1957,7 +1880,6 @@ extension, quoted-JSON response parsing). Unit tests:
 =ui/editor/ImageInsertTest.kt=.
 
 * Autocorrect on Enter no longer breaks list continuation
-<2026-09-19 Sat>
 
 Gboard delivers Enter-with-autocorrect as one edit that rewrites the last
 word (=ipad= → =iPad=) and appends the newline, with the composing span
@@ -1971,8 +1893,7 @@ newline-count +1, so normal typing never diffs. Multi-line pastes are
 still rejected. Real telemetry hunks are pinned as tests in
 =ListContinuationTest=. Details: =$home_repo/apps/android/learnings/autocorrect-enter-list-continuation.md=.
 
-* 2026-09-13 Narrow editor can never silently drop typed text
-<2026-09-13 Sat>
+* Narrow editor can never silently drop typed text
 
 Session: =recover-conscience-note= (devsession mh8but). Root incident: the
 checklist notes typed after the evening walk
