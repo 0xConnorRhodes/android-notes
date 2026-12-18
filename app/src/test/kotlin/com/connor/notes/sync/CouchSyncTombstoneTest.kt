@@ -24,7 +24,7 @@ import java.io.File
 /**
  * JVM tests for the tombstone (deleted:true) guards in [CouchSync].
  *
- * Reproduces the 2026-11-15 example-note.org zombie: Winter renamed the note over
+ * Reproduces the 2026-11-15 example-note.org zombie: the agent renamed the note over
  * SSH (mv = delete + create), the desktop sync daemon tombstoned the CouchDB doc, and ten
  * minutes later the phone's push PUT `deleted:false` over the tombstone with
  * its stale local copy — the note resurrected on the build host with its original
