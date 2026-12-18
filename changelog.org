@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* Test connection buttons in Settings
+* Test connection buttons in Settings (v153)
 <2026-12-17 Thu>
 
 Each connection section in Settings (Sync, Attachments, Send to
