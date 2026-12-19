@@ -3,6 +3,7 @@ package com.connor.notes.sendtoagent
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -177,9 +178,13 @@ object SendFailureNotifier {
 
     fun notifyFailed(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Send to Agent failures", NotificationManager.IMPORTANCE_DEFAULT)
-        )
+        // NotificationChannel is API 26+; on 24/25 notify works without a
+        // channel, same fallback as AgendaNotifier.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "Send to Agent failures", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_asterisk)
             .setContentTitle("Message to Agent could not be sent")

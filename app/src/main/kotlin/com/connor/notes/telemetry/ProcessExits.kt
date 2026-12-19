@@ -5,6 +5,7 @@ import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import androidx.annotation.RequiresApi
 import com.connor.notes.BuildConfig
 import java.time.Instant
 
@@ -109,6 +110,8 @@ object ProcessExitReporter {
         if (reported == 0) Log.i(TAG, "no new process exits to report")
     }
 
+    /** Only ever called from [reportNew], which gates on API 30 (R). */
+    @RequiresApi(Build.VERSION_CODES.R)
     private fun readTrace(info: ApplicationExitInfo): String? {
         val stream = info.traceInputStream ?: return null
         return stream.use { s ->

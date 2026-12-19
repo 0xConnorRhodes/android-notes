@@ -23,7 +23,10 @@ android {
 
     defaultConfig {
         applicationId = "com.connor.notes"
-        minSdk = 26
+        // 24 = Android 7.0 (Connor's Huawei MediaPad M3). java.time usage
+        // below is made API-24-safe by core library desugaring (see
+        // compileOptions), NOT by rewriting call sites.
+        minSdk = 24
         targetSdk = 35
         versionCode = (versionProps.getProperty("versionCode") ?: "1").toInt()
         versionName = versionProps.getProperty("versionName") ?: "1.0"
@@ -72,6 +75,12 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // java.time (QuickNote/TaskNote filename stamps, DailyNote,
+        // CouchClient/Telemetry Instants) on minSdk 24: desugar the JDK
+        // APIs down to the minSdk instead of Calendar/SimpleDateFormat
+        // rewrites. desugar_jdk_libs 2.1.x needs AGP 8.4+; this repo is
+        // on 8.7.3.
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions { jvmTarget = "17" }
 
@@ -93,6 +102,9 @@ android {
 }
 
 dependencies {
+    // Core library desugaring (java.time et al. on minSdk 24).
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+
     val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
     implementation(composeBom)
 
