@@ -123,12 +123,13 @@ fun FileDataSource.bindEngine(
     onReady: suspend (CouchSync) -> Unit = {},
 ) {
     scope.launch {
-        val engine = sync ?: run {
-            app.syncReady.first { it }
-            app.sync
-        } ?: return@launch
-        sync = engine
-        onReady(engine)
+        // Follow engine swaps: when sync settings change in-process the
+        // controller replaces the engine, and this source must push and
+        // subscribe through the new one, not the stopped old one.
+        app.syncEngine.collectLatest { engine ->
+            sync = engine
+            if (engine != null) onReady(engine)
+        }
     }
 }
 

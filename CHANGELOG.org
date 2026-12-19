@@ -1,5 +1,13 @@
 #+title: notes changelog
 
+* Sync settings apply immediately, no relaunch needed
+
+Importing a settings bundle, or editing the Sync section by hand, now
+restarts the sync engine in-process. Before, the engine read the sync
+settings once at launch, so an import in a running app synced nothing
+until the app was force-stopped and relaunched. Clearing the sync
+settings stops sync; an unchanged config never restarts the engine.
+
 * Settings import: fill connection sections from a bundle file (v154)
 
 First setup on a new device no longer means typing server values by

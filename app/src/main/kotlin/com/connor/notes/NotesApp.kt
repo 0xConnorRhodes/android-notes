@@ -6,6 +6,7 @@ import android.util.Log
 import com.connor.notes.data.Preferences
 import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.CouchSyncConfig
+import com.connor.notes.sync.SyncEngineController
 import com.connor.notes.sync.SyncOptOut
 import com.connor.notes.telemetry.Telemetry
 import com.connor.notes.ui.QuickActions
@@ -45,11 +46,11 @@ class NotesApp : Application() {
     lateinit var notesTree: com.connor.notes.sync.NotesTree
         private set
 
-    /** The CouchDB sync engine. Created eagerly once the user-entered
-     *  sync settings are complete; starts its longpoll loop on first
-     *  foreground. Null in unit tests, when the e2e sync opt-out marker
-     *  is present (see [SyncOptOut]), and while sync is unconfigured —
-     *  sync stays off until the user fills in Settings. */
+    /** The CouchDB sync engine, owned by [SyncEngineController]: created
+     *  once the user-entered sync settings are complete and recreated
+     *  in-process whenever they change. Null in unit tests, when the e2e
+     *  sync opt-out marker is present (see [SyncOptOut]), and while sync
+     *  is unconfigured. */
     var sync: CouchSync? = null
         private set
 
@@ -59,6 +60,12 @@ class NotesApp : Application() {
      *  bootstrapping and would stay stuck on a placeholder. */
     private val _syncReady = MutableStateFlow(false)
     val syncReady: StateFlow<Boolean> = _syncReady.asStateFlow()
+
+    /** The current engine as a flow, so long-lived consumers (open
+     *  documents) follow in-process engine swaps when sync settings
+     *  change instead of holding the stopped old engine. */
+    private val _syncEngine = MutableStateFlow<CouchSync?>(null)
+    val syncEngine: StateFlow<CouchSync?> = _syncEngine.asStateFlow()
 
     /** The single running org clock, scanned from the org files themselves
      *  (an open CLOCK line in a LOGBOOK). No separate clock state is kept. */
@@ -141,25 +148,47 @@ class NotesApp : Application() {
             if (BuildConfig.E2E && com.connor.notes.sync.SyncHold.markerPresent(filesDir)) {
                 com.connor.notes.sync.SyncHold.engage()
             }
+            // Sync stays off until the user-entered settings are
+            // complete. The controller observes the settings for the
+            // life of the process: a settings import or a manual edit
+            // stops the old engine and starts a new one in-process, so
+            // new settings take effect immediately instead of on next
+            // launch.
+            val controller = SyncEngineController(
+                settings = preferences.flow.map { p ->
+                    if (preferences.syncConfigured(p)) {
+                        CouchSyncConfig(
+                            url = p.syncUrl,
+                            db = p.syncDb,
+                            user = p.syncUser,
+                            password = p.syncPassword,
+                            device = p.syncDevice,
+                        )
+                    } else {
+                        null
+                    }
+                },
+                create = { config -> createSyncWithRetry(config) },
+                start = { it.start() },
+                stop = { it.stop() },
+            )
+            controller.launchIn(scope)
             scope.launch {
-                // Sync stays off until the user-entered settings are
-                // complete. When they are, the engine is created once per
-                // process (changing settings takes effect on next launch).
-                val p = preferences.load()
-                if (!preferences.syncConfigured(p)) {
-                    Log.i(TAG, "sync not configured; staying off")
-                    return@launch
-                }
-                val s = createSyncWithRetry(p)
-                sync = s
-                _syncReady.value = true
-                s.start()
-                // Remote pulls can add/edit/remove SCHEDULED/DEADLINE
-                // lines — refresh the alarm agenda when they land (the
-                // BackgroundScheduler's SyncWorker hook covers the case
-                // where this collector isn't subscribed yet).
-                scope.launch {
-                    s.remoteFileChanges.collect { com.connor.notes.notifications.AgendaAlarms.refreshSoon() }
+                controller.engine.collect { engine ->
+                    sync = engine
+                    _syncReady.value = engine != null
+                    if (engine != null) {
+                        // Remote pulls can add/edit/remove SCHEDULED/
+                        // DEADLINE lines: refresh the alarm agenda when
+                        // they land (the BackgroundScheduler's SyncWorker
+                        // hook covers the case where this collector is
+                        // not subscribed yet).
+                        launch {
+                            engine.remoteFileChanges.collect {
+                                com.connor.notes.notifications.AgendaAlarms.refreshSoon()
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -186,20 +215,11 @@ class NotesApp : Application() {
      *  an engine that would never exist — until the process happened to be
      *  restarted. Retrying keeps the kick deterministic: the bootstrap
      *  runs as soon as the transient clears. */
-    private suspend fun createSyncWithRetry(p: com.connor.notes.data.PreferencesData): CouchSync {
+    private suspend fun createSyncWithRetry(config: CouchSyncConfig): CouchSync {
         var failures = 0
         while (true) {
             try {
-                return CouchSync.create(
-                    notesDir,
-                    CouchSyncConfig(
-                        url = p.syncUrl,
-                        db = p.syncDb,
-                        user = p.syncUser,
-                        password = p.syncPassword,
-                        device = p.syncDevice,
-                    ),
-                )
+                return CouchSync.create(notesDir, config)
             } catch (e: Exception) {
                 failures++
                 Log.e(TAG, "Failed to create CouchSync (attempt $failures); retrying", e)

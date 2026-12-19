@@ -56,8 +56,9 @@ nothing is baked into the build:
 
 - **CouchDB sync** (Settings > Sync): server URL, database, username,
   device name, and password (Keystore-encrypted at rest). Sync stays
-  off until every field is set; the engine reads the settings once per
-  process, so changes apply on next launch. The sync engine needs the
+  off until every field is set; SyncEngineController observes the
+  settings and recreates the engine in-process on change, so an import
+  or edit takes effect immediately. The sync engine needs the
   `_design/notes/_view/by_path` view installed in the database (the
   desktop sync daemon installs it).
 - **Attachment upload** (Settings > Attachments): a full upload
