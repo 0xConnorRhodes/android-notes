@@ -1,5 +1,33 @@
 #+title: notes changelog
 
+* Settings import: fill connection sections from a bundle file (v154)
+
+First setup on a new device no longer means typing server values by
+hand. Settings gains an Import settings section at the top: pick a
+settings bundle file from the synced folder (or open one straight
+from the folder browser, which routes into the app as a VIEW intent
+instead of opening the JSON in the editor), see which connection
+sections it fills and which fields this app does not use, approve
+once, and every value lands in the same DataStore the settings page
+writes through. The sync password, the attachment upload key, and
+the Send to Agent token are stored Keystore-encrypted exactly as if
+typed.
+
+After the import the Sync, Attachments, and Send to Agent sections
+are probed with the values as stored, and each outcome is shown
+verbatim — the same text the section's own Test connection button
+produces (OK with the HTTP status, or the raw error). Values are
+never displayed anywhere in the flow: the summary names fields, the
+results name sections.
+
+A bundle addressed to another app is refused by name before any
+approval is offered, a malformed file shows the raw parse error, and
+fields the app does not know are reported as unused rather than
+silently dropped, so one bundle shape can carry a superset for
+several apps. The bundle format is generic across apps: JSON with
+the app id, a format version, and simple scalar fields keyed by
+stable names.
+
 * Test connection buttons in Settings (v153)
 
 Each connection section in Settings (Sync, Attachments, Send to

@@ -59,6 +59,14 @@
                 <data android:mimeType="text/*" />
                 <data android:pathPattern=".*\.org" />
             </intent-filter>
+            <!-- Settings import: a settings bundle (JSON) opened from the
+                 synced settings folder routes here; the import section
+                 offers one approval tap before anything is written. -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/json" />
+            </intent-filter>
             <!-- Open remote Org documents -->
             <intent-filter android:label="@string/app_name">
                 <action android:name="android.intent.action.VIEW" />

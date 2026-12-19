@@ -84,7 +84,12 @@ android {
     // so CouchClient's JSON parsing is exercisable without an emulator
     // (CouchSyncTombstoneTest drives the tombstone guards against a fake
     // OkHttp interceptor).
-    testOptions { unitTests.isReturnDefaultValues = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        // Robolectric (settings import: DataStore writes + the import
+        // section UI) needs the resources on the JVM.
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
@@ -128,4 +133,11 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-graphics")
     // Real org.json for JVM tests (the android.jar stub throws/returns nulls).
     testImplementation("org.json:json:20240303")
+    // Settings import: DataStore + the import section under Robolectric
+    // (rung 1), and the Compose test drives for the section's states.
+    testImplementation("org.robolectric:robolectric:4.15.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

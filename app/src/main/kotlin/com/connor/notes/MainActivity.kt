@@ -130,6 +130,9 @@ class MainActivity : ComponentActivity() {
             val scheme = uri.scheme?.lowercase()
             return when {
                 CaptureHandler.isCaptureUri(uri) -> { CaptureHandler.runWithToast(this, NotesApp.get(this), uri); null }
+                // A settings bundle (JSON) opened from the synced folder:
+                // routes to the import section, never into the editor.
+                intent.type == "application/json" -> NavRequest.ImportSettings(uri.toString())
                 scheme == "http" || scheme == "https" -> NavRequest.OpenDocument("web", uri.toString())
                 scheme == "content" || scheme == "file" -> NavRequest.OpenDocument("native", uri.toString())
                 else -> null

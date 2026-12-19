@@ -51,7 +51,12 @@ import kotlinx.coroutines.launch
  *  toggles (save changes, remote images, local links, decrypt). */
 @OptIn(ExperimentalMaterial3Api::class, coil.annotation.ExperimentalCoilApi::class)
 @Composable
-fun SettingsScreen(app: NotesApp, onBack: () -> Unit, onOpenToolbarSettings: () -> Unit = {}) {
+fun SettingsScreen(
+    app: NotesApp,
+    pendingImportUri: String? = null,
+    onBack: () -> Unit,
+    onOpenToolbarSettings: () -> Unit = {},
+) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val prefs by app.preferences.flow.collectAsState(initial = PreferencesData())
@@ -66,6 +71,11 @@ fun SettingsScreen(app: NotesApp, onBack: () -> Unit, onOpenToolbarSettings: () 
         },
     ) { padding ->
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
+            // Import first: first-run setup is the top action.
+            item {
+                ImportSection(preferences = app.preferences, pendingUri = pendingImportUri)
+            }
+            item { HorizontalDivider() }
             // Connection sections first: they gate the app's core behavior
             // (sync is off without them), so they lead the list.
             item { ListHeader("Sync") }

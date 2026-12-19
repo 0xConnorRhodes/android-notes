@@ -32,7 +32,7 @@ object Routes {
     const val document = "document/{sourceType}/{sourceArg}"
     const val editor = "editor/{sourceType}/{sourceArg}?autoFocus={autoFocus}&caret={caret}&scrollLine={scrollLine}&anchorY={anchorY}"
     const val narrow = "narrow/{sourceType}/{sourceArg}/{target}"
-    const val settings = "settings"
+    const val settings = "settings?importUri={importUri}"
     const val toolbarSettings = "toolbarSettings"
     const val capture = "capture"
     const val captureEdit = "captureEdit/{path}"
@@ -74,6 +74,9 @@ sealed class NavRequest {
     object QuickNote : NavRequest()
     /** Create seeded `t/<stamp>.org` and open the editor with autofocus. */
     object NewTask : NavRequest()
+    /** A settings bundle (application/json) opened from outside: open
+     *  Settings with the file preloaded for the one approval tap. */
+    data class ImportSettings(val uri: String) : NavRequest()
 }
 
 @Composable
@@ -101,6 +104,14 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
             is NavRequest.OpenDocument -> {
                 Telemetry.event("nav_request", mapOf("kind" to "document", "arg" to r.arg))
                 navigateFromShortcut(Routes.document(r.type, r.arg))
+                onNavConsumed()
+            }
+            // A settings bundle opened from outside pushes Settings to the
+            // top so the import section is front and center with its one
+            // approval tap.
+            is NavRequest.ImportSettings -> {
+                Telemetry.event("nav_request", mapOf("kind" to "settings-import"))
+                navigateFromShortcut("settings?importUri=" + android.net.Uri.encode(r.uri))
                 onNavConsumed()
             }
             // Open today's daily note, seeding a templated placeholder if it
@@ -365,9 +376,13 @@ fun NotesNavHost(app: NotesApp, pendingNav: NavRequest, onNavConsumed: () -> Uni
                 },
             )
         }
-        composable(Routes.settings) {
+        composable(
+            route = Routes.settings,
+            arguments = listOf(navArgument("importUri") { defaultValue = "" }),
+        ) { entry ->
             SettingsScreen(
                 app = app,
+                pendingImportUri = entry.arguments?.getString("importUri"),
                 onBack = { nav.popBackStack() },
                 onOpenToolbarSettings = { nav.navigate(Routes.toolbarSettings) },
             )

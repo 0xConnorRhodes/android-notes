@@ -70,8 +70,10 @@ data class PreferencesData(
 enum class ThemeMode { System, Light, Dark }
 enum class Policy { Allow, Deny, Ask }
 
-/** Mutable preferences facade backed by DataStore. Lives in the app container. */
-class Preferences(private val context: Context) {
+/** Mutable preferences facade backed by DataStore. Lives in the app container.
+ *  [cipher] is injectable so tests can drive the secret setters without the
+ *  Android Keystore (same shape as the movie player's SettingsStore). */
+class Preferences(private val context: Context, cipher: SecretCipher = KeystoreCipher()) {
 
     private val store get() = context.notesDataStore
 
@@ -111,7 +113,7 @@ class Preferences(private val context: Context) {
 
     // --- user-entered service settings. Secrets go through the
     // Keystore cipher before they touch disk.
-    private val cipher: SecretCipher = KeystoreCipher()
+    private val cipher: SecretCipher = cipher
 
     suspend fun setSyncServer(url: String, db: String, user: String, device: String) = update {
         it[Keys.syncUrl] = url.trim()
