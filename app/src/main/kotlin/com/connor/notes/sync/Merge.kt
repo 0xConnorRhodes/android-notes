@@ -71,7 +71,7 @@ fun merge3(base: String, ours: String, theirs: String, policy: MergePolicy = Mer
                 // (one side truncated/shortened, the other extended it). Take
                 // the superset per line: it contains both sides' full text,
                 // so no policy choice is needed and nothing is lost.
-                out += supersetResolution(oSeg, tSeg)
+                out += supersetResolution(oSeg, tSeg, policy)
             }
             else -> {
                 hadConflict = true
@@ -147,14 +147,28 @@ private fun supersetDiff(a: List<String>, b: List<String>): Boolean {
 }
 
 /** For a pair guaranteed by [supersetDiff], the superset line (keeps the
- *  superset side's leading whitespace), or the shared line. */
-private fun supersetResolution(a: List<String>, b: List<String>): List<String> =
+ *  superset side's leading whitespace), or the shared line. Under [markers]
+ *  the superset side is kept verbatim (the truncated-insertion tests pin
+ *  this: theirs is stored on disk as it arrived). Under [ours] the chosen
+ *  line's trailing whitespace is stripped (supersetWinsUnderOursPolicyToo
+ *  pins this): a silent rewrite of ours must not add a trailing character
+ *  neither base nor ours carried — trailing whitespace is insignificant by
+ *  this file's rules, and the dictation superset usually ends with it. */
+private fun supersetResolution(
+    a: List<String>,
+    b: List<String>,
+    policy: MergePolicy,
+): List<String> =
     List(a.size) { i ->
         val at = a[i].trimStart()
         val bt = b[i].trimStart()
-        when {
+        val chosen = when {
             a[i] == b[i] || at.contains(bt) -> a[i]
             else -> b[i]
+        }
+        when (policy) {
+            MergePolicy.markers -> chosen
+            MergePolicy.ours -> chosen.trimEnd()
         }
     }
 
