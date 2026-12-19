@@ -1,6 +1,6 @@
 #+title: notes changelog
 
-* Sync settings apply immediately, no relaunch needed (v155)
+* Sync settings apply immediately, no relaunch needed (v156)
 
 Importing a settings bundle, or editing the Sync section by hand, now
 restarts the sync engine in-process. Before, the engine read the sync
