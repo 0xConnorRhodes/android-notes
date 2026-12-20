@@ -1,4 +1,4 @@
-* Legacy launcher icons for Android 7.0
+* Legacy launcher icons for Android 7.0 (v160)
 
 The manifest shipped only adaptive launcher icons
 (mipmap-anydpi-v26), which Android 7.0 (API 24/25) cannot load;
