@@ -1,3 +1,23 @@
+* Voice messages record in a format every supported device can encode (v161)
+
+Voice sends always asked MediaRecorder for OGG output with the Opus
+encoder, both added in Android 10 (API 29). On Android 7 through 9
+the framework rejects the format outright and every recording failed
+immediately with "Could not start recording: Invalid output format".
+
+The recorder now picks the best container/encoder this device can
+actually record: OGG/Opus stays first on API 29+ where an Opus
+encoder is advertised (behavior on newer devices unchanged),
+MPEG-4/AAC wherever an AAC encoder exists (every supported level),
+and 3GP/AMR-NB as a last resort for devices without any AAC encoder.
+Recording attempts run best-first; a failed attempt releases its
+recorder and discards its partial file, and only when every attempt
+fails does the raw framework error surface, unsanitized. The queued
+send stores the recorded extension and the upload names the part and
+MIME after the format that recorded it (note.m4a, audio/mp4 for the
+AAC fallback); the transcription side accepts m4a, so delivery is
+unchanged. Format selection is unit-tested.
+
 * Legacy launcher icons for Android 7.0 (v160)
 
 The manifest shipped only adaptive launcher icons
