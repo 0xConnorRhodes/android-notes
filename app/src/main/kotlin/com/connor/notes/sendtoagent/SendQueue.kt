@@ -45,7 +45,9 @@ object SendStore {
     fun enqueueAudio(context: Context, ctx: NoteSendContext, recorded: File): String {
         val sendId = UUID.randomUUID().toString()
         val dir = dir(context, sendId).apply { mkdirs() }
-        recorded.copyTo(File(dir, "audio.ogg"), overwrite = true)
+        // Keep the recording's real extension (ogg/m4a/3gp): the
+        // worker derives the upload part name and MIME from it.
+        recorded.copyTo(File(dir, "audio.${recorded.extension}"), overwrite = true)
         recorded.delete()
         writePayload(dir, ctx, message = "")
         schedule(context, sendId)
@@ -55,7 +57,7 @@ object SendStore {
     fun enqueue(context: Context, ctx: NoteSendContext, message: String, audioFile: File?): String {
         val sendId = UUID.randomUUID().toString()
         val dir = dir(context, sendId).apply { mkdirs() }
-        audioFile?.copyTo(File(dir, "audio.ogg"), overwrite = true)
+        if (audioFile != null) audioFile.copyTo(File(dir, "audio.${audioFile.extension}"), overwrite = true)
         writePayload(dir, ctx, message)
         schedule(context, sendId)
         return sendId
@@ -74,11 +76,16 @@ object SendStore {
         File(dir, "payload.json").writeText(json.toString())
     }
 
+    /** The stored voice clip of a send (audio.<ext>), or null for a
+     *  text-only send. The extension carries the [RecordFormat]. */
+    fun loadAudio(dir: File): File? =
+        dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("audio.") }
+            ?.takeIf { it.length() > 0 }
+
     fun load(context: Context, sendId: String): Pair<JSONObject, File?> {
         val dir = dir(context, sendId)
         val json = JSONObject(File(dir, "payload.json").readText())
-        val audio = File(dir, "audio.ogg").takeIf { it.isFile && it.length() > 0 }
-        return json to audio
+        return json to loadAudio(dir)
     }
 
     fun delete(context: Context, sendId: String) {
@@ -141,7 +148,11 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             body.addFormDataPart("message", message)
         }
         if (audio != null) {
-            body.addFormDataPart("audio", "note.ogg", audio.asRequestBody("audio/ogg".toMediaType()))
+            // Name and MIME the part after the format that actually
+            // recorded it; queued sends from the older build stored
+            // audio.ogg and keep uploading as note.ogg.
+            val format = RecordFormat.byExtension(audio.extension) ?: RecordFormat.OGG_OPUS
+            body.addFormDataPart("audio", format.uploadFilename, audio.asRequestBody(format.mimeType.toMediaType()))
         }
         val request = Request.Builder()
             .url(p.agentUrl)

@@ -98,6 +98,7 @@ class SendToAgentController internal constructor() {
     var draft by mutableStateOf("")
     internal var recorder: MediaRecorder? = null
     internal var recordFile: File? = null
+    internal var recordFormat = RecordFormat.OGG_OPUS
     internal var pendingRecord = false
     internal lateinit var appContext: Context
     internal lateinit var scope: CoroutineScope
@@ -129,30 +130,47 @@ class SendToAgentController internal constructor() {
 
     fun startRecording() {
         captured = capture()
-        val file = File(appContext.cacheDir, "agent_send_rec_${System.currentTimeMillis()}.ogg")
-        val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(appContext) else @Suppress("DEPRECATION") MediaRecorder()
-        try {
-            rec.setAudioSource(MediaRecorder.AudioSource.MIC)
-            rec.setOutputFormat(MediaRecorder.OutputFormat.OGG)
-            rec.setAudioEncoder(MediaRecorder.AudioEncoder.OPUS)
-            rec.setOutputFile(file.absolutePath)
-            rec.setMaxDuration(MAX_RECORD_MS)
-            rec.setOnInfoListener { _, what, _ ->
-                if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
-                    stopRecording(true)
+        // Attempt the formats this device can actually record, best
+        // first ([RecordFormat.preferenceOrder]): OGG/Opus on API 29+,
+        // AAC below (and as an immediate fallback), AMR last. A failed
+        // attempt releases its recorder and deletes its partial file;
+        // only when every attempt failed does the toast show, with the
+        // raw framework message of the last attempt, unsanitized.
+        val formats = RecordFormat.preferenceOrder(
+            Build.VERSION.SDK_INT,
+            opusEncoder = hasEncoder("audio/opus"),
+            aacEncoder = hasEncoder("audio/mp4a-latm"),
+        )
+        var lastError: Exception? = null
+        for ((index, format) in formats.withIndex()) {
+            val file = File(appContext.cacheDir, "agent_send_rec_${System.currentTimeMillis()}_${index}.${format.fileExtension}")
+            val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(appContext) else @Suppress("DEPRECATION") MediaRecorder()
+            try {
+                rec.setAudioSource(MediaRecorder.AudioSource.MIC)
+                rec.setOutputFormat(format.outputFormat)
+                rec.setAudioEncoder(format.audioEncoder)
+                rec.setOutputFile(file.absolutePath)
+                rec.setMaxDuration(MAX_RECORD_MS)
+                rec.setOnInfoListener { _, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_DURATION_REACHED) {
+                        stopRecording(true)
+                    }
                 }
+                rec.prepare()
+                rec.start()
+                recorder = rec
+                recordFile = file
+                recordFormat = format
+                mode = SendMode.RECORDING
+                if (idleReleaseHaptic(IdleReleaseAction.START_RECORDING) == SendHapticSignal.START) tick()
+                return
+            } catch (e: Exception) {
+                lastError = e
+                runCatching { rec.release() }
+                file.delete()
             }
-            rec.prepare()
-            rec.start()
-        } catch (e: Exception) {
-            runCatching { rec.release() }
-            Toast.makeText(appContext, "Could not start recording: ${e.message}", Toast.LENGTH_LONG).show()
-            return
         }
-        recorder = rec
-        recordFile = file
-        mode = SendMode.RECORDING
-        if (idleReleaseHaptic(IdleReleaseAction.START_RECORDING) == SendHapticSignal.START) tick()
+        Toast.makeText(appContext, "Could not start recording: ${lastError?.message}", Toast.LENGTH_LONG).show()
     }
 
     fun tapIdle() {
