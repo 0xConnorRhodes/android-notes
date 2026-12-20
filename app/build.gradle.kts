@@ -23,7 +23,7 @@ android {
 
     defaultConfig {
         applicationId = "com.connor.notes"
-        // 24 = Android 7.0 (Connor's Huawei MediaPad M3). java.time usage
+        // 24 = Android 7.0 (the oldest fleet tablet). java.time usage
         // below is made API-24-safe by core library desugaring (see
         // compileOptions), NOT by rewriting call sites.
         minSdk = 24

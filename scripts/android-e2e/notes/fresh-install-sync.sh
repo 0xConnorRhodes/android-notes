@@ -7,7 +7,7 @@
 #
 # Pins the v134 benchmark rule (Connor, 2026-12-03): every leg of
 # real-time sync must match or beat v134 (leg 1 CouchDB->app 3.8 s,
-# leg 2 5.1 s, cold start 28.9 s on the Pixel 8a). On the v135 code a
+# leg 2 5.1 s, cold start 28.9 s on the test phone). On the v135 code a
 # fresh install's bootstrap flushed the whole sync-state file once per
 # note (O(n^2) writes of every note's ancestor text) and the engine's
 # catch-up and longpoll sat blocked behind it, so the device's legs

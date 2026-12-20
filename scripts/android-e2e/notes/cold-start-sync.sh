@@ -4,7 +4,7 @@
 # is on the phone within seconds of relaunch.
 #
 # This is leg 4 of the 2026-12-03 real-device sync test as a repeatable
-# scenario. On the Pixel 8a that day, v135 took 190.6s for this leg:
+# scenario. On the test phone that day, v135 took 190.6s for this leg:
 # the edit reached CouchDB 1.5s after the file write and the app was
 # relaunched 1s later, but no sync_bootstrap fired for ~186s, so the
 # relaunched app opened the note from its stale local copy. Two startup

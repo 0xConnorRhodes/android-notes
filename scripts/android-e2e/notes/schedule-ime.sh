@@ -7,7 +7,7 @@
 #   scripts/bin/android-e2e notes schedule-ime                # phone AVD
 #   scripts/bin/android-e2e notes schedule-ime --device-class fold
 #
-# 2026-12-10 bug (Connor, Pixel 8a): with the keyboard up over the Time or
+# 2026-12-10 bug (real-device report): with the keyboard up over the Time or
 # Warning field, the sheet stayed put and the keyboard covered the calendar
 # grid and everything below it. The fix pads the sheet by WindowInsets.ime;
 # this scenario asserts the keyboard-open geometry: tabs, date line,

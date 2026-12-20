@@ -134,7 +134,7 @@ shot() {
         echo "e2e: FAIL - status bar illegible in $1" >&2; exit 1; }
 }
 
-# On a real phone (Pixel 8a, API 37) uiautomator's dump omits the app's
+# On a real phone (API 37 test device) uiautomator's dump omits the app's
 # EditText node while the soft keyboard is up, so every dump/assert in
 # this scenario hides the IME first. BACK dismisses only the IME while
 # it is shown; the field keeps focus, so later Enter/typing still work.
