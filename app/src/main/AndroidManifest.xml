@@ -53,7 +53,8 @@
                 <data android:pathPattern=".*\..*\..*\..*\.org" />
             </intent-filter>
             <!-- Open .org files by MIME type -->
-            <intent-filter android:label="@string/app_name">
+            <intent-filter android:label="@string/app_name"
+                tools:ignore="AppLinkUrlError">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/*" />
@@ -62,13 +63,15 @@
             <!-- Settings import: a settings bundle (JSON) opened from the
                  synced settings folder routes here; the import section
                  offers one approval tap before anything is written. -->
-            <intent-filter android:label="@string/app_name">
+            <intent-filter android:label="@string/app_name"
+                tools:ignore="AppLinkUrlError">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/json" />
             </intent-filter>
             <!-- Open remote Org documents -->
-            <intent-filter android:label="@string/app_name">
+            <intent-filter android:label="@string/app_name"
+                tools:ignore="AppLinkUrlError">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
@@ -119,13 +122,13 @@
              approval screen and never applies without the tap. See
              data/AdbImport.kt for the security model. -->
         <provider
-            android:name=".data.AdbImportProvider"
+            android:name=".AdbImportProvider"
             android:authorities="${applicationId}.adbimport"
             android:exported="true"
             android:grantUriPermissions="false" />
 
         <activity
-            android:name=".data.AdbImportActivity"
+            android:name=".AdbImportActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"

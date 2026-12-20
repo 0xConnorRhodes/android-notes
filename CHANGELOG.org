@@ -11,6 +11,14 @@ the framework's fill semantics into the central 72/108 window a
 launcher mask shows (same composition, not a zoomed crop). API 26 and
 above keep the adaptive icon; minSdk stays 24.
 
+Also fixes the v159 release: the adb-import provider and activity
+moved to the root package, but the manifest still pointed at
+`.data.AdbImportProvider` / `.data.AdbImportActivity` — classes that
+do not exist, so the provider fails to instantiate at process start
+and the app crashes before any UI. Both entries now name the real
+classes. The file-open intent filters are annotated for the
+app-link lint check they intentionally do not satisfy (no web URL).
+
 * Settings import over ADB: the bundle applies from adb shell, gated like the in-app import (v159)
 
 The settings bundle the in-app import takes now also arrives over
