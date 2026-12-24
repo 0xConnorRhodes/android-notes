@@ -1,13 +1,13 @@
 * Voice messages record in a format every supported device can encode (v161)
 
-Voice sends always asked MediaRecorder for OGG output with the Opus
+Voice sends always recorded OGG output with the Opus
 encoder, both added in Android 10 (API 29). On Android 7 through 9
 the framework rejects the format outright and every recording failed
 immediately with "Could not start recording: Invalid output format".
 
 The recorder now picks the best container/encoder this device can
 actually record: OGG/Opus stays first on API 29+ where an Opus
-encoder is advertised (behavior on newer devices unchanged),
+encoder is advertised (newer devices behave the same),
 MPEG-4/AAC wherever an AAC encoder exists (every supported level),
 and 3GP/AMR-NB as a last resort for devices without any AAC encoder.
 Recording attempts run best-first; a failed attempt releases its
@@ -495,8 +495,7 @@ and narrow views keep the original bottom-right position.
 * Send to Agent: editor button sits above the toolbar (v124)
 
 In edit mode the floating snowflake button sat on top of the
-editor's bottom toolbar, covering its right-end buttons (Connor's
-screenshot, folded portrait, samplelog.org). Fix: the editor
+editor's bottom toolbar, covering its right-end buttons (folded portrait, samplelog.org). Fix: the editor
 measures its toolbar's height and the button is offset up by
 that height plus its usual 16dp bottom margin, so in edit mode
 it floats above the toolbar and never covers a toolbar button.
@@ -696,7 +695,7 @@ open on it), plus status-bar legibility on the overlay screenshot.
 * Agenda: taps keep applying right after a state change; tasks are found by what they are, not by a line the last edit moved (v116)
 
 After marking a task DONE in the Agenda, swiping the state of other rows
-often did nothing (Connor's recording, 2026-11-28 06:15, v115: 244
+often did nothing (2026-11-28 06:15, v115: 244
 tasks, one cycled to DONE, then several swipes on "water the plants
 Buy more cutlery for the parish" never take while a later one removes a different task). Intermittent
 from the first state change on.
@@ -1127,8 +1126,8 @@ and no drag handling anywhere. No downward drag or fling, fast or
 slow, starting anywhere on the sheet, moves it at all. Overscroll is
 disabled inside so a pull at the top of the content cannot stretch
 it either. A diagonal swipe on the month grid now changes the month
-and leaves the sheet where it was. Dismissal still works the two
-ways Connor uses: tapping the scrim above the sheet, and the system
+and leaves the sheet where it was. Dismissal still works both
+ways: tapping the scrim above the sheet, and the system
 back gesture. The sheet keeps the modal look (rounded top corners,
 drag handle pill, now visual only) and everything else is unchanged:
 the constant-height 6-row month calendar, swipe left/right between
@@ -1246,8 +1245,7 @@ phone AVD — sheet-scroll/dump race.
 The toolbar Indent button crashed the app on the first tap whenever the
 caret sat at the END of a line — the normal spot after tapping a
 list item (telemetry: `StringIndexOutOfBoundsException: begin 899, end
-898, length 900` at `changeIndent`, 2026-11-23 22:13 UTC = Connor's
-4:13 PM CST report). The old `lineRangeFor` helper treated both newline
+898, length 900` at `changeIndent`, 2026-11-23 22:13 UTC, 4:13 PM CST). The old `lineRangeFor` helper treated both newline
 searches inclusively, so a collapsed caret parked exactly ON its line's
 `\n` made `lastIndexOf` and `indexOf` find the same character and
 return an inverted range; `toggleLinePrefix` (the list buttons) shared
@@ -1362,7 +1360,7 @@ copies now use the safe forms.
 
 * Insert headline keeps the caret on the heading text; toolbar settings rows tick when they lift
 
-Follow-up to yesterday's toolbar work, from Connor using v93 on the
+Follow-up to yesterday's toolbar work, found using v93 on the
 phone. Pressing Insert headline left the caret at the very start of the
 line, before the stars, so typing the heading name meant moving the
 caret first. The button now preserves the caret's offset within the
