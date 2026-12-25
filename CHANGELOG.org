@@ -1,4 +1,4 @@
-* Voice messages record in a format every supported device can encode (v161)
+* Voice messages record in a format every supported device can encode (v162)
 
 Voice sends always recorded OGG output with the Opus
 encoder, both added in Android 10 (API 29). On Android 7 through 9
