@@ -37,7 +37,10 @@ class TlsGateTest {
     @Test
     @Config(sdk = [24])
     fun api24WiresTheBundledStack() {
-        Tls.init(context)
+        // SUN pinned: earlier Robolectric tests can register their own
+        // X.509 provider in this shared JVM, and its factory parses the
+        // bundle to zero certificates.
+        Tls.init(context, java.security.cert.CertificateFactory.getInstance("X.509", "SUN"))
         assertTrue("the bundled roots must be wired in on API 24",
             Tls.bundledTrustInstalled)
         // The client handed to every HTTP surface carries the bundled

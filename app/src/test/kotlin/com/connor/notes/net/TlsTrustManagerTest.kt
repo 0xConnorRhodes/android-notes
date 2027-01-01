@@ -20,7 +20,10 @@ class TlsTrustManagerTest {
     private val bundle = File("src/main/assets/tls/mozilla-roots.pem")
 
     private fun bundledCerts(): List<Certificate> =
-        CertificateFactory.getInstance("X.509")
+        // SUN pinned: earlier Robolectric tests can register their own
+        // X.509 provider in this shared JVM, and its factory parses the
+        // bundle to zero certificates.
+        CertificateFactory.getInstance("X.509", "SUN")
             .generateCertificates(bundle.inputStream())
             .toList()
 

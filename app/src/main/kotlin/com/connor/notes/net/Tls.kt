@@ -83,6 +83,14 @@ object Tls {
      *  API 29+ this is a deliberate no-op: the platform stack and root
      *  store stay in use, unchanged. */
     fun init(context: Context) {
+        init(context, CertificateFactory.getInstance("X.509"))
+    }
+
+    /** The seam behind [init]. The factory is a parameter because JVM
+     *  test environments can register their own X.509 providers; tests
+     *  pin the SUN factory so result cannot depend on what ran earlier
+     *  in the same JVM. */
+    internal fun init(context: Context, certFactory: CertificateFactory) {
         if (Build.VERSION.SDK_INT >= PLATFORM_TLS_MIN_SDK) {
             Log.i(TAG, "Android ${Build.VERSION.SDK_INT}: the platform TLS stack stays in use, unchanged")
             return
@@ -97,7 +105,7 @@ object Tls {
         }
         try {
             val certs = context.assets.open(ROOTS_ASSET).use { input ->
-                CertificateFactory.getInstance("X.509").generateCertificates(input).toList()
+                certFactory.generateCertificates(input).toList()
             }
             require(certs.isNotEmpty()) { "no certificates in $ROOTS_ASSET" }
             val trustManager = buildTrustManager(certs)
