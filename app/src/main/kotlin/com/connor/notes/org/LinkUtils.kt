@@ -1,8 +1,8 @@
 package com.connor.notes.org
 
-import okhttp3.OkHttpClient
-import okhttp3.Request
 import com.connor.notes.data.DataSource
+import com.connor.notes.net.Tls
+import okhttp3.Request
 
 /** Link helpers — a focused port of the original's `pages/document/links.dart`:
  *  `#+LINK:` abbreviation expansion, org-document URL detection, and relative
@@ -66,7 +66,7 @@ suspend fun looksLikeOrgLink(url: String): Boolean {
     if (url.lowercase().endsWith(".org")) return true
     if (url.startsWith("org-social:", true)) return true
     return runCatching {
-        val client = OkHttpClient()
+        val client = Tls.newClient()
         val req = Request.Builder().url(url).head().build()
         client.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return@runCatching false

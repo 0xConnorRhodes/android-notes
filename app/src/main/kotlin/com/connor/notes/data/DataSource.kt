@@ -64,7 +64,7 @@ class WebDataSource(val url: String) : DataSource {
     override val id: String get() = url
     override suspend fun content(): String = String(bytes(), Charsets.UTF_8)
     override suspend fun bytes(): ByteArray = withContext(Dispatchers.IO) {
-        val client = okhttp3.OkHttpClient()
+        val client = com.connor.notes.net.Tls.newClient()
         client.newCall(okhttp3.Request.Builder().url(url).get().build()).execute().use { resp ->
             if (!resp.isSuccessful) error("HTTP ${resp.code} ${resp.message}")
             resp.body?.bytes() ?: ByteArray(0)

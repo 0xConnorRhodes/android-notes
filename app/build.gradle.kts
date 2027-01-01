@@ -123,6 +123,11 @@ dependencies {
     // HTTP client (CouchDB sync)
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // Modern TLS engine for the API 24 floor (net/Tls.kt): the Android 7.0
+    // platform stack cannot negotiate current certificates' key exchange
+    // and signature algorithms. minSdk 21.
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
+
     // Serialization (sync state, remembered files)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
 
@@ -152,4 +157,12 @@ dependencies {
     testImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// The Conscrypt engine ships Android-only native libraries; on the JVM
+// unit-test classpath its mere presence makes Robolectric install the
+// provider, which then dies on the missing .so. Unit tests run TLS on
+// the JVM's own stack instead; the shipped APK keeps Conscrypt.
+configurations.matching { it.name.contains("UnitTest") }.all {
+    exclude(group = "org.conscrypt", module = "conscrypt-android")
 }

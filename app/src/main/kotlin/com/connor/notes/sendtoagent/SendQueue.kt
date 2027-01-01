@@ -15,9 +15,9 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.connor.notes.NotesApp
 import com.connor.notes.R
+import com.connor.notes.net.Tls
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -160,7 +160,7 @@ class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             .post(body.build())
             .build()
         val code: Int? = try {
-            OkHttpClient().newCall(request).execute().use { it.code }
+            Tls.newClient().newCall(request).execute().use { it.code }
         } catch (e: Exception) {
             null
         }

@@ -1,3 +1,25 @@
+* Sync and uploads work against current TLS certificates on Android 7.0 through 9 (v163)
+
+The TLS stack built into Android 7.0 through 9 cannot negotiate the
+key exchange and signature algorithms that current server certificates
+use, so every connection failed with an SSL handshake error on those
+Android levels. On Android 7.0 through 9 the app now bundles the
+Conscrypt TLS provider and installs it at process start, before any
+network code runs, so every connection (sync, attachment upload, send
+to agent, link probes, remote images, connection tests) negotiates
+modern TLS, including background sync that starts without the UI.
+
+On those levels certificate checking no longer depends on the
+Android-level root store, which predates some current certificate
+authorities: the app ships the current Mozilla root certificate set as
+an asset and anchors its certificate checks on it. Hostname
+verification stays on and nothing accepts every certificate. On
+Android 10 and newer nothing changes: the platform TLS stack and its
+own root store stay in use exactly as before. The bundled root set is
+refreshed by scripts/refresh-mozilla-roots.sh, which downloads the
+bundle and verifies it against the published checksum before
+installing it.
+
 * Voice messages record in a format every supported device can encode (v162)
 
 Voice sends always recorded OGG output with the Opus

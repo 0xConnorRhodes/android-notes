@@ -53,6 +53,36 @@ Unit tests cover the parser, the sync merge/tombstone engine, and UI
 transform logic on the JVM; the e2e scenarios under
 `scripts/android-e2e/` drive the built APK on an emulator.
 
+## TLS on old Android
+
+Android 7.0 through 9 (the minSdk floor up to API 28) cannot negotiate
+the key exchange and signature algorithms current server certificates
+are issued with, and their built-in root stores predate several current
+certificate authorities. On those levels the app bundles its own TLS
+stack halves and installs them at process start, before any network
+code runs (`app/src/main/kotlin/com/connor/notes/net/Tls.kt`):
+
+- the Conscrypt provider (`org.conscrypt:conscrypt-android`), inserted
+  as the highest-priority security provider so every TLS connection in
+  the process uses it;
+- the Mozilla root certificate set as an asset
+  (`app/src/main/assets/tls/mozilla-roots.pem`), the bundle curl
+  publishes at https://curl.se/ca/cacert.pem (the set Firefox ships),
+  verified against the publisher's SHA-256 file at download time. The
+  trust manager anchors exactly on these certificates; hostname
+  verification stays on everywhere and there is no accept-all path.
+
+On Android 10 (API 29) and above the platform TLS stack and root store
+stay exactly as they are: nothing is inserted and nothing is wired, so
+a modern Android level is unaffected beyond APK size.
+
+Refresh the roots with `scripts/refresh-mozilla-roots.sh`: it
+downloads the current bundle, checks it against the published
+checksum, and replaces the asset and its `.sha256` sidecar. Review the
+diff (certificates added and removed), then build and release as
+usual; no code changes are needed for a refresh. Unit tests fail the
+build on a missing or truncated bundle.
+
 ## Settings import over ADB
 
 The same settings bundle the in-app import takes (Settings > Import

@@ -1,5 +1,6 @@
 package com.connor.notes.sync
 
+import com.connor.notes.net.Tls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -73,11 +74,12 @@ class CouchClient(
 ) {
     private val base = "${url.trimEnd('/')}/$db"
     private val auth = Credentials.basic(user, password)
-    private val httpClient = client ?: OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(80, TimeUnit.SECONDS) // > longpoll heartbeat
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val httpClient = client ?: Tls.apply(
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(80, TimeUnit.SECONDS) // > longpoll heartbeat
+            .writeTimeout(30, TimeUnit.SECONDS)
+    ).build()
 
     private val headers = mapOf("Authorization" to auth, "Accept" to "application/json")
 

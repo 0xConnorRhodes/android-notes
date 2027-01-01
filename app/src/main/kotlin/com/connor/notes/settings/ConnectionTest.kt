@@ -1,5 +1,6 @@
 package com.connor.notes.settings
 
+import com.connor.notes.net.Tls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -25,11 +26,12 @@ import java.util.concurrent.TimeUnit
  */
 object ConnectionTest {
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val httpClient = Tls.apply(
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+    ).build()
 
     /** GET the database info document with HTTP Basic auth, the same
      *  base URL and credentials the sync engine uses. */

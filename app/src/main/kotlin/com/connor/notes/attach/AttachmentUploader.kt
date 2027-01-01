@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import com.connor.notes.data.PreferencesData
+import com.connor.notes.net.Tls
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -35,11 +36,12 @@ class UploadException(message: String) : Exception(message)
  * The URL is inserted into the note as an ordinary org link.
  */
 object AttachmentUploader {
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .build()
+    private val httpClient = Tls.apply(
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+    ).build()
 
     /** True when the user has configured the upload endpoint and key. */
     fun configured(p: PreferencesData): Boolean = p.attachUrl.isNotBlank() && p.attachKey.isNotBlank()

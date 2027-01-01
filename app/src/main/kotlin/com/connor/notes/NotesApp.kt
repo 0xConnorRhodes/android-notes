@@ -3,7 +3,10 @@ package com.connor.notes
 import android.app.Application
 import android.content.Context
 import android.util.Log
+import coil.Coil
+import coil.ImageLoader
 import com.connor.notes.data.Preferences
+import com.connor.notes.net.Tls
 import com.connor.notes.sync.CouchSync
 import com.connor.notes.sync.CouchSyncConfig
 import com.connor.notes.sync.SyncEngineController
@@ -103,6 +106,14 @@ class NotesApp : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        // TLS first, before anything can touch the network (the sync
+        // engine, background workers, image loads): below Android 10
+        // this installs the Conscrypt provider and the bundled root
+        // store; on Android 10 and newer it is a deliberate no-op and
+        // the platform stack stays exactly as it is. Failure-safe; the
+        // reason lands in the local diagnostics record below, once
+        // Telemetry is up.
+        Tls.init(this)
         preferences = Preferences(this)
         // Local notes dir is cheap to create and must exist before the home
         // screen tries to list it — do it on the main thread, up front.
@@ -119,8 +130,18 @@ class NotesApp : Application() {
         // recorded (the record is a local file, written only when the
         // user's telemetry toggle is on; default off).
         Telemetry.init(this)
+        Tls.setupProblem?.let { Telemetry.event(it) }
         Telemetry.event("app_open")
         installCrashHandler()
+
+        // Remote note images load through Coil's own client; give it the
+        // same bundled trust (Tls.newClient() is the platform default on
+        // Android 10+, so nothing changes there).
+        Coil.setImageLoader(
+            ImageLoader.Builder(this)
+                .okHttpClient(Tls.newClient())
+                .build()
+        )
 
         if (SyncOptOut.optedOut(filesDir)) {
             // E2E opt-out (see SyncOptOut): never create the sync engine, so
